@@ -225,87 +225,6 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 5519733933652949044, guid: d3e13ece6dbc49f41b4aac2b345d9df0, type: 3}
   m_PrefabInstance: {fileID: 6025278}
   m_PrefabAsset: {fileID: 0}
---- !u!1001 &6179048
-PrefabInstance:
-  m_ObjectHideFlags: 0
-  serializedVersion: 2
-  m_Modification:
-    serializedVersion: 3
-    m_TransformParent: {fileID: 0}
-    m_Modifications:
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalPosition.x
-      value: 10.653756
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalPosition.y
-      value: 2.29
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalPosition.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalRotation.w
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalRotation.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalRotation.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalRotation.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 919132149155446097, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_Name
-      value: boss_models
-      objectReference: {fileID: 0}
-    - target: {fileID: 5866666021909216657, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_Controller
-      value: 
-      objectReference: {fileID: 9100000, guid: 880591c24e50f2648ba9561a3c44347b, type: 2}
-    - target: {fileID: 5866666021909216657, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_CullingMode
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5866666021909216657, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_WarningMessage
-      value: "\nBinding warning: Some generic clip(s) animate transforms that are
-        already bound by a Humanoid avatar. These transforms can only be changed
-        by Humanoid clips.\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tFrom
-        animation clip 'Take 001'\n\tFrom animation clip 'Take 001'"
-      objectReference: {fileID: 0}
-    - target: {fileID: 5866666021909216657, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      propertyPath: m_ApplyRootMotion
-      value: 0
-      objectReference: {fileID: 0}
-    m_RemovedComponents: []
-    m_RemovedGameObjects: []
-    m_AddedGameObjects: []
-    m_AddedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
---- !u!95 &6179049 stripped
-Animator:
-  m_CorrespondingSourceObject: {fileID: 5866666021909216657, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-  m_PrefabInstance: {fileID: 6179048}
-  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &30443279
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -31282,7 +31201,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &340048201
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -51936,7 +51855,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &562016082
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -52129,7 +52048,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &591367740
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -52190,57 +52109,6 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 1667450879}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &599520487
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 599520489}
-  - component: {fileID: 599520488}
-  m_Layer: 0
-  m_Name: BossAnimationTimeline
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!320 &599520488
-PlayableDirector:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 599520487}
-  m_Enabled: 1
-  serializedVersion: 3
-  m_PlayableAsset: {fileID: 11400000, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-  m_InitialState: 1
-  m_WrapMode: 2
-  m_DirectorUpdateMode: 1
-  m_InitialTime: 0
-  m_SceneBindings:
-  - key: {fileID: 2448224172008693883, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-    value: {fileID: 6179049}
-  m_ExposedReferences:
-    m_References: []
---- !u!4 &599520489
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 599520487}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 12.98, y: 3.77, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &607126208
 PrefabInstance:
@@ -109331,13 +109199,20 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 344885527973807722, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_Enabled
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 648232727441175355, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_WarningMessage
       value: "\nBinding warning: Some generic clip(s) animate transforms that are
         already bound by a Humanoid avatar. These transforms can only be changed
         by Humanoid clips.\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tFrom
-        animation clip 'Take 001'\n\tFrom animation clip 'Take 001'\n\tFrom animation
-        clip 'Take 001'"
+        animation clip 'Take 001'\n\tFrom animation clip 'Take 001'"
+      objectReference: {fileID: 0}
+    - target: {fileID: 886198957814914837, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_IsActive
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.x
@@ -154911,7 +154786,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1234238404
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -237638,7 +237513,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1953325246
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -263168,5 +263043,3 @@ SceneRoots:
   - {fileID: 1003667282}
   - {fileID: 1320123395}
   - {fileID: 991414194}
-  - {fileID: 6179048}
-  - {fileID: 599520489}

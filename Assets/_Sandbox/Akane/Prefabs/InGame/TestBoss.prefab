@@ -1792,7 +1792,7 @@ MonoBehaviour:
   moveForwardState: MoveForward
   deadState: Dead
   eventTimeout: 10
-  weaponAnimationReady: 0
+  weaponAnimationReady: 1
 --- !u!1 &8586960198825688788
 GameObject:
   m_ObjectHideFlags: 0
@@ -1876,19 +1876,19 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -1.94537
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.19186
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -1.5
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalRotation.w
-      value: 1
+      value: 0.49999994
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalRotation.x
@@ -1896,7 +1896,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0
+      value: -0.86602545
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalRotation.z
@@ -1908,7 +1908,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
+      value: -120
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
@@ -1934,11 +1934,8 @@ PrefabInstance:
       propertyPath: m_WarningMessage
       value: "\nBinding warning: Some generic clip(s) animate transforms that are
         already bound by a Humanoid avatar. These transforms can only be changed
-        by Humanoid clips.\n\tTransform 'Hips'\n\tTransform 'LeftArm'\n\tTransform
-        'Head'\n\tTransform 'LeftForeArm'\n\tTransform 'LeftHand'\n\tTransform 'RightShoulder'\n\tTransform
-        'LeftLeg'\n\tTransform 'RightForeArm'\n\tTransform 'Spine01'\n\tTransform
-        'Spine'\n\tand more ...\n\tFrom animation clip 'Take 001'\n\tFrom animation
-        clip 'Take 001'\n\tFrom animation clip 'Take 001'"
+        by Humanoid clips.\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tFrom
+        animation clip 'Take 001'\n\tFrom animation clip 'Take 001'"
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -1947,9 +1944,6 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
       insertIndex: -1
       addedObject: {fileID: 4463266597982389631}
-    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
-      insertIndex: -1
-      addedObject: {fileID: 2758999988976114080}
   m_SourcePrefab: {fileID: 100100000, guid: 00afc5d213e82694fa463c99145389d5, type: 3}
 --- !u!95 &648232727441175355 stripped
 Animator:
@@ -1974,25 +1968,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAnimationEventReceiver
   animationController: {fileID: 8735554094279728835}
---- !u!320 &2758999988976114080
-PlayableDirector:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6148821154898670587}
-  m_Enabled: 1
-  serializedVersion: 3
-  m_PlayableAsset: {fileID: 11400000, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-  m_InitialState: 1
-  m_WrapMode: 2
-  m_DirectorUpdateMode: 1
-  m_InitialTime: 0
-  m_SceneBindings:
-  - key: {fileID: -2491427328226864026, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-    value: {fileID: 648232727441175355}
-  m_ExposedReferences:
-    m_References: []
 --- !u!4 &6782087816728029505 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 00afc5d213e82694fa463c99145389d5, type: 3}

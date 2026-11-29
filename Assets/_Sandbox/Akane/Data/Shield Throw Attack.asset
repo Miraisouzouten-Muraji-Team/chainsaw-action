@@ -16,7 +16,8 @@ MonoBehaviour:
   range: 50
   targetDistanceRatio: 1
   recoveryTime: 1
-  animatorTrigger: 
+  animatorState: ShieldThrow
+  noShieldAnimatorState: 
   parameters:
     rid: 6889452243276005463
   references:

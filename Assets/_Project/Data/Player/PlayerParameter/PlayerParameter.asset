@@ -18,14 +18,14 @@ MonoBehaviour:
   attackMoveSpeedMultiplier: 0.6
   moveDeadZone: 0.4
   maxJumpCount: 2
-  jumpForce: 45
-  airJumpForce: 45
+  jumpForce: 50
+  airJumpForce: 40
   coyoteTime: 0.15
   gravityScale: 6
   jumpStartGravityMultiplier: 0.162
   maxFallGravityMultiplier: 3
-  fallGravityIncreaseTime: 1.75
-  maxFallSpeed: 40
+  fallGravityIncreaseTime: 1.5
+  maxFallSpeed: 45
   jumpLaunchImpulse: 0
   airJumpLaunchImpulse: 0
   jumpHoldMaxSeconds: 0
@@ -55,7 +55,7 @@ MonoBehaviour:
   impactShakeMagnitude: 0.1
   surfaceStickSpeed: 1
   wallClimbSpeed: 5
-  directWallSpeedDivisor: 4
+  directWallSpeedDivisor: 4.5
   surfaceStickJumpForce: 45
   surfaceStickJumpAngle: 70.1
   surfaceStickJumpStunTime: 0.1

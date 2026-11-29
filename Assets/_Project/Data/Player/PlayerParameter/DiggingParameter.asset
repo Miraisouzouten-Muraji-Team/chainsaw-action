@@ -41,3 +41,6 @@ MonoBehaviour:
   airContactWaitDuration: 1
   wallClimbInputWindow: 0.2
   floorTransitionWallGraceTime: 0.05
+  wallJumpReleaseBufferSeconds: 0.15
+  movementContactDamageMultiplier: 0.3
+  groundContactWaitAfterAttackSeconds: 0.15

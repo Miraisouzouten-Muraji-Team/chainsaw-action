@@ -12,8 +12,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 50c86e8e8e4e07a4a81877cbc1e3f5ef, type: 3}
   m_Name: WalkDiggingAttack
   m_EditorClassIdentifier: Assembly-CSharp::AttackData
-  damage: 15
+  damage: 10
   useAcceleratorDamageMultiplier: 0
+  acceleratorDamageBonusThresholdPercent: 80
+  acceleratorDamageBonusPercent: 50
   attackVector: {x: 0, y: 0}
   attackMoveRange: 0
   attackMoveDuration: 0.15

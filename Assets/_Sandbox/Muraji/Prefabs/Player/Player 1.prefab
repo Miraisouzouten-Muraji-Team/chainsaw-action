@@ -993,6 +993,7 @@ GameObject:
   - component: {fileID: 71821301379959060}
   - component: {fileID: 6174456348106429312}
   - component: {fileID: 5171296512020305026}
+  - component: {fileID: 7132723300553596686}
   m_Layer: 0
   m_Name: Player 1
   m_TagString: Player
@@ -1431,6 +1432,21 @@ MonoBehaviour:
   clearBufferedInput:
     m_PersistentCalls:
       m_Calls: []
+--- !u!114 &7132723300553596686
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6624210327970080248}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5634c9998c6ddbf46bb0405528e488c9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerDiggingRumble
+  chainsawDigging: {fileID: 7408488728401042248}
+  chainsawAccelerator: {fileID: 7827059146430071563}
+  rumbleParameter: {fileID: 11400000, guid: ab183cf791225bd448548e6163e6623f, type: 2}
 --- !u!1 &6734067971047964498
 GameObject:
   m_ObjectHideFlags: 0

@@ -17,6 +17,6 @@ MonoBehaviour:
   enemyDiggingShakeFrequency: 20
   slashKnockbackPriorityDuration: 0.15
   hitShakeDuration: 0.15
-  weakDiggingAcceleratorGain: 1
-  weakFinisherAcceleratorGain: 5
+  weakDiggingAcceleratorGain: 7
+  weakFinisherAcceleratorGain: 15
   defaultHitShakeDuration: 0.15

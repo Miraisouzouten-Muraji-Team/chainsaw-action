@@ -16,7 +16,7 @@ MonoBehaviour:
   useAcceleratorDamageMultiplier: 0
   acceleratorDamageBonusThresholdPercent: 80
   acceleratorDamageBonusPercent: 50
-  attackVector: {x: 12, y: 3}
+  attackVector: {x: 1, y: 1}
   attackMoveRange: 0
   attackMoveDuration: 0.15
   cameraShack: 0

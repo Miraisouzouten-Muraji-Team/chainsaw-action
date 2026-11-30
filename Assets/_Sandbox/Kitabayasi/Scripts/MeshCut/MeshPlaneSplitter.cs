@@ -87,6 +87,15 @@ public sealed class MeshPlaneSplitter
     // Triangle/Edgeごとにサンプルを作ると計測負荷が大きいため、ホットループ内部には置かない。
     private static readonly ProfilerMarker acquireTargetSourceProfilerMarker =
         new ProfilerMarker("EnemyMeshCut.Digging.Source.AcquireMeshData");
+    private static readonly ProfilerMarker readSourceAttributesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.ReadSourceAttributes");
+    private static readonly ProfilerMarker fanBoundarySegmentsProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildPlaneTouchingFanBoundary");
+    private static readonly ProfilerMarker validateCutBoundaryProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.ValidateCutBoundary");
+    private static readonly ProfilerMarker buildSingleSideMeshesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildSingleSideMeshes");
+
     private static readonly ProfilerMarker prepareSourceVerticesProfilerMarker =
         new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareSourceVertices");
     private static readonly ProfilerMarker processTriangleLoopProfilerMarker =
@@ -1705,9 +1714,12 @@ public sealed class MeshPlaneSplitter
                     sourceTangentListPool, sourceVertices.Count);
 
                 // 通常攻撃の取得経路は変更しない。
-                sourceMesh.GetNormals(sourceNormalBuffer);
-                sourceMesh.GetUVs(0, sourceUvBuffer);
-                sourceMesh.GetTangents(sourceTangentBuffer);
+                using (readSourceAttributesProfilerMarker.Auto())
+                {
+                    sourceMesh.GetNormals(sourceNormalBuffer);
+                    sourceMesh.GetUVs(0, sourceUvBuffer);
+                    sourceMesh.GetTangents(sourceTangentBuffer);
+                }
                 sourceNormals = sourceNormalBuffer;
                 sourceUv = sourceUvBuffer;
                 sourceTangents = sourceTangentBuffer;
@@ -2384,17 +2396,20 @@ public sealed class MeshPlaneSplitter
 
         // Plane上頂点を含むfanでは、Plane上Edgeが正負両側のTriangleを隔てる場合がある。
         // この追加Topology走査は、平面上の辺を境界候補として扱う場合だけ実行する。
-        if (enablePlaneTouchingVertexFanHandling &&
-            !TryAddPlaneTouchingVertexFanBoundarySegments(
-                sourceMesh,
-                sourceVertices,
-                cutPlane,
-                geometryEpsilon,
-                sourceConnectivityVertexIds,
-                cutSegments,
-                out failureReason))
+        if (enablePlaneTouchingVertexFanHandling)
         {
-            return false;
+            using var fanBoundaryScope = fanBoundarySegmentsProfilerMarker.Auto();
+            if (!TryAddPlaneTouchingVertexFanBoundarySegments(
+                    sourceMesh,
+                    sourceVertices,
+                    cutPlane,
+                    geometryEpsilon,
+                    sourceConnectivityVertexIds,
+                    cutSegments,
+                    out failureReason))
+            {
+                return false;
+            }
         }
 
         if (enableDiagnostics)
@@ -2432,6 +2447,7 @@ public sealed class MeshPlaneSplitter
         // 通常攻撃ではCut Range検証をここで差し込み、従来と同じくCap生成前に失敗させる。
         if (cutBoundaryValidator != null)
         {
+            using var validateCutBoundaryScope = validateCutBoundaryProfilerMarker.Auto();
             var cutBoundaryPoints =
                 new List<Vector3>(cutSegments.Count * 2);
 
@@ -2531,6 +2547,7 @@ public sealed class MeshPlaneSplitter
 
         if (splitConnectedComponents && keepCutSidesAsSinglePieces)
         {
+            using var buildSingleSideMeshesScope = buildSingleSideMeshesProfilerMarker.Auto();
             // 既存の切断境界・Cap生成・Builder Poolを維持したまま、
             // 非連結部分だけは独立Piece化せず同じ側のMeshへ含める。
             Mesh positiveSideMesh =
@@ -6327,12 +6344,11 @@ public sealed class MeshPlaneSplitter
                     planeAxisU,
                     planeAxisV,
                     geometryEpsilon,
-                    uncappedBoundaryEdgePoints.Count > 0,
                     preserveBoundaryEdges,
                     out PreparedBoundaryLoop preparedLoop))
             {
                 failureReason =
-                    "切断境界を断面三角形分割用の単純Polygonへ変換できませんでした。";
+                    $"切断境界Loop {i} が自己交差・縮退などにより単純Polygonへ変換できませんでした。";
 
                 // 欠落した内周を無視すると外周Capが元の穴を埋めてしまう。
                 // 開放境界を含むMeshは安全側に倒し、今回は全Capを見送る。
@@ -6362,8 +6378,25 @@ public sealed class MeshPlaneSplitter
                 null,
                 out failureReason))
         {
-            // 開放境界のない従来経路では幾何学的失敗を成功扱いしない。
-            return false;
+            // 投影で交差する輪郭でも、元Meshの独立部品なら別々にCapを生成できる。
+            // 通常の切断では追加Topology走査を行わず、階層判定に失敗した時だけ確認する。
+            int[] sourceComponents = BuildSourceVertexComponents(
+                sourceMesh, sourceBounds, sourceSubMeshCount, sourceVertices,
+                cachedSourceTrianglesBySubMesh, sourceConnectivityVertexIds,
+                cutSegments, out _);
+            var closedLoopComponentIds = new int[preparedLoops.Count];
+            for (int i = 0; i < closedLoopComponentIds.Length; i++)
+            {
+                closedLoopComponentIds[i] = GetBoundarySourceComponent(
+                    boundarySourceVertexIndices[i], sourceComponents);
+            }
+
+            if (!TryAssignLoopHierarchy(
+                    preparedLoops, geometryEpsilon, closedLoopComponentIds,
+                    out failureReason))
+            {
+                return false;
+            }
         }
 
         // 開放線と閉ループが異なる元Mesh連結部品に属するなら、
@@ -6643,9 +6676,8 @@ public sealed class MeshPlaneSplitter
                 continue;
             }
 
-            // 部分成功が許される経路でも、異常な三角形をBuilderへは追加しない。
-            if (uncappedBoundaryEdgePoints.Count > 0 &&
-                !AreCapTriangleIndicesValid(
+            // 閉ループでも面積・向きが不正なCapは成功扱いしない。
+            if (!AreCapTriangleIndicesValid(
                     mergedProjectedPoints,
                     triangleIndices,
                     earEpsilon))
@@ -7425,7 +7457,6 @@ public sealed class MeshPlaneSplitter
         Vector3 planeAxisU,
         Vector3 planeAxisV,
         float geometryEpsilon,
-        bool validateSelfIntersection,
         bool preserveBoundaryEdges,
         out PreparedBoundaryLoop preparedLoop)
     {
@@ -7474,8 +7505,7 @@ public sealed class MeshPlaneSplitter
             preserveBoundaryEdges);
 
         if (positions.Count < 3 ||
-            (validateSelfIntersection &&
-             !IsSimpleClosedBoundaryPolygon(projectedPoints, geometryEpsilon)))
+            !IsSimpleClosedBoundaryPolygon(projectedPoints, geometryEpsilon))
         {
             preparedLoop = null;
             return false;
@@ -7501,7 +7531,7 @@ public sealed class MeshPlaneSplitter
             connectivityVertexIds.Reverse();
 
             // 階層判定は反転後の頂点順で面積を求めていたため、
-            // 浮動小数点の加算順まで変えないよう反転時のみ再計算する。
+            // 反転後の頂点順に対応する面積を保持する。
             absoluteArea = Mathf.Abs(CalculateSignedArea(projectedPoints));
         }
 
@@ -7529,6 +7559,14 @@ public sealed class MeshPlaneSplitter
             if (!IsFinite(start.x) || !IsFinite(start.y) ||
                 !IsFinite(end.x) || !IsFinite(end.y) ||
                 (end - start).sqrMagnitude <= geometryEpsilon * geometryEpsilon)
+            {
+                return false;
+            }
+
+            Vector2 next = polygon[(i + 2) % polygon.Count];
+            if (CalculateOrientation(start, end, next) == 0.0 &&
+                (IsPointOnSegment(next, start, end, 0.0f) ||
+                 IsPointOnSegment(start, end, next, 0.0f)))
             {
                 return false;
             }
@@ -7668,26 +7706,17 @@ public sealed class MeshPlaneSplitter
     private static float CalculateSignedArea(
         IReadOnlyList<Vector2> polygon)
     {
-        float area = 0.0f;
-
-        for (int i = 0;
-             i < polygon.Count;
-             i++)
+        if (polygon.Count < 3)
         {
-            Vector2 current =
-                polygon[i];
-
-            Vector2 next =
-                polygon[
-                    (i + 1) %
-                    polygon.Count];
-
-            area +=
-                current.x * next.y -
-                next.x * current.y;
+            return 0.0f;
         }
-
-        return area * 0.5f;
+        double doubleArea = 0.0;
+        Vector2 origin = polygon[0];
+        for (int i = 1; i + 1 < polygon.Count; i++)
+        {
+            doubleArea += CalculateOrientation(origin, polygon[i], polygon[i + 1]);
+        }
+        return (float)(doubleArea * 0.5);
     }
 
     private static bool TryAssignLoopHierarchy(
@@ -7699,6 +7728,26 @@ public sealed class MeshPlaneSplitter
         using var tryAssignLoopHierarchyProfileScope = assignCapHierarchyProfilerMarker.Auto();
         float areaEpsilon =
             geometryEpsilon * geometryEpsilon;
+
+        for (int first = 0; first < loops.Count; first++)
+        {
+            for (int second = first + 1; second < loops.Count; second++)
+            {
+                if (AreDifferentSourceComponents(sourceComponentByLoop, first, second))
+                {
+                    continue;
+                }
+
+                if (DoBoundaryLoopsIntersect(
+                        loops[first].ProjectedPoints, loops[second].ProjectedPoints,
+                        geometryEpsilon))
+                {
+                    failureReason =
+                        $"切断境界Loop {first} と {second} が交差または接触しているため、Holeを確定できません。";
+                    return false;
+                }
+            }
+        }
 
         for (int innerIndex = 0;
              innerIndex < loops.Count;
@@ -7715,18 +7764,12 @@ public sealed class MeshPlaneSplitter
             float bestParentArea =
                 float.PositiveInfinity;
 
-            Vector2 testPoint =
-                innerLoop.ProjectedPoints[0];
-
             for (int outerIndex = 0;
                  outerIndex < loops.Count;
                  outerIndex++)
             {
                 if (outerIndex == innerIndex ||
-                    (sourceComponentByLoop != null &&
-                     sourceComponentByLoop[innerIndex] >= 0 &&
-                     sourceComponentByLoop[outerIndex] >= 0 &&
-                     sourceComponentByLoop[innerIndex] != sourceComponentByLoop[outerIndex]))
+                    AreDifferentSourceComponents(sourceComponentByLoop, innerIndex, outerIndex))
                 {
                     continue;
                 }
@@ -7736,27 +7779,21 @@ public sealed class MeshPlaneSplitter
 
                 float outerArea = outerLoop.AbsoluteArea;
 
-                if (outerArea <=
-                    innerArea + areaEpsilon)
+                if (outerArea <= innerArea + areaEpsilon || outerArea >= bestParentArea)
                 {
                     continue;
                 }
 
+                // 境界同士が交差しないことを上で確認済み。単純な閉ループなら
+                // 一点の内外判定で全体の包含関係が決まる（辺のはみ出しはない）。
                 if (!IsPointInsidePolygon(
-                        testPoint,
-                        outerLoop.ProjectedPoints))
+                        innerLoop.ProjectedPoints[0], outerLoop.ProjectedPoints))
                 {
                     continue;
                 }
 
-                if (outerArea < bestParentArea)
-                {
-                    bestParentArea =
-                        outerArea;
-
-                    innerLoop.ParentIndex =
-                        outerIndex;
-                }
+                bestParentArea = outerArea;
+                innerLoop.ParentIndex = outerIndex;
             }
         }
 
@@ -7793,6 +7830,68 @@ public sealed class MeshPlaneSplitter
 
         failureReason = null;
         return true;
+    }
+
+    private static bool AreDifferentSourceComponents(
+        IReadOnlyList<int> sourceComponentByLoop, int first, int second)
+    {
+        return sourceComponentByLoop != null &&
+               sourceComponentByLoop[first] >= 0 && sourceComponentByLoop[second] >= 0 &&
+               sourceComponentByLoop[first] != sourceComponentByLoop[second];
+    }
+
+    private static bool DoBoundaryLoopsIntersect(
+        IReadOnlyList<Vector2> first, IReadOnlyList<Vector2> second, float epsilon)
+    {
+        GetPolygonBounds(first, out Vector2 firstMin, out Vector2 firstMax);
+        GetPolygonBounds(second, out Vector2 secondMin, out Vector2 secondMax);
+        if (!DoBoundsOverlap(firstMin, firstMax, secondMin, secondMax, epsilon))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < first.Count; i++)
+        {
+            Vector2 a = first[i];
+            Vector2 b = first[(i + 1) % first.Count];
+            if (!DoBoundsOverlap(Vector2.Min(a, b), Vector2.Max(a, b),
+                    secondMin, secondMax, epsilon))
+            {
+                continue;
+            }
+
+            for (int j = 0; j < second.Count; j++)
+            {
+                if (DoSegmentsIntersect(a, b, second[j],
+                        second[(j + 1) % second.Count], epsilon))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void GetPolygonBounds(
+        IReadOnlyList<Vector2> polygon, out Vector2 min, out Vector2 max)
+    {
+        min = polygon[0];
+        max = min;
+        for (int i = 1; i < polygon.Count; i++)
+        {
+            min = Vector2.Min(min, polygon[i]);
+            max = Vector2.Max(max, polygon[i]);
+        }
+    }
+
+    private static bool DoBoundsOverlap(
+        Vector2 firstMin, Vector2 firstMax, Vector2 secondMin, Vector2 secondMax,
+        float epsilon)
+    {
+        return firstMin.x <= secondMax.x + epsilon &&
+               firstMax.x >= secondMin.x - epsilon &&
+               firstMin.y <= secondMax.y + epsilon &&
+               firstMax.y >= secondMin.y - epsilon;
     }
 
     private static float GetRightmostX(
@@ -8066,6 +8165,13 @@ public sealed class MeshPlaneSplitter
 #endif
         )
     {
+        // 同じ座標のBridge端点が複数存在しても、採用するIndexの内角を通る必要がある。
+        if (!IsDirectionInsideCorner(polygon, polygonPointIndex, holePoint, false) ||
+            !IsDirectionInsideCorner(hole, holePointIndex, polygonPoint, true))
+        {
+            return false;
+        }
+
         if (SegmentIntersectsPolygon(
                 holePoint,
                 polygonPoint,
@@ -8110,11 +8216,20 @@ public sealed class MeshPlaneSplitter
                 continue;
             }
 
+            int siblingEndpointIndex = -1;
+            for (int vertexIndex = 0; vertexIndex < siblingHole.ProjectedPoints.Count; vertexIndex++)
+            {
+                if (siblingHole.ProjectedPoints[vertexIndex].Equals(polygonPoint))
+                {
+                    siblingEndpointIndex = vertexIndex;
+                    break;
+                }
+            }
             if (SegmentIntersectsPolygon(
                     holePoint,
                     polygonPoint,
                     siblingHole.ProjectedPoints,
-                    -1,
+                    siblingEndpointIndex,
                     geometryEpsilon
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , ref visitedEdgeCount,
@@ -8126,7 +8241,42 @@ public sealed class MeshPlaneSplitter
             }
         }
 
+        // 辺交差がなくても、凹Polygonの外側やHole内部を通るBridgeは無効。
+        Vector2 midpoint = holePoint + (polygonPoint - holePoint) * 0.5f;
+        if (!IsPointInsidePolygon(midpoint, polygon) || IsPointInsidePolygon(midpoint, hole))
+        {
+            return false;
+        }
+        for (int i = 0; i < siblingHoles.Count; i++)
+        {
+            if (!object.ReferenceEquals(siblingHoles[i], currentHole) &&
+                IsPointInsidePolygon(midpoint, siblingHoles[i].ProjectedPoints))
+            {
+                return false;
+            }
+        }
         return true;
+    }
+
+    // 全PreparedLoopはCCW。Hole側だけCWとみなし、素材側の内角を判定する。
+    private static bool IsDirectionInsideCorner(
+        IReadOnlyList<Vector2> polygon, int index, Vector2 target, bool reverse)
+    {
+        Vector2 vertex = polygon[index];
+        Vector2 previous = polygon[(index + polygon.Count - 1) % polygon.Count];
+        Vector2 next = polygon[(index + 1) % polygon.Count];
+        if (reverse)
+        {
+            Vector2 swap = previous;
+            previous = next;
+            next = swap;
+        }
+        double corner = CalculateOrientation(previous, vertex, next);
+        bool leftOfIncoming = CalculateOrientation(previous, vertex, target) > 0.0;
+        bool leftOfOutgoing = CalculateOrientation(vertex, next, target) > 0.0;
+        return corner >= 0.0
+            ? leftOfIncoming && leftOfOutgoing
+            : leftOfIncoming || leftOfOutgoing;
     }
 
     private static bool SegmentIntersectsPolygon(
@@ -8141,9 +8291,6 @@ public sealed class MeshPlaneSplitter
 #endif
         )
     {
-        float sqrEpsilon =
-            geometryEpsilon * geometryEpsilon;
-
         // IsPointOnSegmentは座標ごとにgeometryEpsilonを許容するため、
         // BridgeのAABBも同じ幅だけ広げる。交差し得ない辺だけを除外する。
         float segmentMinX = Mathf.Min(segmentStart.x, segmentEnd.x) - geometryEpsilon;
@@ -8168,13 +8315,6 @@ public sealed class MeshPlaneSplitter
             Vector2 edgeEnd =
                 polygon[edgeEndIndex];
 
-            if (allowedEndpointIndex >= 0 &&
-                (edgeStartIndex == allowedEndpointIndex ||
-                 edgeEndIndex == allowedEndpointIndex))
-            {
-                continue;
-            }
-
             // AABBが離れていれば厳密交差も許容誤差内の端点接触も起こらない。
             // 重複Bridge端点の判定と詳細な外積計算を行う前に除外する。
             if ((edgeStart.x < segmentMinX && edgeEnd.x < segmentMinX) ||
@@ -8185,14 +8325,24 @@ public sealed class MeshPlaneSplitter
                 continue;
             }
 
-            // Holeを複数Bridgeした後は同じ座標のBridge端点が
-            // 非隣接Indexとして残るため、座標一致も共有端点として扱う。
-            if ((edgeStart - segmentEnd).sqrMagnitude <= sqrEpsilon ||
-                (edgeEnd - segmentEnd).sqrMagnitude <= sqrEpsilon ||
-                (edgeStart - segmentStart).sqrMagnitude <= sqrEpsilon ||
-                (edgeEnd - segmentStart).sqrMagnitude <= sqrEpsilon)
+            // 意図的なBridge端点は完全一致する。近いだけの頂点を共有端点扱い
+            // すると、本来の交差を見逃す。共有は指定された接続先に限る。
+            if (allowedEndpointIndex >= 0)
             {
-                continue;
+                Vector2 allowed = polygon[allowedEndpointIndex];
+                if ((edgeStart.Equals(allowed) || edgeEnd.Equals(allowed)) &&
+                    (segmentStart.Equals(allowed) || segmentEnd.Equals(allowed)))
+                {
+                    Vector2 bridgeOther = segmentStart.Equals(allowed) ? segmentEnd : segmentStart;
+                    Vector2 edgeOther = edgeStart.Equals(allowed) ? edgeEnd : edgeStart;
+                    if (CalculateOrientation(allowed, bridgeOther, edgeOther) == 0.0 &&
+                        ((IsPointOnSegment(edgeOther, allowed, bridgeOther, 0.0f)) ||
+                         (IsPointOnSegment(bridgeOther, allowed, edgeOther, 0.0f))))
+                    {
+                        return true; // 共有端点だけでなく、辺の内部も重なっている。
+                    }
+                    continue;
+                }
             }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -8219,70 +8369,44 @@ public sealed class MeshPlaneSplitter
         Vector2 secondEnd,
         float epsilon)
     {
-        float firstCross =
-            Cross2D(
-                firstEnd - firstStart,
-                secondStart - firstStart);
+        if (!DoBoundsOverlap(Vector2.Min(firstStart, firstEnd), Vector2.Max(firstStart, firstEnd),
+                Vector2.Min(secondStart, secondEnd), Vector2.Max(secondStart, secondEnd), epsilon))
+        {
+            return false;
+        }
 
-        float secondCross =
-            Cross2D(
-                firstEnd - firstStart,
-                secondEnd - firstStart);
+        double firstCross = CalculateOrientation(firstStart, firstEnd, secondStart);
+        double secondCross = CalculateOrientation(firstStart, firstEnd, secondEnd);
+        double thirdCross = CalculateOrientation(secondStart, secondEnd, firstStart);
+        double fourthCross = CalculateOrientation(secondStart, secondEnd, firstEnd);
 
-        float thirdCross =
-            Cross2D(
-                secondEnd - secondStart,
-                firstStart - secondStart);
-
-        float fourthCross =
-            Cross2D(
-                secondEnd - secondStart,
-                firstEnd - secondStart);
-
-        if (((firstCross > epsilon && secondCross < -epsilon) ||
-             (firstCross < -epsilon && secondCross > epsilon)) &&
-            ((thirdCross > epsilon && fourthCross < -epsilon) ||
-             (thirdCross < -epsilon && fourthCross > epsilon)))
+        // 厳密な交差を先に判定する。距離epsilonを外積（長さの二乗）と比較すると、
+        // 小さな切断面の交差を見逃す。差分からdoubleで計算して丸めも抑える。
+        if (((firstCross > 0.0 && secondCross < 0.0) ||
+             (firstCross < 0.0 && secondCross > 0.0)) &&
+            ((thirdCross > 0.0 && fourthCross < 0.0) ||
+             (thirdCross < 0.0 && fourthCross > 0.0)))
         {
             return true;
         }
 
-        if (Mathf.Abs(firstCross) <= epsilon &&
-            IsPointOnSegment(
-                secondStart,
-                firstStart,
-                firstEnd,
-                epsilon))
-        {
-            return true;
-        }
+        // 端点接触の許容誤差は距離を各辺の長さで面積の次元へ変換する。
+        double firstTolerance = (double)epsilon * (firstEnd - firstStart).magnitude;
+        double secondTolerance = (double)epsilon * (secondEnd - secondStart).magnitude;
+        return (Math.Abs(firstCross) <= firstTolerance &&
+                IsPointOnSegment(secondStart, firstStart, firstEnd, epsilon)) ||
+               (Math.Abs(secondCross) <= firstTolerance &&
+                IsPointOnSegment(secondEnd, firstStart, firstEnd, epsilon)) ||
+               (Math.Abs(thirdCross) <= secondTolerance &&
+                IsPointOnSegment(firstStart, secondStart, secondEnd, epsilon)) ||
+               (Math.Abs(fourthCross) <= secondTolerance &&
+                IsPointOnSegment(firstEnd, secondStart, secondEnd, epsilon));
+    }
 
-        if (Mathf.Abs(secondCross) <= epsilon &&
-            IsPointOnSegment(
-                secondEnd,
-                firstStart,
-                firstEnd,
-                epsilon))
-        {
-            return true;
-        }
-
-        if (Mathf.Abs(thirdCross) <= epsilon &&
-            IsPointOnSegment(
-                firstStart,
-                secondStart,
-                secondEnd,
-                epsilon))
-        {
-            return true;
-        }
-
-        return Mathf.Abs(fourthCross) <= epsilon &&
-               IsPointOnSegment(
-                   firstEnd,
-                   secondStart,
-                   secondEnd,
-                   epsilon);
+    private static double CalculateOrientation(Vector2 a, Vector2 b, Vector2 c)
+    {
+        return ((double)b.x - a.x) * ((double)c.y - a.y) -
+               ((double)b.y - a.y) * ((double)c.x - a.x);
     }
 
     private static bool IsPointOnSegment(
@@ -8330,10 +8454,9 @@ public sealed class MeshPlaneSplitter
                 (current.y > point.y) !=
                 (previous.y > point.y) &&
                 point.x <
-                (previous.x - current.x) *
-                (point.y - current.y) /
-                (previous.y - current.y) +
-                current.x;
+                ((double)previous.x - current.x) *
+                ((double)point.y - current.y) /
+                ((double)previous.y - current.y) + current.x;
 
             if (intersects)
             {

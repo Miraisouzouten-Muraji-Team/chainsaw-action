@@ -24,6 +24,23 @@ public sealed class ChainsawMeshCutProcessor
 
 
 
+    private static readonly ProfilerMarker readSourceVerticesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ReadSourceVertices");
+    private static readonly ProfilerMarker readSourceTrianglesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ReadSourceTriangles");
+    private static readonly ProfilerMarker calculateCutRangeProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.CalculateCutRange");
+    private static readonly ProfilerMarker findPlaneProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.FindCutPlane");
+    private static readonly ProfilerMarker validatePlaneProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ValidatePlaneCandidate");
+    private static readonly ProfilerMarker fallbackPlaneProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.FallbackPlanes");
+    private static readonly ProfilerMarker connectivityCacheProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.GetConnectivity");
+    private static readonly ProfilerMarker splitCandidateProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Processor.SplitCandidate");
+
     private const float MIN_DIRECTION_SQR_MAGNITUDE = 0.00000001f;
 
     // 現在の既知のSource Vertex数（約30,002）を収容し、Plane候補検証のGeneration管理を
@@ -178,7 +195,10 @@ public sealed class ChainsawMeshCutProcessor
         {
             // 配列Propertyではなく、Capacityを保持するListへ直接読み込む。
             // Mesh.GetVerticesはList内容を置換するため、前回要素をコピーせず再利用できる。
-            sourceMesh.GetVertices(sourceVertices);
+            using (readSourceVerticesProfilerMarker.Auto())
+            {
+                sourceMesh.GetVertices(sourceVertices);
+            }
 
             if (sourceVertices.Count != sourceMesh.vertexCount)
             {
@@ -255,6 +275,7 @@ public sealed class ChainsawMeshCutProcessor
 
             string TrySplitCandidate(Plane plane, bool hasPlaneTouchingEdges)
             {
+                using var splitCandidateScope = splitCandidateProfilerMarker.Auto();
                 if (useSharedMeshConnectivityCache && sourceConnectivityVertexIds == null)
                 {
                     sourceConnectivityVertexIds =
@@ -405,6 +426,7 @@ public sealed class ChainsawMeshCutProcessor
         IReadOnlyList<Vector3> sourceVertices,
         out bool cacheHit)
     {
+        using var connectivityCacheScope = connectivityCacheProfilerMarker.Auto();
         if (sourceConnectivityVertexIdsBySharedMesh.TryGetValue(
                 sourceMesh,
                 out int[] cachedConnectivityVertexIds) &&
@@ -568,6 +590,7 @@ public sealed class ChainsawMeshCutProcessor
         out List<List<int>> sourceTrianglesBySubMesh,
         out string failureReason)
     {
+        using var readSourceTrianglesScope = readSourceTrianglesProfilerMarker.Auto();
         sourceTrianglesBySubMesh =
             AcquireReusableList(
                 sourceTrianglesBySubMeshListPool,
@@ -693,9 +716,9 @@ public sealed class ChainsawMeshCutProcessor
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
+        using var findPlaneScope = findPlaneProfilerMarker.Auto();
         string lastTrajectoryCandidateFailure = null;
         string lastTrajectorySplitFailure = null;
-        bool hadCrossingTrajectoryCandidate = false;
         int sampleCount = localTipPositions.Count;
 
         // Plane候補ごとにListを生成せず、軌跡候補とFallback候補で同じ領域を再利用する。
@@ -779,7 +802,6 @@ public sealed class ChainsawMeshCutProcessor
             }
 
             // 次の候補を検証する前に、このPlaneに対応する距離・分類バッファで分割を試す。
-            hadCrossingTrajectoryCandidate |= intersectionSegmentCount > 0;
             string splitFailure = trySplitCandidate(candidatePlane, hasPlaneTouchingEdges);
             if (splitFailure != null)
             {
@@ -811,15 +833,9 @@ public sealed class ChainsawMeshCutProcessor
             return true;
         }
 
-        // 軌跡由来の候補が予備検証を通過していた場合は、分割処理の失敗として返す。
-        if (hadCrossingTrajectoryCandidate)
-        {
-            failureReason = lastTrajectorySplitFailure;
-            return false;
-        }
-
-        // 軌跡由来の角度ではCut Rangeを守れない場合、従来のAxis直交Planeを試す。
-        // 位置は軌跡サンプルから選ぶため、切断高さ/左右位置は可能な限り攻撃軌跡へ追従する。
+        // 予備検証に通っても、輪郭生成やCapの三角形分割が成立するとは限らない。
+        // 全軌跡候補が失敗した場合に限り、既存のAxis直交Planeへフォールバックする。
+        // Cut Rangeの予備検証・最終境界検証は従来どおり必須とする。
         if (TryCutWithAxisAlignedFallbackPlanes(
                 sourceVertices,
                 sourceTrianglesBySubMesh,
@@ -997,6 +1013,7 @@ public sealed class ChainsawMeshCutProcessor
         out float cutRangeGeometryEpsilon,
         out string failureReason)
     {
+        using var cutRangeScope = calculateCutRangeProfilerMarker.Auto();
         cutRangeSpaceBounds = default;
         cutRangeMinimum = 0.0f;
         cutRangeMaximum = 0.0f;
@@ -1147,6 +1164,7 @@ public sealed class ChainsawMeshCutProcessor
         out bool hasPlaneTouchingEdges,
         out string failureReason)
     {
+        using var validatePlaneScope = validatePlaneProfilerMarker.Auto();
         intersectionMinimum =
             float.PositiveInfinity;
 
@@ -1724,6 +1742,7 @@ public sealed class ChainsawMeshCutProcessor
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
+        using var fallbackPlaneScope = fallbackPlaneProfilerMarker.Auto();
         Matrix4x4 cutRangeSpaceToSource =
             sourceToCutRangeSpace.inverse;
 

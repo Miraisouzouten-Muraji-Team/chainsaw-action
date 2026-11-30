@@ -5,6 +5,92 @@ using UnityEngine.InputSystem.Controls;
 
 public class SensorPlayerController : MonoBehaviour
 {
+    private LastEnemyImpactDisplay impactFrameOwner;
+    private Vector3 impactFramePosition;
+    private Quaternion impactFrameRotation;
+    private Vector3 impactFrameVelocity;
+    private Vector3 impactFrameAngularVelocity;
+    private RigidbodyConstraints impactFrameConstraints;
+    private RigidbodyInterpolation impactFrameInterpolation;
+    private readonly List<(Animator animator, float speed)> impactFrameAnimators = new();
+    private float impactFramePendingHurt;
+
+    public bool IsImpactFrameFrozen => impactFrameOwner != null;
+
+    // 撃破時に見えている位置と姿勢を保持し、移動・物理・Animatorを一時停止する。
+    public bool FreezeForImpactFrame(LastEnemyImpactDisplay display)
+    {
+        if (!isActiveAndEnabled || playerRigidbody == null || display == null) return false;
+        if (IsImpactFrameFrozen) return impactFrameOwner == display;
+
+        Rigidbody body = playerRigidbody;
+        impactFrameOwner = display;
+        impactFramePosition = body.transform.position;
+        impactFrameRotation = body.transform.rotation;
+        impactFrameConstraints = body.constraints;
+        impactFrameInterpolation = body.interpolation;
+        impactFrameVelocity = body.linearVelocity;
+        impactFrameAngularVelocity = body.angularVelocity;
+        impactFramePendingHurt = 0f;
+        body.interpolation = RigidbodyInterpolation.None;
+
+        foreach (Animator animator in GetComponentsInChildren<Animator>())
+            impactFrameAnimators.Add((animator, animator.speed));
+
+        HoldImpactFramePose();
+        return true;
+    }
+
+    // 直前の命中処理に続く位置更新も打ち消し、保存した姿勢を表示と物理で共有する。
+    private void HoldImpactFramePose()
+    {
+        Rigidbody body = playerRigidbody;
+        if (body == null) return;
+        if (!body.isKinematic)
+        {
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            if (body.constraints != RigidbodyConstraints.FreezeAll) body.constraints = RigidbodyConstraints.FreezeAll;
+        }
+        if (body.position != impactFramePosition) body.position = impactFramePosition;
+        if (body.rotation != impactFrameRotation) body.rotation = impactFrameRotation;
+        if (body.transform.position != impactFramePosition || body.transform.rotation != impactFrameRotation)
+            body.transform.SetPositionAndRotation(impactFramePosition, impactFrameRotation);
+        for (int i = 0; i < impactFrameAnimators.Count; i++)
+        {
+            var entry = impactFrameAnimators[i];
+            if (entry.animator == null || entry.animator.speed == 0f) continue;
+            // 命中処理の側で再生速度が更新された場合は、その速度を演出終了後に使う。
+            impactFrameAnimators[i] = (entry.animator, entry.animator.speed);
+            entry.animator.speed = 0f;
+        }
+    }
+
+    // 演出が終わったら、固定した位置から元の速度とアニメーションを再開する。
+    public void ReleaseImpactFrameFreeze(LastEnemyImpactDisplay display)
+    {
+        if (impactFrameOwner != display || display == null) return;
+        if (isActiveAndEnabled) HoldImpactFramePose();
+        impactFrameOwner = null;
+        Rigidbody body = playerRigidbody;
+        if (body != null)
+        {
+            if (body.constraints == RigidbodyConstraints.FreezeAll) body.constraints = impactFrameConstraints;
+            body.interpolation = impactFrameInterpolation;
+            if (isActiveAndEnabled && !body.isKinematic)
+            {
+                body.linearVelocity = impactFrameVelocity;
+                body.angularVelocity = impactFrameAngularVelocity;
+            }
+        }
+        foreach (var entry in impactFrameAnimators)
+            if (entry.animator != null && entry.animator.speed == 0f) entry.animator.speed = entry.speed;
+        impactFrameAnimators.Clear();
+        float pendingHurt = impactFramePendingHurt;
+        impactFramePendingHurt = 0f;
+        if (isActiveAndEnabled && pendingHurt > 0f) BeginDamageStun(pendingHurt);
+    }
+
     [System.Serializable]
     private sealed class MovementEffectSetting
     {
@@ -748,6 +834,11 @@ public class SensorPlayerController : MonoBehaviour
 
     void Update()
     {
+        if (IsImpactFrameFrozen)
+        {
+            if (input != null) input.ResetInput();
+            return;
+        }
         if (IsDamageStunned)
         {
             impactBufferedAction = ImpactBufferedAction.None;
@@ -874,6 +965,11 @@ public class SensorPlayerController : MonoBehaviour
     // PlayerParameterの設定を読み、食い込み・ジャンプ・移動を物理更新する。
     private void FixedUpdate()
     {
+        if (IsImpactFrameFrozen)
+        {
+            HoldImpactFramePose();
+            return;
+        }
         float deltaTime = Time.fixedDeltaTime;
 
         if (playerRigidbody == null || playerRigidbody.isKinematic)
@@ -898,6 +994,7 @@ public class SensorPlayerController : MonoBehaviour
         // 前回の本体衝突による接触攻撃は、敵とプレイヤー双方の衝突通知後に確定する。
         // 被弾硬直による早期returnより先に実行する。
         if (chainsawDigging != null) chainsawDigging.FlushMovementCollisionHits();
+        if (IsImpactFrameFrozen) return;
 
         // 前回指示した上昇速度と、物理更新後の実移動を比較する。
         CheckWallClimbProgress(deltaTime);
@@ -1487,6 +1584,11 @@ public class SensorPlayerController : MonoBehaviour
         // ダメージと被弾演出は受信側で処理済み。硬直だけを開始前に判定する。
         if (!isActiveAndEnabled || playerRigidbody == null || playerAnimator == null || !CanStartGroundHurt())
             return;
+        if (IsImpactFrameFrozen)
+        {
+            impactFramePendingHurt = Mathf.Max(impactFramePendingHurt, Mathf.Max(0.01f, duration));
+            return;
+        }
 
         ClearEnemyReleaseFlight();
         ClearCeilingJumpRelease();
@@ -2816,7 +2918,7 @@ public class SensorPlayerController : MonoBehaviour
     // 接地・角補正・食い込み衝突を処理し、通常ジャンプの天井猶予を記録する。
     void OnCollisionEnter(Collision collision)
     {
-        if (!isActiveAndEnabled)
+        if (!isActiveAndEnabled || IsImpactFrameFrozen)
         {
             return;
         }
@@ -2850,7 +2952,7 @@ public class SensorPlayerController : MonoBehaviour
     // 継続接触を更新する。天井猶予は接触通知ごとに延長せず、同じジャンプでは一度だけ開始する。
     void OnCollisionStay(Collision collision)
     {
-        if (!isActiveAndEnabled)
+        if (!isActiveAndEnabled || IsImpactFrameFrozen)
         {
             return;
         }
@@ -2884,7 +2986,7 @@ public class SensorPlayerController : MonoBehaviour
 
     void OnTriggerStay(Collider other)
     {
-        if (isActiveAndEnabled && attackHitReceiver != null)
+        if (isActiveAndEnabled && !IsImpactFrameFrozen && attackHitReceiver != null)
             attackHitReceiver.ObserveDiggingBodyTrigger(other);
     }
 
@@ -3329,7 +3431,8 @@ public class SensorPlayerController : MonoBehaviour
     // アニメーション更新後のポーズに、床食い込み中の坂の角度を重ねる。
     private void LateUpdate()
     {
-        UpdateFloorDiggingVisual();
+        if (IsImpactFrameFrozen) HoldImpactFramePose();
+        else UpdateFloorDiggingVisual();
         if (weakStartEffect != null && !weakEffectPaused && Time.time >= weakEffectExpiresAt)
             ReleaseWeakStartEffect();
         FollowAttackTrails();
@@ -4296,6 +4399,7 @@ public class SensorPlayerController : MonoBehaviour
     // 接地・食い込み・攻撃などの実行状態を解除し、物理設定を復元する。
     void OnDisable()
     {
+        if (IsImpactFrameFrozen) impactFrameOwner.CancelForPlayer(this);
         ClearWallRecoveryContacts();
         wallRecoveryMotionStep = double.NegativeInfinity;
         diggingContactSlowStart = float.NegativeInfinity;

@@ -1,0 +1,12 @@
+fileFormatVersion: 2
+guid: 04bf5dffa73343ff8ffb324659d31cff
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - warningSheet: {fileID: 2800000, guid: 195372f8f2264fb1838c60e371613773, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData:
+  assetBundleName:
+  assetBundleVariant:

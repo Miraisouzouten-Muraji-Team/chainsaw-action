@@ -58,6 +58,7 @@ public sealed class ChainsawMeshCutProcessor
     private static int[] sourceVertexPlaneDistanceGenerationBuffer;
     private static int sourceVertexPlaneDistanceGenerationBufferLeaseState;
     private static int sourceVertexPlaneDistanceGeneration;
+    private static int diagnosticCutRequestSequence;
 
     private static readonly Stack<List<Vector3>> sourceVertexListPool =
         new Stack<List<Vector3>>();
@@ -100,6 +101,7 @@ public sealed class ChainsawMeshCutProcessor
         }
 
         sourceVertexPlaneDistanceGeneration = 0;
+        diagnosticCutRequestSequence = 0;
         sourceVertexPlaneDistanceGenerationBufferLeaseState = 0;
 
         // Domain Reload無効でも前回PlayのMesh参照とConnectivity配列を持ち越さない。
@@ -721,16 +723,30 @@ public sealed class ChainsawMeshCutProcessor
         string lastTrajectorySplitFailure = null;
         int sampleCount = localTipPositions.Count;
 
+        // 事前検証で棄却した候補は数えず、実際の分割試行だけをFallbackまで通し番号で記録する。
+        int cutRequestId = enableDiagnostics
+            ? Interlocked.Increment(ref diagnosticCutRequestSequence)
+            : 0;
+        int splitAttemptCount = 0;
+
         // Plane候補ごとにListを生成せず、軌跡候補とFallback候補で同じ領域を再利用する。
         var intersectionPointBuffer =
             new List<Vector3>(3);
 
-        // Bake済み軌跡の後半だけに固定せず、軌跡全体から順に候補を探す。
+        // 軌跡末尾の候補よりも1サンプル前の候補で分割に成功した計測結果を踏まえ、
+        // 最初の2候補の評価順だけを入れ替える。末尾の候補も予備として残し、全候補を探索可能にする。
         // Cut Rangeは最終的な切断境界のハード制約なので、範囲外までMeshを横切るPlaneは採用しない。
-        for (int endIndex = sampleCount - 1;
-             endIndex >= 1;
-             endIndex--)
+        for (int candidateIndex = 0;
+             candidateIndex < sampleCount - 1;
+             candidateIndex++)
         {
+            int sampleOffset = candidateIndex;
+            if (sampleCount > 2 && candidateIndex < 2)
+            {
+                sampleOffset = 1 - candidateIndex;
+            }
+
+            int endIndex = sampleCount - 1 - sampleOffset;
             int startIndex = Mathf.Max(
                 0,
                 endIndex - cutDirectionSampleCount + 1);
@@ -803,6 +819,30 @@ public sealed class ChainsawMeshCutProcessor
 
             // 次の候補を検証する前に、このPlaneに対応する距離・分類バッファで分割を試す。
             string splitFailure = trySplitCandidate(candidatePlane, hasPlaneTouchingEdges);
+            if (enableDiagnostics)
+            {
+                LogSplitAttemptDiagnostic(
+                    cutRequestId,
+                    ++splitAttemptCount,
+                    "Trajectory",
+                    candidateIndex,
+                    sampleCount,
+                    startIndex,
+                    endIndex,
+                    candidatePlane,
+                    correctedPlanePoint,
+                    originalPointInCutRangeSpace,
+                    correctedPointInCutRangeSpace,
+                    cutRangeAxis,
+                    cutRangeMinimum,
+                    cutRangeMaximum,
+                    intersectionMinimum,
+                    intersectionMaximum,
+                    intersectionSegmentCount,
+                    hasPlaneTouchingEdges,
+                    splitFailure);
+            }
+
             if (splitFailure != null)
             {
                 lastTrajectorySplitFailure = splitFailure;
@@ -856,6 +896,8 @@ public sealed class ChainsawMeshCutProcessor
                 cutRangeGeometryEpsilon,
                 intersectionPointBuffer,
                 enableDiagnostics,
+                cutRequestId,
+                ref splitAttemptCount,
                 ref planeDistanceCacheCandidateCount,
                 ref planeDistanceCacheRequestCount,
                 ref planeDistanceCalculationCount,
@@ -1735,6 +1777,8 @@ public sealed class ChainsawMeshCutProcessor
         float cutRangeGeometryEpsilon,
         List<Vector3> intersectionPointBuffer,
         bool enableDiagnostics,
+        int cutRequestId,
+        ref int splitAttemptCount,
         ref int planeDistanceCacheCandidateCount,
         ref int planeDistanceCacheRequestCount,
         ref int planeDistanceCalculationCount,
@@ -1786,6 +1830,14 @@ public sealed class ChainsawMeshCutProcessor
             candidateAxisPositions,
             (cutRangeMinimum + cutRangeMaximum) * 0.5f,
             cutRangeGeometryEpsilon);
+
+        // Y軸の上限付近では複雑な切断境界による分割失敗が計測されているため、
+        // 既存候補を低い位置から試す。成功率を維持するため候補自体は除外しない。
+        // X/Z軸の切断では高さを表さないため、従来の軌跡順を維持する。
+        if (cutRangeAxis == MeshCutRangeAxis.Y)
+        {
+            candidateAxisPositions.Sort();
+        }
 
         string lastFailureReason = null;
         string lastSplitFailure = null;
@@ -1863,6 +1915,30 @@ public sealed class ChainsawMeshCutProcessor
             }
 
             string splitFailure = trySplitCandidate(planeInSourceSpace, hasPlaneTouchingEdges);
+            if (enableDiagnostics)
+            {
+                LogSplitAttemptDiagnostic(
+                    cutRequestId,
+                    ++splitAttemptCount,
+                    "AxisAlignedFallback",
+                    candidateIndex,
+                    localTipPositions.Count,
+                    -1,
+                    -1,
+                    planeInSourceSpace,
+                    planePointInSourceSpace,
+                    planePointInCutRangeSpace,
+                    planePointInCutRangeSpace,
+                    cutRangeAxis,
+                    cutRangeMinimum,
+                    cutRangeMaximum,
+                    intersectionMinimum,
+                    intersectionMaximum,
+                    intersectionSegmentCount,
+                    hasPlaneTouchingEdges,
+                    splitFailure);
+            }
+
             if (splitFailure != null)
             {
                 lastSplitFailure = splitFailure;
@@ -2289,6 +2365,54 @@ public sealed class ChainsawMeshCutProcessor
     {
         return (first - second).sqrMagnitude <=
                geometryEpsilon * geometryEpsilon;
+    }
+
+    /// <summary>
+    /// 分割を実行した候補の入力Planeと成否を、成功・失敗にかかわらず1試行につき1件記録する。
+    /// CandidateIndexは各探索内の0始まりの評価順。Fallbackでは重複除外・優先順位適用後の軸位置順を表す。
+    /// </summary>
+    private static void LogSplitAttemptDiagnostic(
+        int cutRequestId,
+        int splitAttempt,
+        string selectionMode,
+        int candidateIndex,
+        int sampleCount,
+        int trajectoryStartIndex,
+        int trajectoryEndIndex,
+        Plane plane,
+        Vector3 planePointInSourceSpace,
+        Vector3 originalPointInCutRangeSpace,
+        Vector3 correctedPointInCutRangeSpace,
+        MeshCutRangeAxis cutRangeAxis,
+        float cutRangeMinimum,
+        float cutRangeMaximum,
+        float intersectionMinimum,
+        float intersectionMaximum,
+        int intersectionSegmentCount,
+        bool hasPlaneTouchingEdges,
+        string splitFailure)
+    {
+        string trajectorySamples = trajectoryStartIndex >= 0
+            ? $"{trajectoryStartIndex}-{trajectoryEndIndex}"
+            : "N/A";
+
+        Debug.Log(
+            "[MeshCutSplitAttemptDiagnostic] " +
+            $"CutRequestId={cutRequestId}, Frame={Time.frameCount}, " +
+            $"SplitAttempt={splitAttempt}, Mode={selectionMode}, " +
+            $"CandidateIndex={candidateIndex}, SampleCount={sampleCount}, " +
+            $"TrajectorySamples={trajectorySamples}, " +
+            $"Success={splitFailure == null}\n" +
+            $"PlanePointSourceSpace={FormatDiagnosticVector3(planePointInSourceSpace)}, " +
+            $"PlaneNormalSourceSpace={FormatDiagnosticVector3(plane.normal)}, " +
+            $"PlaneDistance={plane.distance:R}\n" +
+            $"OriginalPointCutRangeSpace={FormatDiagnosticVector3(originalPointInCutRangeSpace)}, " +
+            $"CorrectedPointCutRangeSpace={FormatDiagnosticVector3(correctedPointInCutRangeSpace)}\n" +
+            $"Axis={cutRangeAxis}, AllowedRange=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}], " +
+            $"BoundaryRange=[{intersectionMinimum:F6}, {intersectionMaximum:F6}], " +
+            $"IntersectionSegmentCount={intersectionSegmentCount}, " +
+            $"HasPlaneTouchingEdges={hasPlaneTouchingEdges}\n" +
+            $"FailureReason={splitFailure ?? "None"}");
     }
 
     /// <summary>

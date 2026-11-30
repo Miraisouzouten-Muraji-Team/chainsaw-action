@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
@@ -28,6 +28,11 @@ public sealed class StandardEnemyDeathStrategy :
 
         private static readonly ProfilerMarker diggingDeathMeshProfilerMarker =
             new ProfilerMarker("EnemyMeshCut.Death.Digging.Total");
+
+    private static readonly ProfilerMarker rebuildNormalTrajectoryProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Death.Normal.RebuildTrajectory");
+    private static readonly ProfilerMarker startNormalPieceEffectsProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Death.Normal.StartPieceEffects");
 
     private const float COORDINATE_ROUND_TRIP_WARNING_THRESHOLD = 0.001f;
     private const float SCALE_DIFFERENCE_WARNING_THRESHOLD = 0.001f;
@@ -964,6 +969,7 @@ public sealed class StandardEnemyDeathStrategy :
         ChainsawAttackTrajectoryProfile trajectoryProfile,
         Transform trajectoryReferenceTransform)
     {
+        using var rebuildTrajectoryScope = rebuildNormalTrajectoryProfilerMarker.Auto();
         var worldSamples =
             new List<ChainsawBladeTrajectorySample>(
                 trajectoryProfile.SampleCount);
@@ -1585,6 +1591,7 @@ public sealed class StandardEnemyDeathStrategy :
         PlayerAttackHitData lethalHit,
         bool useWeakAttackRotationRatio)
     {
+        using var startPieceEffectsScope = startNormalPieceEffectsProfilerMarker.Auto();
         var cutPieceTransforms =
             new List<Transform>();
 

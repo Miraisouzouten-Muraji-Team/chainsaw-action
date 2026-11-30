@@ -382,9 +382,16 @@ public class SensorPlayerController : MonoBehaviour
 
     private Quaternion rightFacingRotation;
 
-    [Tooltip("床に食い込んでいる間、見た目を地面の傾きに合わせます。見た目の親には物理判定を含まない子オブジェクトを指定してください。")]
+    [Tooltip("床に食い込んでいる間、表示用モデルの姿勢を地面の傾きに合わせます。")]
     [SerializeField] private bool alignFloorDiggingVisual = true;
+
+    [Tooltip("坂に合わせて傾けるモデルの親です。空欄なら、見た目の親やスキンメッシュから探します。プレイヤー本体や接地用オブジェクトとは分けてください。")]
+    [SerializeField] private Transform floorDiggingModelRoot;
+
+    private Transform floorDiggingTiltTarget;
     private bool floorDiggingVisualApplied;
+    private Quaternion floorDiggingRotationBeforeTilt;
+    private Quaternion floorDiggingAppliedRotation;
 
     // 空中で開始した攻撃は重力変動
     private bool isAirAttackCombo;
@@ -675,6 +682,8 @@ public class SensorPlayerController : MonoBehaviour
             rightFacingRotation = visualRoot.localRotation;
             ApplyFacingRotation();
         }
+
+        floorDiggingTiltTarget = FindFloorDiggingTiltTarget();
     }
 
     void OnEnable()
@@ -3317,29 +3326,110 @@ public class SensorPlayerController : MonoBehaviour
         wallRecoveryContactStep = double.NegativeInfinity;
     }
 
-    // アニメーション更新後に床食い込みの傾きを反映し、解除時には通常の向きへ戻す。
+    // アニメーション更新後のポーズに、床食い込み中の坂の角度を重ねる。
     private void LateUpdate()
     {
-        bool shouldAlign = alignFloorDiggingVisual &&
-            chainsawDigging != null && chainsawDigging.isActiveAndEnabled &&
-            chainsawDigging.IsDigging && chainsawDigging.Surface == ChainsawSurface.Floor;
-
-        if (shouldAlign && visualRoot != null && visualRoot != transform)
-        {
-            ApplyFacingRotation();
-            floorDiggingVisualApplied = true;
-        }
-        else if (floorDiggingVisualApplied)
-        {
-            floorDiggingVisualApplied = false;
-            ApplyFacingRotation();
-        }
+        UpdateFloorDiggingVisual();
         if (weakStartEffect != null && !weakEffectPaused && Time.time >= weakEffectExpiresAt)
             ReleaseWeakStartEffect();
         FollowAttackTrails();
     }
 
-    // 入力方向に合わせてXスケールを切り替え、床食い込み中はワールド空間の坂の傾きを加える。
+    // 手動指定を優先し、未指定なら物理判定を含まないモデルの親を探す。
+    private Transform FindFloorDiggingTiltTarget()
+    {
+        if (floorDiggingModelRoot != null)
+        {
+            if (CanTiltFloorDiggingModel(floorDiggingModelRoot)) return floorDiggingModelRoot;
+
+            if (alignFloorDiggingVisual)
+                Debug.LogWarning("Floor Digging Model Rootには、接地判定や本体Colliderを含まない子モデルを指定してください。", this);
+            return null;
+        }
+
+        if (CanTiltFloorDiggingModel(visualRoot)) return visualRoot;
+
+        foreach (SkinnedMeshRenderer renderer in GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            Transform candidate = renderer.transform;
+            Transform rootBone = renderer.rootBone;
+
+            // メッシュと骨が別の枝にある場合は、両方を含む親までたどる。
+            while (candidate != transform && rootBone != null && !rootBone.IsChildOf(candidate))
+                candidate = candidate.parent;
+
+            if (!CanTiltFloorDiggingModel(candidate)) continue;
+
+            // モデル全体を一緒に傾けるため、安全に回せる範囲で親まで広げる。
+            while (CanTiltFloorDiggingModel(candidate.parent))
+                candidate = candidate.parent;
+
+            return candidate;
+        }
+
+        return null;
+    }
+
+    // モデルを回転させてもRigidbody、接地位置、本体Colliderを動かさないことを確認する。
+    private bool CanTiltFloorDiggingModel(Transform candidate)
+    {
+        if (candidate == null || candidate == transform || !candidate.IsChildOf(transform) ||
+            groundCheckTransform.IsChildOf(candidate))
+            return false;
+
+        foreach (Collider bodyCollider in wallTopBodyColliders)
+        {
+            if (bodyCollider != null && !bodyCollider.isTrigger && bodyCollider.transform.IsChildOf(candidate))
+                return false;
+        }
+
+        return true;
+    }
+
+    // 移動に採用した床の法線から、親の左右反転を考慮した表示用の傾きを作る。
+    private void UpdateFloorDiggingVisual()
+    {
+        if (!alignFloorDiggingVisual || floorDiggingTiltTarget == null ||
+            chainsawDigging == null || !chainsawDigging.isActiveAndEnabled ||
+            chainsawDigging.Surface != ChainsawSurface.Floor)
+        {
+            RestoreFloorDiggingVisual();
+            return;
+        }
+
+        Vector3 normal = chainsawDigging.SurfaceNormal;
+        Transform parent = floorDiggingTiltTarget.parent;
+        if (normal.y <= 0f || normal.x == 0f || parent == null)
+        {
+            RestoreFloorDiggingVisual();
+            return;
+        }
+
+        Vector3 localLevel = parent.InverseTransformVector(Vector3.right);
+        Vector3 localTangent = parent.InverseTransformVector(new Vector3(normal.y, -normal.x, 0f));
+        Quaternion pose = floorDiggingTiltTarget.localRotation;
+
+        // Animatorが姿勢を更新した場合だけ補正の基準を取り直し、傾きを毎フレーム加算しない。
+        if (!floorDiggingVisualApplied || !pose.Equals(floorDiggingAppliedRotation))
+            floorDiggingRotationBeforeTilt = pose;
+
+        Quaternion tilt = Quaternion.FromToRotation(localLevel, localTangent);
+        floorDiggingTiltTarget.localRotation = tilt * floorDiggingRotationBeforeTilt;
+        floorDiggingAppliedRotation = floorDiggingTiltTarget.localRotation;
+        floorDiggingVisualApplied = true;
+    }
+
+    // 平地・離脱・死亡時は、この処理が加えた傾きだけを戻す。
+    private void RestoreFloorDiggingVisual()
+    {
+        if (floorDiggingVisualApplied && floorDiggingTiltTarget != null &&
+            floorDiggingTiltTarget.localRotation.Equals(floorDiggingAppliedRotation))
+            floorDiggingTiltTarget.localRotation = floorDiggingRotationBeforeTilt;
+
+        floorDiggingVisualApplied = false;
+    }
+
+    // 入力方向に合わせて、従来どおり見た目のXスケールを切り替える。
     private void ApplyFacingRotation()
     {
         if (visualRoot == null)
@@ -3352,21 +3442,6 @@ public class SensorPlayerController : MonoBehaviour
         scale.x = facingDirection < 0f ? -1f : 1f;
         visualRoot.localScale = scale;
         visualRoot.localRotation = rightFacingRotation;
-
-        if (!alignFloorDiggingVisual || !isActiveAndEnabled ||
-            visualRoot == transform || chainsawDigging == null ||
-            !chainsawDigging.isActiveAndEnabled || !chainsawDigging.IsDigging ||
-            chainsawDigging.Surface != ChainsawSurface.Floor)
-            return;
-
-        Vector3 normal = chainsawDigging.SurfaceNormal;
-        normal.z = 0f;
-        if (normal.sqrMagnitude <= 0.0001f || normal.y <= 0f)
-            return;
-
-        // 左右反転より外側で傾けるため、左向きでも坂の上下が逆転しない。
-        Quaternion slopeRotation = Quaternion.FromToRotation(Vector3.up, normal.normalized);
-        visualRoot.rotation = slopeRotation * visualRoot.rotation;
     }
 
     private bool weakAttackHoldActive;
@@ -4241,11 +4316,7 @@ public class SensorPlayerController : MonoBehaviour
             chainsawDigging.MovementDiggingReleased -= BeginDiggingReleaseMomentum;
         impactBufferedAction = ImpactBufferedAction.None;
         // 死亡などでControllerが停止しても、床の傾きを見た目に残さない。
-        if (floorDiggingVisualApplied)
-        {
-            floorDiggingVisualApplied = false;
-            ApplyFacingRotation();
-        }
+        RestoreFloorDiggingVisual();
         ResetCeilingFallGrace(true);
         walkEffectRemaining = 0f;
         effectGroundStateInitialized = false;

@@ -41,6 +41,19 @@ public class CameraShake_System : MonoBehaviour
         isShaking = true;
     }
 
+    // 対象のTransformに現在残っている描画用の揺れを、ワールド座標の差分で返す。
+    public Vector3 GetAppliedWorldOffset(Transform cameraTransform)
+    {
+        if (appliedTarget == null || cameraTransform == null || !cameraTransform.IsChildOf(appliedTarget) ||
+            (appliedTarget.localPosition - lastWrittenLocalPosition).sqrMagnitude > 0.0000000001f)
+        {
+            return Vector3.zero;
+        }
+
+        Transform parent = appliedTarget.parent;
+        return parent != null ? parent.TransformVector(appliedOffset) : appliedOffset;
+    }
+
     // LateUpdateの追従が前フレームの揺れを読み込まないよう、描画用の加算分を先に取り除く。
     // 物理更新では描画フレームと回数が一致しないため、この除去にはUpdateが必要。
     private void Update()

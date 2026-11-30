@@ -3288,8 +3288,39 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 3441346345115817877, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 584058787187884542}
   m_SourcePrefab: {fileID: 100100000, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
+--- !u!1 &6643334259386932065 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 3441346345115817877, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
+  m_PrefabInstance: {fileID: 8355236185970789620}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &584058787187884542
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6643334259386932065}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 04bf5dffa73343ff8ffb324659d31cff, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BattleAreaEnemyDirectionUI
+  battleAreas: []
+  activationTarget: {fileID: 4137190646497115990}
+  playerRoot: {fileID: 4137190646497115990}
+  gameplayCamera: {fileID: 6607921360783841346}
+  warningPrefab: {fileID: 1457639757322933662, guid: 7ee6148796b3a4c4ab7c51982d5baac1, type: 3}
+  indicatorSize: {x: 40, y: 30}
+  padding: 8
+  playerOverlapAlpha: 0.35
+  scanInterval: 0.2
+  extraHudAreas: []
+  ignoredHudRoots: []
 --- !u!224 &7317105067369248938 stripped
 RectTransform:
   m_CorrespondingSourceObject: {fileID: 1619140005065028702, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}

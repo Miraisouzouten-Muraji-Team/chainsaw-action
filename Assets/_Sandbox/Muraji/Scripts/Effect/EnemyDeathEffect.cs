@@ -49,6 +49,7 @@ public sealed class EnemyDeathEffect : MonoBehaviour
             enemyHealth.transform.position,
             deathEffectPrefab.transform.rotation);
 
+        LastEnemyImpactArea.NotifyEffect(effect);
         Destroy(effect, Mathf.Max(0.01f, effectLifetime));
     }
 

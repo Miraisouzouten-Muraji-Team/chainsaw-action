@@ -28,8 +28,10 @@ public class PlayerAnimator : MonoBehaviour
     private void LateUpdate()
     {
         if (animator == null || !animator.isActiveAndEnabled) return;
-        UpdateRequestedActionTransition();
         if (fallController == null) fallController = GetComponentInParent<SensorPlayerController>();
+        // 停止中は攻撃・空中モーションの遷移判定も保留する。
+        if (fallController != null && fallController.IsImpactFrameFrozen) return;
+        UpdateRequestedActionTransition();
         if (fallBody == null && fallController != null) fallBody = fallController.GetComponent<Rigidbody>();
         if (fallController == null || fallBody == null) return;
 

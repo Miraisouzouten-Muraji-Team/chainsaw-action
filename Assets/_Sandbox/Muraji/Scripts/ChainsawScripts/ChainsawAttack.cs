@@ -594,6 +594,7 @@ public class ChainsawAttack : MonoBehaviour
             !hitBox.enabled ||
             other == null ||
             !ChainsawContactZone.AllowsAttack(other) ||
+            (weakAttackController != null && weakAttackController.IsImpactFrameFrozen) ||
             Time.timeScale <= 0f || weakDigHolding)
         {
             return;
@@ -1030,6 +1031,7 @@ public class ChainsawAttack : MonoBehaviour
             Quaternion.identity
         );
 
+        LastEnemyImpactArea.NotifyEffect(particle);
         ParticleSystem particleSystem =
             particle.GetComponent<ParticleSystem>();
 
@@ -1076,6 +1078,9 @@ public class ChainsawAttack : MonoBehaviour
         void RecordDamage(int previousHealth, int currentHealth)
         {
             actualDamage += Mathf.Max(0, previousHealth - currentHealth);
+            // 初回の物理通知より先に生成・撃破された敵も、死亡演出前の姿勢で通知する。
+            if (previousHealth > 0 && currentHealth == 0)
+                LastEnemyImpactArea.NotifyLethalHit(enemyHealth);
         }
 
         enemyHealth.HealthChanged += RecordDamage;

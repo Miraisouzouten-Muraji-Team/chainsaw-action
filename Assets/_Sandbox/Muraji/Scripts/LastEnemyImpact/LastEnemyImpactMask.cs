@@ -1,0 +1,285 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+// キャラクターとエフェクトの可視領域だけを単色マスクとして描画する。
+internal static class LastEnemyImpactMask
+{
+    private const float FIRST_SLASH_PROGRESS = 0.075f;
+
+    private static readonly int BASE_MAP = Shader.PropertyToID("_BaseMap");
+    private static readonly int MAIN_TEX = Shader.PropertyToID("_MainTex");
+    private static readonly int BASE_COLOR = Shader.PropertyToID("_BaseColor");
+    private static readonly int TINT_COLOR = Shader.PropertyToID("_TintColor");
+    private static readonly int COLOR = Shader.PropertyToID("_Color");
+    private static readonly int ALPHA_CLIP = Shader.PropertyToID("_AlphaClip");
+    private static readonly int CUTOFF = Shader.PropertyToID("_Cutoff");
+    private static readonly int DST_BLEND = Shader.PropertyToID("_DstBlend");
+    private static readonly int BLEND_DST = Shader.PropertyToID("_BlendDst");
+    private static readonly int PROGRESS = Shader.PropertyToID("_Progress");
+    private static readonly int EDGE_SOFTNESS = Shader.PropertyToID("_EdgeSoftness");
+    private static readonly int TRAIL_LENGTH = Shader.PropertyToID("_TrailLength");
+    private static readonly int GLOBAL_ALPHA = Shader.PropertyToID("_GlobalAlpha");
+
+    // 最初は真っ黒な画像を作り、次の呼び出しで命中エフェクトを同じ画像へ足す。
+    internal static void Draw(IEnumerable<Renderer> subjects, RenderTexture target, Camera camera,
+        Matrix4x4 viewProjection, Plane[] planes, Shader shader, float opacityThreshold, float maxEffectViewportSpan, bool clear,
+        HashSet<ParticleSystemRenderer> primedEffects)
+    {
+        var meshes = new List<Mesh>();
+        var materials = new List<Material>();
+        var overrides = new MaterialPropertyBlock();
+        var commands = new CommandBuffer { name = "Last Enemy Impact" };
+        RenderTexture previous = RenderTexture.active;
+
+        try
+        {
+            commands.SetRenderTarget(target, clear ? RenderBufferLoadAction.DontCare : RenderBufferLoadAction.Load,
+                RenderBufferStoreAction.Store);
+            commands.SetViewport(new Rect(0, 0, target.width, target.height));
+            if (clear) commands.ClearRenderTarget(false, true, Color.black);
+
+            foreach (Renderer renderer in subjects)
+            {
+                if (!CanCapture(renderer, camera)) continue;
+                bool usesEffectMesh = renderer is ParticleSystemRenderer || renderer is LineRenderer || renderer is TrailRenderer;
+                bool effect = !clear || usesEffectMesh;
+                Bounds bounds = renderer.bounds;
+
+                Material[] sources = renderer.sharedMaterials;
+                if (sources.Length == 0) continue;
+                Mesh bakedMesh = null;
+                Matrix4x4 model = Matrix4x4.identity;
+                int subMeshCount;
+                if (usesEffectMesh)
+                {
+                    bakedMesh = BakeEffectMesh(renderer, camera, meshes, out model, out bounds);
+                    if (bakedMesh == null) continue;
+                    subMeshCount = bakedMesh.subMeshCount;
+                }
+                else
+                {
+                    subMeshCount = GetSubMeshCount(renderer);
+                }
+                if (!GeometryUtility.TestPlanesAABB(planes, bounds) ||
+                    (effect && !FitsEffectViewport(bounds, viewProjection, maxEffectViewportSpan))) continue;
+                bounds.Expand(Mathf.Max(0.1f, bounds.extents.magnitude * 0.1f));
+
+                for (int sub = 0; sub < subMeshCount; sub++)
+                {
+                    int materialIndex = Mathf.Min(sub, sources.Length - 1);
+                    renderer.GetPropertyBlock(overrides, materialIndex);
+                    if (overrides.isEmpty) renderer.GetPropertyBlock(overrides);
+                    var particleRenderer = renderer as ParticleSystemRenderer;
+                    bool primed = Time.timeScale <= 0f && particleRenderer != null && primedEffects.Contains(particleRenderer);
+                    bool isParticleMesh = particleRenderer != null && particleRenderer.renderMode == ParticleSystemRenderMode.Mesh;
+                    Material mask = CreateMask(sources[materialIndex], overrides, renderer as SpriteRenderer,
+                        shader, opacityThreshold, viewProjection, effect, isParticleMesh, primed);
+                    if (mask == null) continue;
+                    materials.Add(mask);
+                    mask.SetVector("_ImpactBoundsMin", bounds.min);
+                    mask.SetVector("_ImpactBoundsMax", bounds.max);
+
+                    if (bakedMesh == null)
+                    {
+                        // 実際のRendererを使い、敵やプレイヤーのスキニングと座標を通常描画に揃える。
+                        commands.DrawRenderer(renderer, mask, sub, 0);
+                    }
+                    else
+                    {
+                        mask.SetFloat("_ImpactVertexAlpha", bakedMesh.HasVertexAttribute(VertexAttribute.Color) ? 1f : 0f);
+                        commands.DrawMesh(bakedMesh, model, mask, sub, 0);
+                    }
+                }
+            }
+
+            Graphics.ExecuteCommandBuffer(commands);
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            commands.Release();
+            foreach (Mesh mesh in meshes) Object.Destroy(mesh);
+            foreach (Material material in materials) Object.Destroy(material);
+        }
+    }
+
+    // 通常カメラから見えないRendererと、影だけを描くRendererを外す。
+    private static bool CanCapture(Renderer renderer, Camera camera)
+    {
+        return renderer != null && renderer.enabled && renderer.gameObject.activeInHierarchy &&
+               !renderer.forceRenderingOff && renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly &&
+               (camera.cullingMask & (1 << renderer.gameObject.layer)) != 0;
+    }
+
+    // 実際のキャラクター用Rendererが描くサブメッシュ数を取得する。
+    private static int GetSubMeshCount(Renderer renderer)
+    {
+        if (renderer is SpriteRenderer sprite) return sprite.sprite != null ? 1 : 0;
+        if (renderer is SkinnedMeshRenderer skin)
+            return skin.sharedMesh != null ? skin.sharedMesh.subMeshCount : 0;
+        if (renderer is MeshRenderer && renderer.TryGetComponent(out MeshFilter filter))
+            return filter.sharedMesh != null ? filter.sharedMesh.subMeshCount : 0;
+        return 0;
+    }
+
+    // エフェクトの投影範囲が、このシーンの設定で指定された大きさに収まるか確認する。
+    private static bool FitsEffectViewport(Bounds bounds, Matrix4x4 viewProjection, float maxEffectViewportSpan)
+    {
+        Vector2 min = Vector2.one * float.PositiveInfinity;
+        Vector2 max = Vector2.one * float.NegativeInfinity;
+        for (int corner = 0; corner < 8; corner++)
+        {
+            Vector4 clip = viewProjection * new Vector4((corner & 1) == 0 ? bounds.min.x : bounds.max.x,
+                (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
+                (corner & 4) == 0 ? bounds.min.z : bounds.max.z, 1f);
+            if (clip.w <= 0.0001f) return false;
+            Vector2 ndc = new Vector2(clip.x, clip.y) / clip.w;
+            min = Vector2.Min(min, ndc);
+            max = Vector2.Max(max, ndc);
+        }
+
+        Vector2 viewportSpan = (max - min) * 0.5f;
+        return viewportSpan.x <= maxEffectViewportSpan && viewportSpan.y <= maxEffectViewportSpan;
+    }
+
+    // パーティクルと軌跡は、命中したコマの形をメッシュに焼いて描画する。
+    private static Mesh BakeEffectMesh(Renderer renderer, Camera camera, List<Mesh> meshes, out Matrix4x4 model,
+        out Bounds bounds)
+    {
+        model = Matrix4x4.identity;
+        bounds = default;
+        var mesh = new Mesh();
+        meshes.Add(mesh);
+        if (renderer is ParticleSystemRenderer particles)
+        {
+            if (particles.renderMode == ParticleSystemRenderMode.None ||
+                !particles.TryGetComponent(out ParticleSystem system) || system.particleCount == 0) return null;
+            particles.BakeMesh(mesh, camera, ParticleSystemBakeMeshOptions.BakePosition |
+                ParticleSystemBakeMeshOptions.BakeRotationAndScale);
+        }
+        else if (renderer is LineRenderer line)
+        {
+            if (line.positionCount < 2) return null;
+            line.BakeMesh(mesh, camera, false);
+            if (!line.useWorldSpace) model = renderer.transform.localToWorldMatrix;
+        }
+        else if (renderer is TrailRenderer trail)
+        {
+            if (trail.positionCount < 2) return null;
+            trail.BakeMesh(mesh, camera, false);
+        }
+
+        if (mesh.vertexCount == 0) return null;
+        mesh.RecalculateBounds();
+        bounds = GetWorldBounds(mesh.bounds, model);
+        Bounds visible = renderer.bounds;
+        if (model == Matrix4x4.identity && visible.size.sqrMagnitude > 0.000001f)
+        {
+            // 原点基準で焼かれた形は、Unityの描画範囲と一致するときだけ移動分を補う。
+            visible.Expand(Mathf.Max(0.2f, visible.extents.magnitude * 0.4f));
+            Bounds shifted = bounds;
+            shifted.center += renderer.transform.position;
+            if (!visible.Intersects(bounds) && visible.Contains(shifted.min) && visible.Contains(shifted.max))
+            {
+                model = Matrix4x4.Translate(renderer.transform.position);
+                bounds = shifted;
+            }
+        }
+        // 生成直後はRenderer.boundsが更新前のことがある。焼いた頂点の範囲を最終判定に使う。
+        return mesh;
+    }
+
+    // メッシュの範囲をワールド空間のバウンディングボックスに変換する。
+    private static Bounds GetWorldBounds(Bounds baked, Matrix4x4 model)
+    {
+        if (model == Matrix4x4.identity) return baked;
+        return GeometryUtility.CalculateBounds(new[]
+        {
+            baked.min, baked.max, new Vector3(baked.min.x, baked.min.y, baked.max.z),
+            new Vector3(baked.min.x, baked.max.y, baked.min.z),
+            new Vector3(baked.min.x, baked.max.y, baked.max.z),
+            new Vector3(baked.max.x, baked.min.y, baked.min.z),
+            new Vector3(baked.max.x, baked.min.y, baked.max.z),
+            new Vector3(baked.max.x, baked.max.y, baked.min.z)
+        }, model);
+    }
+
+    // 色はマスクで統一し、元のテクスチャやマテリアルからは輪郭を作る情報だけを取得する。
+    private static Material CreateMask(Material source, MaterialPropertyBlock overrides, SpriteRenderer sprite,
+        Shader shader, float opacityThreshold, Matrix4x4 viewProjection, bool effect, bool isParticleMesh, bool primed)
+    {
+        if (source == null) return null;
+        int textureId = source.HasProperty(BASE_MAP) ? BASE_MAP : MAIN_TEX;
+        Texture texture = ReadTexture(source, overrides, textureId);
+        if ((texture == null || texture == Texture2D.whiteTexture) && textureId == BASE_MAP)
+        {
+            Texture mainTexture = ReadTexture(source, overrides, MAIN_TEX);
+            if (mainTexture != null)
+            {
+                textureId = MAIN_TEX;
+                texture = mainTexture;
+            }
+        }
+        if (texture == null) texture = source.mainTexture;
+        if (sprite != null) texture = sprite.sprite.texture;
+
+        string renderType = source.GetTag("RenderType", false);
+        bool alphaCutout = renderType == "TransparentCutout" || ReadFloat(source, overrides, ALPHA_CLIP) > 0.5f;
+        bool transparent = effect || sprite != null || source.renderQueue >= (int)RenderQueue.Transparent || renderType == "Transparent";
+        if (effect && !isParticleMesh && sprite == null && (texture == null || texture == Texture2D.whiteTexture)) return null;
+
+        var mask = new Material(shader);
+        mask.SetTexture("_ImpactTex", texture != null ? texture : Texture2D.whiteTexture);
+        if (sprite == null && texture != null && source.HasProperty(textureId))
+        {
+            mask.SetTextureScale("_ImpactTex", source.GetTextureScale(textureId));
+            mask.SetTextureOffset("_ImpactTex", source.GetTextureOffset(textureId));
+        }
+        float alphaCutoff = alphaCutout ? ReadFloat(source, overrides, CUTOFF, 0.5f) : 0f;
+        if (transparent) alphaCutoff = Mathf.Max(alphaCutoff, opacityThreshold, 0.01f);
+        mask.SetFloat("_ImpactAlphaCutoff", alphaCutoff);
+        mask.SetFloat("_ImpactTintAlpha", transparent ? ReadTintAlpha(source, overrides) * (sprite != null ? sprite.color.a : 1f) : 1f);
+        // 加算素材の黒い部分は、通常の描画でも画面に色を足さない。
+        bool additive = transparent && (ReadFloat(source, overrides, DST_BLEND) == (float)BlendMode.One ||
+            ReadFloat(source, overrides, BLEND_DST) == (float)BlendMode.One);
+        mask.SetFloat("_ImpactAdditive", additive ? 1f : 0f);
+        mask.SetMatrix("_ImpactVP", viewProjection);
+
+        // SG_Slash_Revealの表示角度とフェードを保持する。
+        if (source.HasProperty(PROGRESS) && source.HasProperty(TRAIL_LENGTH) &&
+            source.HasProperty(EDGE_SOFTNESS) && source.HasProperty(GLOBAL_ALPHA))
+        {
+            mask.SetFloat("_ImpactUseReveal", 1f);
+            float progress = ReadFloat(source, overrides, PROGRESS);
+            // 放出だけが先行した斬撃では、停止中にまだ透明な始端・終端から最初の可視コマを得る。
+            if (primed) progress = Mathf.Clamp(progress, FIRST_SLASH_PROGRESS, 1f - FIRST_SLASH_PROGRESS);
+            mask.SetVector("_ImpactReveal", new Vector4(progress,
+                ReadFloat(source, overrides, EDGE_SOFTNESS), ReadFloat(source, overrides, TRAIL_LENGTH),
+                ReadFloat(source, overrides, GLOBAL_ALPHA)));
+        }
+        return mask;
+    }
+
+    // 半透明マテリアルの色設定からアルファだけを取得する。
+    private static float ReadTintAlpha(Material source, MaterialPropertyBlock overrides)
+    {
+        int colorId = source.HasProperty(BASE_COLOR) ? BASE_COLOR : source.HasProperty(TINT_COLOR) ? TINT_COLOR : COLOR;
+        if (overrides.HasColor(colorId)) return overrides.GetColor(colorId).a;
+        return source.HasProperty(colorId) ? source.GetColor(colorId).a : 1f;
+    }
+
+    // テクスチャの上書きがあれば、マテリアルの値より優先する。
+    private static Texture ReadTexture(Material source, MaterialPropertyBlock overrides, int property)
+    {
+        return overrides.HasTexture(property) ? overrides.GetTexture(property) :
+            source.HasProperty(property) ? source.GetTexture(property) : null;
+    }
+
+    // エフェクトの進み具合など、命中時点で設定されている値を取得する。
+    private static float ReadFloat(Material source, MaterialPropertyBlock overrides, int property, float fallback = 0f)
+    {
+        return overrides.HasFloat(property) ? overrides.GetFloat(property) :
+            source.HasProperty(property) ? source.GetFloat(property) : fallback;
+    }
+}

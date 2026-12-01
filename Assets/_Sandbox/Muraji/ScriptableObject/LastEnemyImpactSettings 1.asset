@@ -16,21 +16,17 @@ MonoBehaviour:
   maxEffectViewportSpan: 0.5
   delayFrames: 5
   sequence:
+  - kind: 0
+    frames: 4
   - kind: 2
     frames: 2
-  - kind: 1
-    frames: 2
+  - kind: 0
+    frames: 4
   - kind: 2
     frames: 2
-  - kind: 1
-    frames: 2
   - kind: 0
-    frames: 50
-  - kind: 4
-    frames: 50
-  - kind: 0
-    frames: 50
-  - kind: 4
-    frames: 50
-  - kind: 1
+    frames: 4
+  - kind: 2
     frames: 2
+  - kind: 4
+    frames: 5

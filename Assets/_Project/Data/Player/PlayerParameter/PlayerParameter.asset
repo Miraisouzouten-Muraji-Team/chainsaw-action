@@ -109,10 +109,10 @@ MonoBehaviour:
   walkEffectMinimumWeight: 0.1
   landingEffectMinimumAirSeconds: 0.08
   slashEffectDuration: 0.25
-  walkEffectLifetime: 2
+  walkEffectLifetime: 0.5
   jumpEffectLifetime: 2
-  doubleJumpEffectLifetime: 2
-  landingEffectLifetime: 2
+  doubleJumpEffectLifetime: 0.1
+  landingEffectLifetime: 0.3
   groundAttackEffectLifetime: 2
   airAttackEffectLifetime: 2
   groundSwingEffectLifetime: 2

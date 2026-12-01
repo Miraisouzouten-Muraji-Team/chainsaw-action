@@ -120,6 +120,10 @@ public sealed class MeshPlaneSplitter
         new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.PrepareLoop");
     private static readonly ProfilerMarker validateCapPolygonProfilerMarker =
         new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ValidatePolygon");
+    private static readonly ProfilerMarker repairBoundaryFoldProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.RepairBoundaryFold");
+    private static readonly ProfilerMarker validateBoundaryFoldProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ValidateBoundaryFold");
     private static readonly ProfilerMarker assignCapHierarchyProfilerMarker =
         new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.AssignLoopHierarchy");
     private static readonly ProfilerMarker sourceComponentsProfilerMarker =
@@ -883,6 +887,10 @@ public sealed class MeshPlaneSplitter
 
     private const float GEOMETRY_EPSILON_RATIO = 0.00001f;
     private const float MIN_GEOMETRY_EPSILON = 0.000001f;
+    private const int MAX_BOUNDARY_FOLD_REPAIRS = 8;
+    // 複数辺の折り返しは、小さい逆向きの枝だけを縮約する。
+    // 大きな自己交差を任意の領域として塗り潰す処理にはしない。
+    private const float MAX_MULTI_EDGE_FOLD_AREA_RATIO = 0.1f;
     private const float MIN_DIRECTION_SQR_MAGNITUDE = 0.00000001f;
 
     internal const byte TRIANGLE_CLASSIFICATION_POSITIVE = 1;
@@ -1775,6 +1783,7 @@ public sealed class MeshPlaneSplitter
             sourceConnectivityVertexIds != null
                 ? GetNextConnectivityVertexId(sourceConnectivityVertexIds)
                 : 0;
+        int firstCutConnectivityVertexId = nextConnectivityVertexId;
 
         Dictionary<long, int> cutConnectivityVertexIdsBySourceEdge =
             splitConnectedComponents
@@ -1887,6 +1896,13 @@ public sealed class MeshPlaneSplitter
                 }
                 }
 
+            // 許容幅内の非ゼロ距離をPlane上とみなすと、鞍点で正負の境界fanの組が異なる。
+            // 通常分割の孤立した該当頂点だけ、最初から実際の符号でClipする。
+            var preciseCutVertices = splitConnectedComponents && !enablePlaneTouchingVertexFanHandling
+                ? FindIsolatedCutSaddles(sourceMesh, originalSubMeshCount, effectiveSourceTrianglesBySubMesh,
+                    sourceVertices, sourceConnectivityVertexIds, cutPlane, geometryEpsilon)
+                : null;
+
             int firstEstimatedVertexCapacity =
                 CalculateInitialPieceVertexCapacity(sourceVertices.Count);
             int secondEstimatedVertexCapacity = firstEstimatedVertexCapacity;
@@ -1983,6 +1999,8 @@ public sealed class MeshPlaneSplitter
 
             using (processTriangleLoopProfilerMarker.Auto())
             {
+            // 通常分割ではCutSegmentが保持する短い境界辺をSurface側にも残す。
+            float clippedVertexMergeEpsilon = splitConnectedComponents ? 0f : geometryEpsilon;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             bool recordThisTriangleLoop = isTargetCountSplit && triangleLoopDiagnosticsActive;
             if (recordThisTriangleLoop)
@@ -2083,6 +2101,7 @@ public sealed class MeshPlaneSplitter
                     float distanceB;
                     float distanceC;
                     byte triangleClassification;
+                    float clippingEpsilon = geometryEpsilon;
 
                         if (useCachedTriangleValidation)
                         {
@@ -2130,6 +2149,13 @@ public sealed class MeshPlaneSplitter
                                 "PlaneとTriangleの距離計算結果にNaN / Infinityを検出しました。";
                             return false;
                         }
+
+                    if (preciseCutVertices != null &&
+                        (preciseCutVertices[indexA] || preciseCutVertices[indexB] || preciseCutVertices[indexC]))
+                    {
+                        clippingEpsilon = Mathf.Min(Mathf.Abs(distanceA), Mathf.Abs(distanceB), Mathf.Abs(distanceC)) * 0.5f;
+                        triangleClassification = ClassifyTriangle(distanceA, distanceB, distanceC, clippingEpsilon);
+                    }
 
                     if (triangleClassification ==
                         TRIANGLE_CLASSIFICATION_POSITIVE)
@@ -2188,7 +2214,7 @@ public sealed class MeshPlaneSplitter
                                     distanceA,
                                     distanceB,
                                     distanceC,
-                                    geometryEpsilon,
+                                    clippingEpsilon,
                                     cutConnectivityVertexIdsBySourceEdge,
                                     ref nextConnectivityVertexId);
 
@@ -2204,7 +2230,8 @@ public sealed class MeshPlaneSplitter
                                 distanceB,
                                 distanceC,
                                 true,
-                                geometryEpsilon,
+                                clippingEpsilon,
+                                clippedVertexMergeEpsilon,
                                 clippedPolygon,
                                 in triangleIntersections);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -2234,7 +2261,8 @@ public sealed class MeshPlaneSplitter
                                 distanceB,
                                 distanceC,
                                 false,
-                                geometryEpsilon,
+                                clippingEpsilon,
+                                clippedVertexMergeEpsilon,
                                 clippedPolygon,
                                 in triangleIntersections);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -2271,7 +2299,7 @@ public sealed class MeshPlaneSplitter
                                     distanceA,
                                     distanceB,
                                     distanceC,
-                                    geometryEpsilon,
+                                    clippingEpsilon,
                                     in triangleIntersections,
                                     cutPoints,
                                     cutPointSourceEdgeVertexIndexA,
@@ -2473,76 +2501,102 @@ public sealed class MeshPlaneSplitter
             }
         }
 
-        if (!TryBuildBoundaryLoops(
-                cutSegments,
-                sourceMesh,
-                sourceVertices,
-                cutPlane,
-                geometryEpsilon,
-                splitConnectedComponents,
-                nextConnectivityVertexId,
-                enableDiagnostics,
-                out List<List<Vector3>> boundaryLoops,
-                out List<List<int>> boundaryConnectivityVertexIds,
-                out List<List<int>> boundarySourceVertexIndices,
-                out List<Vector3> uncappedBoundaryEdgePoints,
-                out List<List<int>> uncappedBoundarySourceVertexIndices,
-                out int openBoundaryPathCount,
-                out int ambiguousBoundaryComponentCount,
-                out failureReason))
+        if (splitConnectedComponents)
         {
-            return false;
+            // 通常分割は最初のPlane候補からCDTを使用する。事前分割は旧経路を維持する。
+            using (addCutSurfaceCapsProfilerMarker.Auto())
+            {
+                int[][] sourceComponents = BuildSourceSurfaceComponents(
+                    sourceMesh, originalSubMeshCount, effectiveSourceTrianglesBySubMesh,
+                    sourceConnectivityVertexIds);
+                CreatePlaneBasis(cutPlane.normal, out Vector3 axisU, out Vector3 axisV);
+                firstBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
+                secondBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
+                if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
+                        firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
+                        geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
+                        cutBoundaryValidator, enableDiagnostics, out failureReason))
+                {
+                    return false;
+                }
+            }
         }
+        else
+        {
+            if (!TryBuildBoundaryLoops(
+                    cutSegments,
+                    sourceMesh,
+                    sourceVertices,
+                    cutPlane,
+                    geometryEpsilon,
+                    splitConnectedComponents,
+                    nextConnectivityVertexId,
+                    enableDiagnostics,
+                    out List<List<Vector3>> boundaryLoops,
+                    out List<List<int>> boundaryConnectivityVertexIds,
+                    out List<List<int>> boundarySourceVertexIndices,
+                    out List<Vector3> uncappedBoundaryEdgePoints,
+                    out List<List<int>> uncappedBoundarySourceVertexIndices,
+                    out int openBoundaryPathCount,
+                    out int ambiguousBoundaryComponentCount,
+                    out failureReason))
+            {
+                return false;
+            }
 
-        int estimatedCutSurfaceIndexCapacity =
-            cutSegments.Count * 3;
+            int estimatedCutSurfaceIndexCapacity =
+                cutSegments.Count * 3;
 
-        firstBuilder.SetInitialSubMeshIndexCapacity(
-            cutSurfaceSubMeshIndex,
-            estimatedCutSurfaceIndexCapacity);
-
-        secondBuilder.SetInitialSubMeshIndexCapacity(
-            cutSurfaceSubMeshIndex,
-            estimatedCutSurfaceIndexCapacity);
-
-        if (!TryAddCutSurfaceCaps(
-                boundaryLoops,
-                boundaryConnectivityVertexIds,
-                boundarySourceVertexIndices,
-                cutSegments,
-                sourceMesh,
-                sourceBounds,
-                originalSubMeshCount,
-                sourceVertices,
-                effectiveSourceTrianglesBySubMesh,
-                sourceConnectivityVertexIds,
-                cutPlane,
-                cutSurfaceUvScale,
-                geometryEpsilon,
+            firstBuilder.SetInitialSubMeshIndexCapacity(
                 cutSurfaceSubMeshIndex,
-                uncappedBoundaryEdgePoints,
-                uncappedBoundarySourceVertexIndices,
-                enableDiagnostics,
-                splitConnectedComponents && !keepCutSidesAsSinglePieces,
-                firstBuilder,
-                secondBuilder,
-                out int generatedCapRegionCount,
-                out int skippedCapRegionCount,
-                out failureReason))
-        {
-            return false;
-        }
+                estimatedCutSurfaceIndexCapacity);
 
-        if (enableDiagnostics)
-        {
-            Debug.Log(
-                "[MeshCutBoundaryDiagnostic][CapSummary] " +
-                $"ClosedLoops={boundaryLoops.Count}, " +
-                $"OpenPaths={openBoundaryPathCount}, " +
-                $"AmbiguousComponents={ambiguousBoundaryComponentCount}, " +
-                $"UncappedEdges={uncappedBoundaryEdgePoints.Count / 2}, " +
-                $"GeneratedCapRegions={generatedCapRegionCount}, " +
-                $"SkippedCapRegions={skippedCapRegionCount}");
+            secondBuilder.SetInitialSubMeshIndexCapacity(
+                cutSurfaceSubMeshIndex,
+                estimatedCutSurfaceIndexCapacity);
+
+            if (!TryAddCutSurfaceCaps(
+                    boundaryLoops,
+                    boundaryConnectivityVertexIds,
+                    boundarySourceVertexIndices,
+                    cutSegments,
+                    sourceMesh,
+                    sourceBounds,
+                    originalSubMeshCount,
+                    sourceVertices,
+                    effectiveSourceTrianglesBySubMesh,
+                    sourceConnectivityVertexIds,
+                    cutPlane,
+                    cutSurfaceUvScale,
+                    geometryEpsilon,
+                    cutSurfaceSubMeshIndex,
+                    uncappedBoundaryEdgePoints,
+                    uncappedBoundarySourceVertexIndices,
+                    firstCutConnectivityVertexId,
+                    cutBoundaryValidator,
+                    enableDiagnostics,
+                    splitConnectedComponents,
+                    firstBuilder,
+                    secondBuilder,
+                    out int generatedCapRegionCount,
+                    out int skippedCapRegionCount,
+                    out failureReason))
+            {
+                return false;
+            }
+
+            if (enableDiagnostics)
+            {
+                Debug.Log(
+                    "[MeshCutBoundaryDiagnostic][CapSummary] " +
+                    $"ClosedLoops={boundaryLoops.Count}, " +
+                    $"OpenPaths={openBoundaryPathCount}, " +
+                    $"AmbiguousComponents={ambiguousBoundaryComponentCount}, " +
+                    $"UncappedEdges={uncappedBoundaryEdgePoints.Count / 2}, " +
+                    $"GeneratedCapRegions={generatedCapRegionCount}, " +
+                    $"SkippedCapRegions={skippedCapRegionCount}");
+            }
+
         }
 
         if (splitConnectedComponents && keepCutSidesAsSinglePieces)
@@ -3284,15 +3338,28 @@ public sealed class MeshPlaneSplitter
             return false;
         }
 
-        intersection =
-            InterpolateToPlane(
-                first,
-                second,
-                firstDistance,
-                secondDistance,
-                geometryEpsilon,
-                cutConnectivityVertexIdsBySourceEdge,
-                ref nextConnectivityVertexId);
+        // CutSegmentと同じ元頂点を使い、Surfaceにも同じ位置と属性を残す。
+        if (Mathf.Abs(firstDistance) <= geometryEpsilon)
+        {
+            intersection = first;
+        }
+        else if (Mathf.Abs(secondDistance) <= geometryEpsilon)
+        {
+            intersection = second;
+        }
+        else if (firstDistance > 0.0f)
+        {
+            intersection = InterpolateToPlane(
+                first, second, firstDistance, secondDistance,
+                cutConnectivityVertexIdsBySourceEdge, ref nextConnectivityVertexId);
+        }
+        else
+        {
+            // 隣接Triangleが逆向きに共有Edgeを参照しても、補間の丸めを一致させる。
+            intersection = InterpolateToPlane(
+                second, first, secondDistance, firstDistance,
+                cutConnectivityVertexIdsBySourceEdge, ref nextConnectivityVertexId);
+        }
 
         return true;
     }
@@ -3306,6 +3373,7 @@ public sealed class MeshPlaneSplitter
         float distanceC,
         bool keepPositiveSide,
         float geometryEpsilon,
+        float clippedVertexMergeEpsilon,
         List<VertexData> output,
         in TriangleIntersectionData intersections)
     {
@@ -3319,6 +3387,7 @@ public sealed class MeshPlaneSplitter
             distanceA,
             keepPositiveSide,
             geometryEpsilon,
+            clippedVertexMergeEpsilon,
             output,
             intersections.HasEdgeCAIntersection,
             intersections.EdgeCAIntersection);
@@ -3330,6 +3399,7 @@ public sealed class MeshPlaneSplitter
             distanceB,
             keepPositiveSide,
             geometryEpsilon,
+            clippedVertexMergeEpsilon,
             output,
             intersections.HasEdgeABIntersection,
             intersections.EdgeABIntersection);
@@ -3341,6 +3411,7 @@ public sealed class MeshPlaneSplitter
             distanceC,
             keepPositiveSide,
             geometryEpsilon,
+            clippedVertexMergeEpsilon,
             output,
             intersections.HasEdgeBCIntersection,
             intersections.EdgeBCIntersection);
@@ -3349,7 +3420,7 @@ public sealed class MeshPlaneSplitter
             ArePositionsClose(
                 output[0].Position,
                 output[output.Count - 1].Position,
-                geometryEpsilon))
+                clippedVertexMergeEpsilon))
         {
             output.RemoveAt(
                 output.Count - 1);
@@ -3363,6 +3434,7 @@ public sealed class MeshPlaneSplitter
         float currentDistance,
         bool keepPositiveSide,
         float geometryEpsilon,
+        float clippedVertexMergeEpsilon,
         List<VertexData> output,
         bool hasIntersection,
         VertexData intersection)
@@ -3390,14 +3462,14 @@ public sealed class MeshPlaneSplitter
                     AddDistinctPolygonVertex(
                         output,
                         intersection,
-                        geometryEpsilon);
+                        clippedVertexMergeEpsilon);
                 }
             }
 
             AddDistinctPolygonVertex(
                 output,
                 currentVertex,
-                geometryEpsilon);
+                clippedVertexMergeEpsilon);
 
             return;
         }
@@ -3412,7 +3484,7 @@ public sealed class MeshPlaneSplitter
             AddDistinctPolygonVertex(
                 output,
                 intersection,
-                geometryEpsilon);
+                clippedVertexMergeEpsilon);
         }
     }
 
@@ -3446,7 +3518,6 @@ public sealed class MeshPlaneSplitter
         VertexData to,
         float fromDistance,
         float toDistance,
-        float geometryEpsilon,
         Dictionary<long, int> cutConnectivityVertexIdsBySourceEdge,
         ref int nextConnectivityVertexId)
     {
@@ -3465,9 +3536,6 @@ public sealed class MeshPlaneSplitter
                 GetCutConnectivityVertexId(
                     from,
                     to,
-                    fromDistance,
-                    toDistance,
-                    geometryEpsilon,
                     cutConnectivityVertexIdsBySourceEdge,
                     ref nextConnectivityVertexId);
 
@@ -3481,22 +3549,9 @@ public sealed class MeshPlaneSplitter
     private static int GetCutConnectivityVertexId(
         VertexData first,
         VertexData second,
-        float firstDistance,
-        float secondDistance,
-        float geometryEpsilon,
         Dictionary<long, int> cutConnectivityVertexIdsBySourceEdge,
         ref int nextConnectivityVertexId)
     {
-        if (Mathf.Abs(firstDistance) <= geometryEpsilon)
-        {
-            return first.ConnectivityVertexId;
-        }
-
-        if (Mathf.Abs(secondDistance) <= geometryEpsilon)
-        {
-            return second.ConnectivityVertexId;
-        }
-
         if (cutConnectivityVertexIdsBySourceEdge == null)
         {
             return -1;
@@ -6277,6 +6332,8 @@ public sealed class MeshPlaneSplitter
         int cutSurfaceSubMeshIndex,
         IReadOnlyList<Vector3> uncappedBoundaryEdgePoints,
         IReadOnlyList<List<int>> uncappedBoundarySourceVertexIndices,
+        int firstCutConnectivityVertexId,
+        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
         bool enableDiagnostics,
         bool preserveBoundaryEdges,
         PieceMeshBuilder firstBuilder,
@@ -6319,6 +6376,8 @@ public sealed class MeshPlaneSplitter
         var preparedLoops =
             new List<PreparedBoundaryLoop>(
                 boundaryLoops.Count);
+        HashSet<int> repairedVertexIds = null;
+        int remainingFoldRepairs = MAX_BOUNDARY_FOLD_REPAIRS;
 
         // Open Pathとの交差検証で、Cap三角形ごとに同じ頂点を再投影しない。
         // 閉ループのみではこの追加作業領域を確保しない。
@@ -6345,10 +6404,28 @@ public sealed class MeshPlaneSplitter
                     planeAxisV,
                     geometryEpsilon,
                     preserveBoundaryEdges,
-                    out PreparedBoundaryLoop preparedLoop))
+                    out PreparedBoundaryLoop preparedLoop,
+                    out string loopFailure,
+                    out var crossing))
             {
+                if (preserveBoundaryEdges && uncappedBoundaryEdgePoints.Count == 0 && crossing.First >= 0)
+                {
+                    if (!TryRepairBoundaryFold(i, boundaryLoops[i], boundaryConnectivityVertexIds,
+                            crossing, cutPlane, planeAxisU, planeAxisV, geometryEpsilon,
+                            firstCutConnectivityVertexId, cutBoundaryValidator, firstBuilder, secondBuilder,
+                            enableDiagnostics, ref remainingFoldRepairs, ref repairedVertexIds,
+                            out preparedLoop, out string repairFailure))
+                    {
+                        failureReason = $"切断境界Loop {i} の折り返しを修復できませんでした。{repairFailure}";
+                        return false;
+                    }
+
+                    preparedLoops.Add(preparedLoop);
+                    continue;
+                }
+
                 failureReason =
-                    $"切断境界Loop {i} が自己交差・縮退などにより単純Polygonへ変換できませんでした。";
+                    $"切断境界Loop {i} を単純Polygonへ変換できませんでした。{loopFailure}";
 
                 // 欠落した内周を無視すると外周Capが元の穴を埋めてしまう。
                 // 開放境界を含むMeshは安全側に倒し、今回は全Capを見送る。
@@ -6375,11 +6452,12 @@ public sealed class MeshPlaneSplitter
             !TryAssignLoopHierarchy(
                 preparedLoops,
                 geometryEpsilon,
+                geometryEpsilon,
                 null,
                 out failureReason))
         {
-            // 投影で交差する輪郭でも、元Meshの独立部品なら別々にCapを生成できる。
-            // 通常の切断では追加Topology走査を行わず、階層判定に失敗した時だけ確認する。
+            // 交差や近接があるLoopは、元Meshの独立部品なら別々にCapを生成する。
+            // 同じ部品では、近接だけで分離した外周とHoleを拒否しないよう厳密に再判定する。
             int[] sourceComponents = BuildSourceVertexComponents(
                 sourceMesh, sourceBounds, sourceSubMeshCount, sourceVertices,
                 cachedSourceTrianglesBySubMesh, sourceConnectivityVertexIds,
@@ -6392,7 +6470,7 @@ public sealed class MeshPlaneSplitter
             }
 
             if (!TryAssignLoopHierarchy(
-                    preparedLoops, geometryEpsilon, closedLoopComponentIds,
+                    preparedLoops, geometryEpsilon, 0.0f, closedLoopComponentIds,
                     out failureReason))
             {
                 return false;
@@ -6465,6 +6543,7 @@ public sealed class MeshPlaneSplitter
             // 独立部品同士の投影だけによる入れ子判定は不正な穴を作る。
             if (!TryAssignLoopHierarchy(
                     preparedLoops,
+                    geometryEpsilon,
                     geometryEpsilon,
                     boundaryLoopSourceComponentIds,
                     out failureReason))
@@ -6626,7 +6705,6 @@ public sealed class MeshPlaneSplitter
                         mergedConnectivityVertexIds,
                         directHoles[holeIndex],
                         directHoles,
-                        geometryEpsilon,
                         out failureReason))
                 {
                     failedToMergeHole = true;
@@ -6651,38 +6729,40 @@ public sealed class MeshPlaneSplitter
                 continue;
             }
 
-            if (!TryTriangulateEarClipping(
+            bool triangulated = TryTriangulateEarClipping(
                     mergedProjectedPoints,
                     earEpsilon,
                     outerLoopIndex,
                     directHoles.Count,
-                    enableDiagnostics,
-                    out List<int> triangleIndices))
+                    enableDiagnostics && !preserveBoundaryEdges,
+                    out List<int> triangleIndices);
+            bool validTriangles = triangulated && AreCapTriangleIndicesValid(
+                mergedProjectedPoints, mergedPositions, triangleIndices, cutPlane.normal, earEpsilon);
+
+            if (!validTriangles && preserveBoundaryEdges)
             {
-                failureReason = "Ear Clippingによる切断面生成に失敗しました。";
-
-                if (uncappedBoundaryEdgePoints.Count == 0)
-                {
-                    return false;
-                }
-
-                skippedCapRegionCount++;
+                // 短い境界辺を含む単純Polygonでは、面積epsilon未満のEarも必要になり得る。
+                // Surfaceや境界を作り直さず、向きが正の三角形を使って同じPolygonを再試行する。
+                triangulated = TryTriangulateEarClipping(
+                    mergedProjectedPoints, 0.0f, outerLoopIndex, directHoles.Count,
+                    enableDiagnostics, out triangleIndices);
+                validTriangles = triangulated && AreCapTriangleIndicesValid(
+                    mergedProjectedPoints, mergedPositions, triangleIndices, cutPlane.normal, 0.0f);
                 if (enableDiagnostics)
                 {
-                    Debug.LogWarning(
-                        "[MeshCutBoundaryDiagnostic][CapSkipped] " +
-                        $"OuterLoop={outerLoopIndex}: {failureReason}");
+                    Debug.Log(
+                        "[MeshCutBoundaryDiagnostic][CapTriangulationRetry] " +
+                        $"OuterLoop={outerLoopIndex}, Vertices={mergedProjectedPoints.Count}, " +
+                        $"HoleCount={directHoles.Count}, Success={validTriangles}");
                 }
-                continue;
             }
 
             // 閉ループでも面積・向きが不正なCapは成功扱いしない。
-            if (!AreCapTriangleIndicesValid(
-                    mergedProjectedPoints,
-                    triangleIndices,
-                    earEpsilon))
+            if (!validTriangles)
             {
-                failureReason = "切断面三角形に範囲外Index・縮退面・面積不一致があります。";
+                failureReason = triangulated
+                    ? "切断面三角形に範囲外Index・縮退面・面積不一致があります。"
+                    : "Ear Clippingによる切断面生成に失敗しました。";
                 if (uncappedBoundaryEdgePoints.Count == 0)
                 {
                     return false;
@@ -6803,6 +6883,13 @@ public sealed class MeshPlaneSplitter
             }
         }
 
+        if (repairedVertexIds != null && !TryValidateRepairedCapEdges(
+                preparedLoops, repairedVertexIds, firstBuilder, secondBuilder,
+                cutSurfaceSubMeshIndex, generatedCapRegionCount, enableDiagnostics, out failureReason))
+        {
+            return false;
+        }
+
         failureReason = null;
         return true;
 
@@ -6814,6 +6901,141 @@ public sealed class MeshPlaneSplitter
             FlushCapDiagnostics();
         }
 #endif
+    }
+
+    private static bool[] FindIsolatedCutSaddles(
+        Mesh mesh,
+        int subMeshCount,
+        IReadOnlyList<List<int>> cachedTriangles,
+        IReadOnlyList<Vector3> positions,
+        IReadOnlyList<int> ids,
+        Plane plane,
+        float epsilon)
+    {
+        Dictionary<int, (Vector3 Position, int Crossings, bool Blocked)> candidates = null;
+        for (int i = 0; i < positions.Count; i++)
+        {
+            float distance = Mathf.Abs(plane.GetDistanceToPoint(positions[i]));
+            if (!(distance > 0f && distance <= epsilon)) continue;
+            candidates ??= new Dictionary<int, (Vector3, int, bool)>();
+            candidates.TryAdd(ids[i], (positions[i], 0, false));
+        }
+        if (candidates == null) return null;
+
+        var scratch = cachedTriangles == null ? new List<int>() : null;
+        for (int subMesh = 0; subMesh < subMeshCount; subMesh++)
+        {
+            if (mesh.GetTopology(subMesh) != MeshTopology.Triangles) continue;
+            if (cachedTriangles == null) mesh.GetTriangles(scratch, subMesh);
+            var indices = cachedTriangles == null ? scratch : cachedTriangles[subMesh];
+            for (int offset = 0; offset + 2 < indices.Count; offset += 3)
+            {
+                int a = indices[offset], b = indices[offset + 1], c = indices[offset + 2];
+                if (!IsValidVertexIndex(a, positions.Count) ||
+                    !IsValidVertexIndex(b, positions.Count) || !IsValidVertexIndex(c, positions.Count))
+                    continue;
+                CountCrossing(a, b, c);
+                CountCrossing(b, c, a);
+                CountCrossing(c, a, b);
+            }
+        }
+
+        bool[] result = null;
+        for (int i = 0; i < ids.Count; i++)
+        {
+            if (!candidates.TryGetValue(ids[i], out var candidate) || candidate.Blocked || candidate.Crossings <= 2)
+                continue;
+            result ??= new bool[ids.Count];
+            result[i] = true;
+        }
+        return result;
+
+        void CountCrossing(int vertex, int first, int second)
+        {
+            int id = ids[vertex];
+            if (!candidates.TryGetValue(id, out var candidate) || candidate.Blocked) return;
+            float a = plane.GetDistanceToPoint(positions[first]);
+            float b = plane.GetDistanceToPoint(positions[second]);
+            if (!candidate.Position.Equals(positions[vertex]) || Mathf.Abs(a) <= epsilon || Mathf.Abs(b) <= epsilon)
+                candidate.Blocked = true;
+            else if ((a < 0f) != (b < 0f))
+                candidate.Crossings++;
+            candidates[id] = candidate;
+        }
+    }
+
+    /// <summary>
+    /// 通常分割のCap用に、共有辺で接続するSource Triangleの成分を求める。
+    /// 頂点だけを共有する別Surfaceを同一領域としてWinding集計しない。
+    /// </summary>
+    private static int[][] BuildSourceSurfaceComponents(
+        Mesh sourceMesh,
+        int sourceSubMeshCount,
+        IReadOnlyList<List<int>> cachedSourceTrianglesBySubMesh,
+        IReadOnlyList<int> sourceConnectivityVertexIds)
+    {
+        using var profileScope = sourceComponentsProfilerMarker.Auto();
+        var components = new int[sourceSubMeshCount][];
+        int triangleCount = 0;
+        for (int sub = 0; sub < sourceSubMeshCount; sub++)
+        {
+            int count = cachedSourceTrianglesBySubMesh != null
+                ? cachedSourceTrianglesBySubMesh[sub].Count / 3
+                : (int)(sourceMesh.GetIndexCount(sub) / 3);
+            components[sub] = new int[count];
+            triangleCount += count;
+        }
+
+        // SourceのConnectivity IDを使うことでUV seamを跨ぐ共有辺は維持する。
+        // 非多様体辺に複数の面が接続する場合も分離を推測せず、同一成分に残す。
+        // ValueTupleは両端のIDを混ぜてハッシュ化する。連番の頂点IDをlongに詰めると、
+        // long.GetHashCode()の上位・下位32bitのXORでは、近傍の辺が同じバケットに集中する。
+        var ownerByEdge = new Dictionary<(int, int), int>(triangleCount + triangleCount / 2);
+        var parents = new int[triangleCount];
+        var sizes = new int[triangleCount];
+        var scratch = cachedSourceTrianglesBySubMesh == null ? new List<int>() : null;
+        int face = 0;
+        for (int sub = 0; sub < sourceSubMeshCount; sub++)
+        {
+            IReadOnlyList<int> indices;
+            if (cachedSourceTrianglesBySubMesh != null)
+            {
+                indices = cachedSourceTrianglesBySubMesh[sub];
+            }
+            else
+            {
+                sourceMesh.GetTriangles(scratch, sub);
+                indices = scratch;
+            }
+
+            for (int offset = 0; offset < indices.Count; offset += 3, face++)
+            {
+                parents[face] = face;
+                sizes[face] = 1;
+                components[sub][offset / 3] = face;
+                int a = sourceConnectivityVertexIds[indices[offset]];
+                int b = sourceConnectivityVertexIds[indices[offset + 1]];
+                int c = sourceConnectivityVertexIds[indices[offset + 2]];
+                RegisterSourceSurfaceEdge(a, b, face, ownerByEdge, parents, sizes);
+                RegisterSourceSurfaceEdge(b, c, face, ownerByEdge, parents, sizes);
+                RegisterSourceSurfaceEdge(c, a, face, ownerByEdge, parents, sizes);
+            }
+        }
+        foreach (var sub in components)
+            for (int i = 0; i < sub.Length; i++)
+                sub[i] = FindSourceComponentRoot(parents, sub[i]);
+        return components;
+    }
+
+    private static void RegisterSourceSurfaceEdge(int a, int b, int face,
+        Dictionary<(int, int), int> ownerByEdge, int[] parents, int[] sizes)
+    {
+        if (a == b) return;
+        var key = a < b ? (a, b) : (b, a);
+        if (ownerByEdge.TryGetValue(key, out int owner))
+            UnionSourceComponentVertices(parents, sizes, face, owner);
+        else
+            ownerByEdge.Add(key, face);
     }
 
     /// <summary>
@@ -7022,8 +7244,10 @@ public sealed class MeshPlaneSplitter
     }
 
     private static bool AreCapTriangleIndicesValid(
-        IReadOnlyList<Vector2> positions,
+        IReadOnlyList<Vector2> projectedPoints,
+        IReadOnlyList<Vector3> positions,
         IReadOnlyList<int> triangleIndices,
+        Vector3 planeNormal,
         float areaEpsilon)
     {
         if (triangleIndices == null || triangleIndices.Count == 0 ||
@@ -7039,15 +7263,21 @@ public sealed class MeshPlaneSplitter
             int b = triangleIndices[i + 1];
             int c = triangleIndices[i + 2];
             if (a < 0 || b < 0 || c < 0 ||
-                a >= positions.Count || b >= positions.Count || c >= positions.Count ||
+                a >= projectedPoints.Count || b >= projectedPoints.Count || c >= projectedPoints.Count ||
                 a == b || b == c || a == c)
             {
                 return false;
             }
 
-            float doubleArea = Cross2D(
-                positions[b] - positions[a], positions[c] - positions[a]);
-            if (!IsFinite(doubleArea) || doubleArea <= areaEpsilon)
+            double doubleArea = CalculateOrientation(projectedPoints[a], projectedPoints[b], projectedPoints[c]);
+            if (!(doubleArea > areaEpsilon) || double.IsInfinity(doubleArea))
+            {
+                return false;
+            }
+
+            // 小さいEarでは投影の丸めだけで面積が生じることがある。実際に出力する頂点も確認する。
+            if (areaEpsilon == 0.0f && !(Vector3.Dot(Vector3.Cross(
+                    positions[b] - positions[a], positions[c] - positions[a]), planeNormal) > 0.0f))
             {
                 return false;
             }
@@ -7056,7 +7286,7 @@ public sealed class MeshPlaneSplitter
 
         // Hole-bridge後のPolygonと三角形の総面積が一致しなければ、
         // 重複生成や未三角形化の可能性があるためBuilderへ追加しない。
-        double expectedArea = Math.Abs(CalculateSignedArea(positions));
+        double expectedArea = Math.Abs(CalculateSignedArea(projectedPoints));
         double allowedError = Math.Max(
             areaEpsilon * triangleIndices.Count,
             expectedArea * 0.001);
@@ -7458,13 +7688,19 @@ public sealed class MeshPlaneSplitter
         Vector3 planeAxisV,
         float geometryEpsilon,
         bool preserveBoundaryEdges,
-        out PreparedBoundaryLoop preparedLoop)
+        out PreparedBoundaryLoop preparedLoop,
+        out string failureReason,
+        out (int First, int Second) crossing)
     {
         using var tryPrepareBoundaryLoopProfileScope = prepareCapLoopProfilerMarker.Auto();
+        preparedLoop = null;
+        failureReason = null;
+        crossing = (-1, -1);
+
         if (sourceConnectivityVertexIds == null ||
             sourceConnectivityVertexIds.Count != sourcePositions.Count)
         {
-            preparedLoop = null;
+            failureReason = "頂点数とConnectivity ID数が一致しません。";
             return false;
         }
 
@@ -7497,77 +7733,631 @@ public sealed class MeshPlaneSplitter
                     planeAxisV));
         }
 
-        RemoveRedundantLoopPoints(
-            positions,
-            projectedPoints,
-            connectivityVertexIds,
-            geometryEpsilon,
-            preserveBoundaryEdges);
-
-        if (positions.Count < 3 ||
-            !IsSimpleClosedBoundaryPolygon(projectedPoints, geometryEpsilon))
+        // 通常分割ではSurfaceとCapを同じ境界辺で閉じるため、短い辺や共線頂点も保持する。
+        if (!preserveBoundaryEdges)
         {
-            preparedLoop = null;
+            RemoveRedundantLoopPoints(positions, projectedPoints, connectivityVertexIds, geometryEpsilon);
+        }
+
+        float signedArea = CalculateSignedArea(projectedPoints);
+
+        if (!IsSimpleClosedBoundaryPolygon(projectedPoints, out string polygonFailure, out crossing) ||
+            !IsFinite(signedArea) || Mathf.Abs(signedArea) <= geometryEpsilon * geometryEpsilon)
+        {
+            failureReason =
+                $"{polygonFailure ?? "Polygon面積が閾値以下または非有限です。"} " +
+                $"InputVertices={sourcePositions.Count}, PreparedVertices={positions.Count}, " +
+                $"SignedArea={signedArea:E6}, GeometryEpsilon={geometryEpsilon:E6}";
             return false;
         }
 
-        float signedArea =
-            CalculateSignedArea(
-                projectedPoints);
+        preparedLoop = CreatePreparedBoundaryLoop(positions, projectedPoints, connectivityVertexIds, signedArea);
+        return true;
+    }
 
-        if (Mathf.Abs(signedArea) <=
-            geometryEpsilon * geometryEpsilon)
-        {
-            preparedLoop = null;
-            return false;
-        }
-
+    private static PreparedBoundaryLoop CreatePreparedBoundaryLoop(
+        List<Vector3> positions, List<Vector2> projectedPoints, List<int> connectivityVertexIds, float signedArea)
+    {
         float absoluteArea = Mathf.Abs(signedArea);
-
         if (signedArea < 0.0f)
         {
             positions.Reverse();
             projectedPoints.Reverse();
             connectivityVertexIds.Reverse();
-
-            // 階層判定は反転後の頂点順で面積を求めていたため、
-            // 反転後の頂点順に対応する面積を保持する。
             absoluteArea = Mathf.Abs(CalculateSignedArea(projectedPoints));
         }
+        return new PreparedBoundaryLoop(positions, projectedPoints, connectivityVertexIds, absoluteArea);
+    }
 
-        preparedLoop =
-            new PreparedBoundaryLoop(
-                positions,
-                projectedPoints,
-                connectivityVertexIds,
-                absoluteArea);
+    // A-B と C-D の交差点Pへ、逆向きの折り返し B...C を縮約する。
+    // 複数辺の場合もSurfaceを両側同時に更新し、局所的な辺縮約で閉じられる場合だけ採用する。
+    private static bool TryRepairBoundaryFold(
+        int loopIndex,
+        List<Vector3> sourcePositions,
+        IReadOnlyList<List<int>> sourceIdsByLoop,
+        (int First, int Second) crossing,
+        Plane cutPlane,
+        Vector3 axisU,
+        Vector3 axisV,
+        float geometryEpsilon,
+        int firstCutConnectivityVertexId,
+        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
+        PieceMeshBuilder firstBuilder,
+        PieceMeshBuilder secondBuilder,
+        bool enableDiagnostics,
+        ref int remainingRepairs,
+        ref HashSet<int> repairedVertexIds,
+        out PreparedBoundaryLoop preparedLoop,
+        out string failureReason)
+    {
+        using var repairScope = repairBoundaryFoldProfilerMarker.Auto();
+        var positions = new List<Vector3>(sourcePositions);
+        var ids = new List<int>(sourceIdsByLoop[loopIndex]);
+        var projected = new List<Vector2>(positions.Count);
+        foreach (Vector3 position in positions)
+        {
+            projected.Add(ProjectToPlane2D(position, axisU, axisV));
+        }
 
+        int detectedCrossings = 0;
+        int repairedCrossings = 0;
+        int appliedCollapses = 0;
+        int updatedVertices = 0;
+        preparedLoop = null;
+        failureReason = null;
+        try
+        {
+            while (crossing.First >= 0)
+            {
+                detectedCrossings++;
+                int count = positions.Count;
+                if (remainingRepairs == 0)
+                {
+                    failureReason = "1候補あたりの折り返し修復上限に達しました。";
+                    return false;
+                }
+
+                if (!TrySelectBoundaryFoldArc(projected, crossing, remainingRepairs,
+                        out int a, out int span, out double alongAB, out double alongCD))
+                {
+                    // 交差点の辺上の位置だけでは、消す枝が安全かは決まらない。
+                    // 従来の中点条件で選べない場合も、交差点で分けた実際の領域を検証する。
+                    if (!TrySelectBoundaryFoldArcByRegion(projected, crossing, remainingRepairs,
+                            out a, out span, out alongAB, out alongCD, out string regionFailure))
+                    {
+                        failureReason = "交差する辺から安全に縮約できる逆向きの折り返しを選択できません。" +
+                            $" CrossingEdges={crossing.First},{crossing.Second}, RemainingRepairs={remainingRepairs}. {regionFailure}";
+                        return false;
+                    }
+
+                    if (enableDiagnostics)
+                    {
+                        Debug.Log("[MeshCutBoundaryDiagnostic][BoundaryFoldRegionSelection] " +
+                            $"Loop={loopIndex}, CrossingEdges={crossing.First},{crossing.Second}, " +
+                            $"Span={span}, AlongFirst={alongAB:F6}, AlongSecond={alongCD:F6}");
+                    }
+                }
+
+                int b = (a + 1) % count;
+                int c = (a + span) % count;
+                int d = (a + span + 1) % count;
+                if (ids[a] == ids[d])
+                {
+                    failureReason = "折り返しの外側の境界頂点が同一です。";
+                    return false;
+                }
+                // 元頂点や別ループに属する頂点を移動させない。縮約で消える全IDを先に確認する。
+                for (int offset = 1; offset <= span; offset++)
+                {
+                    int id = ids[(a + offset) % count];
+                    int neighborId = ids[(a + (offset == span ? offset - 1 : offset + 1)) % count];
+                    if (id < firstCutConnectivityVertexId || id == neighborId ||
+                        !AreFoldIdsUnique(sourceIdsByLoop, id, neighborId))
+                    {
+                        failureReason = "折り返しを一意な切断交点の列として特定できません。";
+                        return false;
+                    }
+                }
+
+                Vector3 intersectionAB = Vector3.LerpUnclamped(positions[a], positions[b], (float)alongAB);
+                Vector3 intersectionCD = Vector3.LerpUnclamped(positions[c], positions[d], (float)alongCD);
+                Vector3 intersection = cutPlane.ClosestPointOnPlane((intersectionAB + intersectionCD) * 0.5f);
+                if (!ArePositionsClose(intersectionAB, intersectionCD, geometryEpsilon) ||
+                    !ArePositionsClose(intersection, intersectionAB, geometryEpsilon) ||
+                    !ArePositionsClose(intersection, intersectionCD, geometryEpsilon))
+                {
+                    failureReason = "投影の交差点が3Dで一致する切断境界を特定できません。";
+                    return false;
+                }
+
+                if (span > 2)
+                {
+                    // 面積だけでは長く細い枝も許してしまうため、移動距離も残す辺の長さで制限する。
+                    float maxDisplacement = Mathf.Min(Vector3.Distance(positions[a], intersection),
+                        Vector3.Distance(positions[d], intersection));
+                    for (int offset = 1; offset <= span; offset++)
+                    {
+                        if (!ArePositionsClose(positions[(a + offset) % count], intersection, maxDisplacement))
+                        {
+                            failureReason = "複数辺の折り返しを縮約すると境界の主要な形状が変化します。";
+                            return false;
+                        }
+                    }
+                }
+
+                if (cutBoundaryValidator != null)
+                {
+                    failureReason = cutBoundaryValidator(new[] { positions[a], intersection, intersection, positions[d] });
+                    if (!string.IsNullOrEmpty(failureReason))
+                    {
+                        return false;
+                    }
+                }
+
+                // 巡回境界をAから始めることで、末尾をまたぐ折り返しも同じ辺縮約で処理する。
+                RotateBoundaryFoldList(positions, a);
+                RotateBoundaryFoldList(projected, a);
+                RotateBoundaryFoldList(ids, a);
+
+                // B...Cを2頂点まで縮める。まずB側を試し、面Fanが成立しなければC側を試す。
+                // 外側の2辺の端点位置を維持したまま、既存の局所縮約検証を各段階に適用する。
+                while (span > 2)
+                {
+                    if (!TryCollapseBoundaryFoldEdge(1, positions[1], positions, projected, ids,
+                            axisU, axisV, geometryEpsilon, firstBuilder, secondBuilder,
+                            ref remainingRepairs, ref appliedCollapses, ref updatedVertices,
+                            ref repairedVertexIds, out string firstFailure) &&
+                        !TryCollapseBoundaryFoldEdge(span - 1, positions[span], positions, projected, ids,
+                            axisU, axisV, geometryEpsilon, firstBuilder, secondBuilder,
+                            ref remainingRepairs, ref appliedCollapses, ref updatedVertices,
+                            ref repairedVertexIds, out failureReason))
+                    {
+                        failureReason = $"複数辺の折り返しを安全に縮約できません。 B側: {firstFailure} / C側: {failureReason}";
+                        return false;
+                    }
+                    span--;
+                }
+
+                if (!TryCollapseBoundaryFoldEdge(1, intersection, positions, projected, ids,
+                        axisU, axisV, geometryEpsilon, firstBuilder, secondBuilder,
+                        ref remainingRepairs, ref appliedCollapses, ref updatedVertices,
+                        ref repairedVertexIds, out failureReason))
+                {
+                    return false;
+                }
+
+                repairedCrossings++;
+                bool simple = IsSimpleClosedBoundaryPolygon(projected, out failureReason, out crossing);
+                if (!simple && crossing.First < 0)
+                {
+                    return false;
+                }
+            }
+
+            float signedArea = CalculateSignedArea(projected);
+            if (!IsFinite(signedArea) || Mathf.Abs(signedArea) <= geometryEpsilon * geometryEpsilon)
+            {
+                failureReason = "修復後のPolygon面積が閾値以下または非有限です。";
+                return false;
+            }
+            preparedLoop = CreatePreparedBoundaryLoop(positions, projected, ids, signedArea);
+            failureReason = null;
+            return true;
+        }
+        finally
+        {
+            if (enableDiagnostics)
+            {
+                Debug.Log("[MeshCutBoundaryDiagnostic][BoundaryFoldRepair] " +
+                    $"Loop={loopIndex}, InputVertices={sourcePositions.Count}, InputEdges={sourcePositions.Count}, " +
+                    $"DetectedCrossings={detectedCrossings}, IntersectionPoints={repairedCrossings}, " +
+                    $"ContractedEdges={appliedCollapses}, TrimmedEdges={repairedCrossings * 2}, " +
+                    $"OutputVertices={positions.Count}, Polygons={(preparedLoop != null ? 1 : 0)}, " +
+                    $"UpdatedSurfaceVertices={updatedVertices}, RemovedSurfaceTriangles={appliedCollapses * 2}, " +
+                    $"Prepared={preparedLoop != null}, Reason={failureReason}");
+            }
+        }
+    }
+
+    private static bool TrySelectBoundaryFoldArc(
+        IReadOnlyList<Vector2> projected,
+        (int First, int Second) crossing,
+        int remainingRepairs,
+        out int start,
+        out int span,
+        out double alongAB,
+        out double alongCD)
+    {
+        start = -1;
+        span = 0;
+        alongAB = alongCD = 0.0;
+        int count = projected.Count;
+        float signedArea = CalculateSignedArea(projected);
+        if (!IsFinite(signedArea) || signedArea == 0.0f)
+        {
+            return false;
+        }
+
+        // 交差する2辺から、巡回方向に沿う2種類の枝を調べる。
+        // 両方とも成立する場合は必要な縮約回数が少ない枝を優先する。
+        for (int side = 0; side < 2; side++)
+        {
+            int a = side == 0 ? crossing.First : crossing.Second;
+            int c = side == 0 ? crossing.Second : crossing.First;
+            int candidateSpan = (c - a + count) % count;
+            if (candidateSpan < 2 || candidateSpan - 1 > remainingRepairs ||
+                count - candidateSpan + 1 < 3 || count < 5 ||
+                (start >= 0 && candidateSpan >= span))
+            {
+                continue;
+            }
+
+            int b = (a + 1) % count;
+            int d = (c + 1) % count;
+            double fromA = CalculateOrientation(projected[c], projected[d], projected[a]);
+            double fromB = CalculateOrientation(projected[c], projected[d], projected[b]);
+            double fromC = CalculateOrientation(projected[a], projected[b], projected[c]);
+            double fromD = CalculateOrientation(projected[a], projected[b], projected[d]);
+            double tAB = fromA / (fromA - fromB);
+            double tCD = fromC / (fromC - fromD);
+            if (!(tAB >= 0.5 && tAB < 1.0 && tCD > 0.0 && tCD <= 0.5) ||
+                !(fromC * signedArea < 0.0))
+            {
+                continue;
+            }
+
+            if (candidateSpan > 2)
+            {
+                Vector2 intersection = Vector2.LerpUnclamped(projected[a], projected[b], (float)tAB);
+                double foldDoubleArea = 0.0;
+                for (int offset = 1; offset < candidateSpan; offset++)
+                {
+                    foldDoubleArea += CalculateOrientation(intersection,
+                        projected[(a + offset) % count], projected[(a + offset + 1) % count]);
+                }
+                double foldArea = foldDoubleArea * 0.5;
+                double retainedArea = signedArea - foldArea;
+                // 逆向きの小さい枝だけを対象にする。大きな8の字や別の有効領域は潰さない。
+                if (!(foldArea * signedArea < 0.0) ||
+                    Math.Abs(foldArea) > Math.Abs(retainedArea) * MAX_MULTI_EDGE_FOLD_AREA_RATIO)
+                {
+                    continue;
+                }
+
+                var foldPolygon = new List<Vector2>(candidateSpan + 1) { intersection };
+                for (int offset = 1; offset <= candidateSpan; offset++)
+                {
+                    foldPolygon.Add(projected[(a + offset) % count]);
+                }
+                if (!IsSimpleClosedBoundaryPolygon(foldPolygon, out _, out _))
+                {
+                    continue;
+                }
+            }
+
+            start = a;
+            span = candidateSpan;
+            alongAB = tAB;
+            alongCD = tCD;
+        }
+        return start >= 0;
+    }
+
+    // 中点条件は局所折り返しの十分条件ではなく、候補選択のヒューリスティック。
+    // 別の位置で交差していても、独立した小さい逆向きの枝なら既存のSurface縮約で扱える。
+    // 大きい8の字や領域が重なる輪郭は、切断片の3Dトポロジー再構築が必要なので拒否する。
+    private static bool TrySelectBoundaryFoldArcByRegion(
+        IReadOnlyList<Vector2> projected,
+        (int First, int Second) crossing,
+        int remainingRepairs,
+        out int start,
+        out int span,
+        out double alongAB,
+        out double alongCD,
+        out string failureReason)
+    {
+        start = -1;
+        span = 0;
+        alongAB = alongCD = 0.0;
+        failureReason = null;
+        int count = projected.Count;
+        float signedArea = CalculateSignedArea(projected);
+        if (!IsFinite(signedArea) || signedArea == 0.0f || count < 5)
+        {
+            failureReason = "領域修復: 元輪郭の面積または頂点数が不正です。";
+            return false;
+        }
+
+        double bestAreaRatio = double.PositiveInfinity;
+        for (int side = 0; side < 2; side++)
+        {
+            int a = side == 0 ? crossing.First : crossing.Second;
+            int c = side == 0 ? crossing.Second : crossing.First;
+            int candidateSpan = (c - a + count) % count;
+            if (candidateSpan < 2 || candidateSpan - 1 > remainingRepairs ||
+                count - candidateSpan + 1 < 3)
+            {
+                failureReason = "領域修復: 縮約回数または残存頂点数の制約を超えています。";
+                continue;
+            }
+
+            int b = (a + 1) % count;
+            int d = (c + 1) % count;
+            double fromA = CalculateOrientation(projected[c], projected[d], projected[a]);
+            double fromB = CalculateOrientation(projected[c], projected[d], projected[b]);
+            double fromC = CalculateOrientation(projected[a], projected[b], projected[c]);
+            double fromD = CalculateOrientation(projected[a], projected[b], projected[d]);
+            double tAB = fromA / (fromA - fromB);
+            double tCD = fromC / (fromC - fromD);
+            if (!(tAB > 0.0 && tAB < 1.0 && tCD > 0.0 && tCD < 1.0))
+            {
+                failureReason = "領域修復: 両辺の内部に有効な交差点がありません。";
+                continue;
+            }
+
+            Vector2 intersection = Vector2.LerpUnclamped(projected[a], projected[b], (float)tAB);
+            var foldPolygon = new List<Vector2>(candidateSpan + 1) { intersection };
+            double foldDoubleArea = 0.0;
+            float foldPathLength = 0.0f;
+            float maxDisplacement = 0.0f;
+            for (int offset = 1; offset <= candidateSpan; offset++)
+            {
+                Vector2 point = projected[(a + offset) % count];
+                foldPolygon.Add(point);
+                maxDisplacement = Mathf.Max(maxDisplacement, (point - intersection).magnitude);
+                if (offset < candidateSpan)
+                {
+                    Vector2 next = projected[(a + offset + 1) % count];
+                    foldDoubleArea += CalculateOrientation(intersection, point, next);
+                    foldPathLength += (next - point).magnitude;
+                }
+            }
+
+            double foldArea = foldDoubleArea * 0.5;
+            double retainedArea = signedArea - foldArea;
+            double areaRatio = Math.Abs(foldArea) / Math.Abs(retainedArea);
+            if (!(foldArea * retainedArea < 0.0) || !(retainedArea * signedArea > 0.0) ||
+                !(areaRatio <= MAX_MULTI_EDGE_FOLD_AREA_RATIO))
+            {
+                failureReason = $"領域修復: 小さい逆向きの枝ではありません。 FoldArea={foldArea:E6}, RetainedArea={retainedArea:E6}";
+                continue;
+            }
+
+            // 小面積だけでは長く細い枝を誤って消せるため、移動距離も局所的な長さで制限する。
+            float firstRetainedLength = (projected[a] - intersection).magnitude;
+            float secondRetainedLength = (projected[d] - intersection).magnitude;
+            float retainedLength = candidateSpan > 2
+                ? Mathf.Min(firstRetainedLength, secondRetainedLength)
+                : Mathf.Max(firstRetainedLength, secondRetainedLength);
+            if (!(maxDisplacement <= Mathf.Min(foldPathLength, retainedLength)))
+            {
+                failureReason = $"領域修復: 縮約による移動が局所範囲を超えます。 Displacement={maxDisplacement:E6}, FoldLength={foldPathLength:E6}, RetainedLength={retainedLength:E6}";
+                continue;
+            }
+
+            if (!IsSimpleClosedBoundaryPolygon(foldPolygon, out string polygonFailure, out _))
+            {
+                failureReason = "領域修復: 消す枝自体が単純な領域ではありません。 " + polygonFailure;
+                continue;
+            }
+
+            // 消す枝が他の境界を横切る場合は独立した局所折り返しではない。
+            // 交差点を共有するA-P/P-Dは除き、残す輪郭の実辺との交差・接触を検証する。
+            bool touchesRetainedBoundary = false;
+            for (int edge = 0; edge < foldPolygon.Count && !touchesRetainedBoundary; edge++)
+            {
+                Vector2 first = foldPolygon[edge];
+                Vector2 second = foldPolygon[(edge + 1) % foldPolygon.Count];
+                for (int offset = candidateSpan + 1; offset < count; offset++)
+                {
+                    int retainedIndex = (a + offset) % count;
+                    if (DoSegmentsIntersect(first, second, projected[retainedIndex],
+                            projected[(retainedIndex + 1) % count], 0.0f))
+                    {
+                        touchesRetainedBoundary = true;
+                        break;
+                    }
+                }
+            }
+            if (touchesRetainedBoundary)
+            {
+                failureReason = "領域修復: 消す枝が残す境界と交差または接触しています。";
+                continue;
+            }
+
+            if (areaRatio >= bestAreaRatio)
+            {
+                continue;
+            }
+            bestAreaRatio = areaRatio;
+            start = a;
+            span = candidateSpan;
+            alongAB = tAB;
+            alongCD = tCD;
+        }
+
+        if (start >= 0)
+        {
+            failureReason = null;
+            return true;
+        }
+        return false;
+    }
+
+    private static void RotateBoundaryFoldList<T>(List<T> values, int start)
+    {
+        if (start == 0)
+        {
+            return;
+        }
+        values.Reverse(0, start);
+        values.Reverse(start, values.Count - start);
+        values.Reverse();
+    }
+
+    private static bool TryCollapseBoundaryFoldEdge(
+        int firstIndex,
+        Vector3 target,
+        List<Vector3> positions,
+        List<Vector2> projected,
+        List<int> ids,
+        Vector3 axisU,
+        Vector3 axisV,
+        float geometryEpsilon,
+        PieceMeshBuilder firstBuilder,
+        PieceMeshBuilder secondBuilder,
+        ref int remainingRepairs,
+        ref int appliedCollapses,
+        ref int updatedVertices,
+        ref HashSet<int> repairedVertexIds,
+        out string failureReason)
+    {
+        int secondIndex = firstIndex + 1;
+        var foldIds = (Previous: ids[firstIndex - 1], First: ids[firstIndex],
+            Second: ids[secondIndex], Next: ids[secondIndex + 1]);
+        if (remainingRepairs <= 0 || positions.Count <= 3 || foldIds.Previous == foldIds.Next ||
+            foldIds.First == foldIds.Second)
+        {
+            failureReason = "折り返しの辺縮約上限または境界構成の制約を満たしていません。";
+            return false;
+        }
+
+        var foldPositions = (First: positions[firstIndex], Second: positions[secondIndex], Intersection: target);
+        float matchEpsilon = geometryEpsilon * SOURCE_SPLIT_VERTEX_MATCH_EPSILON_SCALE;
+        if (!firstBuilder.TryPlanBoundaryFoldCollapse(foldIds, foldPositions, matchEpsilon,
+                out var firstFace, out failureReason) ||
+            !secondBuilder.TryPlanBoundaryFoldCollapse(foldIds, foldPositions, matchEpsilon,
+                out var secondFace, out failureReason))
+        {
+            return false;
+        }
+
+        // 両側の面Fan・法線検証が成功するまで変更しない。
+        // 後続の修復やCap検証が失敗した候補のBuilderはTrySplitMeshのfinallyで返却される。
+        updatedVertices += firstBuilder.ApplyBoundaryFoldCollapse(foldIds.First, foldIds.Second, target, firstFace);
+        updatedVertices += secondBuilder.ApplyBoundaryFoldCollapse(foldIds.First, foldIds.Second, target, secondFace);
+        positions[firstIndex] = target;
+        projected[firstIndex] = ProjectToPlane2D(target, axisU, axisV);
+        positions.RemoveAt(secondIndex);
+        projected.RemoveAt(secondIndex);
+        ids.RemoveAt(secondIndex);
+        repairedVertexIds ??= new HashSet<int>();
+        repairedVertexIds.Remove(foldIds.Second);
+        repairedVertexIds.Add(foldIds.First);
+        remainingRepairs--;
+        appliedCollapses++;
+        failureReason = null;
         return true;
+    }
+
+    private static bool AreFoldIdsUnique(IReadOnlyList<List<int>> idsByLoop, int firstId, int secondId)
+    {
+        int firstCount = 0, secondCount = 0;
+        foreach (List<int> ids in idsByLoop)
+        {
+            foreach (int id in ids)
+            {
+                if ((id == firstId && ++firstCount > 1) || (id == secondId && ++secondCount > 1))
+                {
+                    return false;
+                }
+            }
+        }
+        return firstCount == 1 && secondCount == 1;
+    }
+
+    private static bool TryValidateRepairedCapEdges(
+        IReadOnlyList<PreparedBoundaryLoop> loops,
+        HashSet<int> repairedVertexIds,
+        PieceMeshBuilder firstBuilder,
+        PieceMeshBuilder secondBuilder,
+        int capSubMeshIndex,
+        int capRegionCount,
+        bool enableDiagnostics,
+        out string failureReason)
+    {
+        using var validateScope = validateBoundaryFoldProfilerMarker.Auto();
+        var edges = new Dictionary<long, (Vector3 Low, Vector3 High)>();
+        int repairedOuters = 0, repairedHoles = 0;
+        foreach (PreparedBoundaryLoop loop in loops)
+        {
+            bool repaired = false;
+            for (int i = 0; i < loop.Positions.Count; i++)
+            {
+                int j = (i + 1) % loop.Positions.Count;
+                int a = loop.ConnectivityVertexIds[i], b = loop.ConnectivityVertexIds[j];
+                if (!repairedVertexIds.Contains(a) && !repairedVertexIds.Contains(b))
+                {
+                    continue;
+                }
+
+                if (!edges.TryAdd(CreateEdgeKey(a, b), a < b
+                        ? (loop.Positions[i], loop.Positions[j]) : (loop.Positions[j], loop.Positions[i])))
+                {
+                    failureReason = "修復された断面辺が複数の輪郭に属しています。";
+                    return false;
+                }
+                repaired = true;
+            }
+            if (repaired)
+            {
+                if ((loop.NestingDepth & 1) == 0) repairedOuters++;
+                else repairedHoles++;
+            }
+        }
+
+        bool valid = edges.Count > 0 && firstBuilder.DoRepairedCapEdgesMatch(edges, repairedVertexIds, capSubMeshIndex) &&
+            secondBuilder.DoRepairedCapEdgesMatch(edges, repairedVertexIds, capSubMeshIndex);
+        failureReason = valid ? null : "修復した境界辺の位置・向き・接続数が断面と切断片で一致しません。";
+        if (enableDiagnostics)
+        {
+            Debug.Log("[MeshCutBoundaryDiagnostic][BoundaryFoldValidation] " +
+                $"Edges={edges.Count}, Outers={repairedOuters}, Holes={repairedHoles}, " +
+                $"GeneratedCapRegions={capRegionCount}, Success={valid}, Reason={failureReason}");
+        }
+        return valid;
     }
 
     // Degree=2だけでは、投影で自己交差する閉路を単純Polygonと断定できない。
     // そのままEar Clippingすると存在しない断面を生成し得るため事前に拒否する。
     private static bool IsSimpleClosedBoundaryPolygon(
         IReadOnlyList<Vector2> polygon,
-        float geometryEpsilon)
+        out string failureReason,
+        out (int First, int Second) crossing)
     {
         using var isSimpleClosedBoundaryPolygonProfileScope = validateCapPolygonProfilerMarker.Auto();
+        failureReason = null;
+        crossing = (-1, -1);
+        if (polygon.Count < 3)
+        {
+            failureReason = "有効な頂点が3点未満です。";
+            return false;
+        }
+
+        for (int i = 0; i < polygon.Count; i++)
+        {
+            if (!IsFinite(polygon[i].x) || !IsFinite(polygon[i].y))
+            {
+                failureReason = $"投影頂点 {i} の座標が非有限です。";
+                return false;
+            }
+            if (polygon[i].Equals(polygon[(i + 1) % polygon.Count]))
+            {
+                failureReason = $"投影辺 {i} の両端が同じ座標です。";
+                return false;
+            }
+        }
+
         for (int i = 0; i < polygon.Count; i++)
         {
             Vector2 start = polygon[i];
             Vector2 end = polygon[(i + 1) % polygon.Count];
-            if (!IsFinite(start.x) || !IsFinite(start.y) ||
-                !IsFinite(end.x) || !IsFinite(end.y) ||
-                (end - start).sqrMagnitude <= geometryEpsilon * geometryEpsilon)
-            {
-                return false;
-            }
-
             Vector2 next = polygon[(i + 2) % polygon.Count];
             if (CalculateOrientation(start, end, next) == 0.0 &&
                 (IsPointOnSegment(next, start, end, 0.0f) ||
                  IsPointOnSegment(start, end, next, 0.0f)))
             {
+                failureReason = $"隣接する投影辺 {i} と {(i + 1) % polygon.Count} が折り返して重なります。";
                 return false;
             }
 
@@ -7579,17 +8369,48 @@ public sealed class MeshPlaneSplitter
                     continue;
                 }
 
-                if (DoSegmentsIntersect(
-                        start, end,
-                        polygon[j], polygon[(j + 1) % polygon.Count],
-                        geometryEpsilon))
+                // Plane分類や頂点照合用の距離で広げると、ごく近い別の辺を交差と誤判定する。
+                Vector2 otherStart = polygon[j];
+                Vector2 otherEnd = polygon[(j + 1) % polygon.Count];
+                if (DoSegmentsIntersect(start, end, otherStart, otherEnd, 0.0f))
                 {
+                    bool properCrossing =
+                        CalculateOrientation(start, end, otherStart) *
+                        CalculateOrientation(start, end, otherEnd) < 0.0 &&
+                        CalculateOrientation(otherStart, otherEnd, start) *
+                        CalculateOrientation(otherStart, otherEnd, end) < 0.0;
+                    failureReason = properCrossing
+                        ? $"非隣接の投影辺 {i} と {j} の内部が交差しています。"
+                        : $"非隣接の投影辺 {i} と {j} が{DescribeBoundaryEdgeContact(start, end, otherStart, otherEnd)}。";
+                    if (properCrossing)
+                    {
+                        crossing = (i, j);
+                    }
                     return false;
                 }
             }
         }
 
         return true;
+    }
+
+    private static string DescribeBoundaryEdgeContact(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+    {
+        if (a.Equals(c) && b.Equals(d)) return "同方向に重複しています";
+        if (a.Equals(d) && b.Equals(c)) return "逆方向に重複しています";
+
+        if (CalculateOrientation(a, b, c) == 0.0 && CalculateOrientation(a, b, d) == 0.0)
+        {
+            Vector2 overlapMin = Vector2.Max(Vector2.Min(a, b), Vector2.Min(c, d));
+            Vector2 overlapMax = Vector2.Min(Vector2.Max(a, b), Vector2.Max(c, d));
+            if (overlapMax.x > overlapMin.x || overlapMax.y > overlapMin.y)
+            {
+                return "共線上で部分的に重複しています";
+            }
+        }
+        return a.Equals(c) || a.Equals(d) || b.Equals(c) || b.Equals(d)
+            ? "端点同士で接触しています"
+            : "端点と辺の内部で接触しています";
     }
 
     private static Vector2 ProjectToPlane2D(
@@ -7610,12 +8431,11 @@ public sealed class MeshPlaneSplitter
         List<Vector3> positions,
         List<Vector2> projectedPoints,
         List<int> connectivityVertexIds,
-        float geometryEpsilon,
-        bool preserveBoundaryEdges)
+        float geometryEpsilon)
     {
+        using var removeRedundantLoopPointsSample = simplifyCapLoopProfilerMarker.Auto();
         if (positions.Count < 3)
         {
-        using var removeRedundantLoopPointsSample = simplifyCapLoopProfilerMarker.Auto();
             return;
         }
 
@@ -7661,12 +8481,6 @@ public sealed class MeshPlaneSplitter
                     connectivityVertexIds.RemoveAt(i);
                     removedPoint = true;
                     break;
-                }
-
-                // SurfaceとCapを辺で連結する経路では、同一直線上でも境界辺を省略しない。
-                if (preserveBoundaryEdges)
-                {
-                    continue;
                 }
 
                 Vector2 firstDirection =
@@ -7722,6 +8536,7 @@ public sealed class MeshPlaneSplitter
     private static bool TryAssignLoopHierarchy(
         IReadOnlyList<PreparedBoundaryLoop> loops,
         float geometryEpsilon,
+        float contactEpsilon,
         IReadOnlyList<int> sourceComponentByLoop,
         out string failureReason)
     {
@@ -7739,8 +8554,7 @@ public sealed class MeshPlaneSplitter
                 }
 
                 if (DoBoundaryLoopsIntersect(
-                        loops[first].ProjectedPoints, loops[second].ProjectedPoints,
-                        geometryEpsilon))
+                        loops[first].ProjectedPoints, loops[second].ProjectedPoints, contactEpsilon))
                 {
                     failureReason =
                         $"切断境界Loop {first} と {second} が交差または接触しているため、Holeを確定できません。";
@@ -7841,11 +8655,11 @@ public sealed class MeshPlaneSplitter
     }
 
     private static bool DoBoundaryLoopsIntersect(
-        IReadOnlyList<Vector2> first, IReadOnlyList<Vector2> second, float epsilon)
+        IReadOnlyList<Vector2> first, IReadOnlyList<Vector2> second, float contactEpsilon)
     {
         GetPolygonBounds(first, out Vector2 firstMin, out Vector2 firstMax);
         GetPolygonBounds(second, out Vector2 secondMin, out Vector2 secondMax);
-        if (!DoBoundsOverlap(firstMin, firstMax, secondMin, secondMax, epsilon))
+        if (!DoBoundsOverlap(firstMin, firstMax, secondMin, secondMax, contactEpsilon))
         {
             return false;
         }
@@ -7855,7 +8669,7 @@ public sealed class MeshPlaneSplitter
             Vector2 a = first[i];
             Vector2 b = first[(i + 1) % first.Count];
             if (!DoBoundsOverlap(Vector2.Min(a, b), Vector2.Max(a, b),
-                    secondMin, secondMax, epsilon))
+                    secondMin, secondMax, contactEpsilon))
             {
                 continue;
             }
@@ -7863,7 +8677,7 @@ public sealed class MeshPlaneSplitter
             for (int j = 0; j < second.Count; j++)
             {
                 if (DoSegmentsIntersect(a, b, second[j],
-                        second[(j + 1) % second.Count], epsilon))
+                        second[(j + 1) % second.Count], contactEpsilon))
                 {
                     return true;
                 }
@@ -7926,7 +8740,6 @@ public sealed class MeshPlaneSplitter
         List<int> polygonConnectivityVertexIds,
         PreparedBoundaryLoop hole,
         IReadOnlyList<PreparedBoundaryLoop> siblingHoles,
-        float geometryEpsilon,
         out string failureReason)
     {
         using var tryMergeHoleIntoPolygonProfileScope = mergeCapHoleProfilerMarker.Auto();
@@ -7962,8 +8775,7 @@ public sealed class MeshPlaneSplitter
                     (candidatePoint -
                      holeBridgePoint).sqrMagnitude;
 
-                if (sqrDistance <=
-                    geometryEpsilon * geometryEpsilon ||
+                if (candidatePoint.Equals(holeBridgePoint) ||
                     sqrDistance >= bestSqrDistance)
                 {
                     continue;
@@ -7980,8 +8792,7 @@ public sealed class MeshPlaneSplitter
                         holeBridgeIndex,
                         hole.ProjectedPoints,
                         siblingHoles,
-                        hole,
-                        geometryEpsilon
+                        hole
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                         , ref visitedEdgeCount,
                         ref segmentIntersectionTestCount
@@ -8157,8 +8968,7 @@ public sealed class MeshPlaneSplitter
         int holePointIndex,
         IReadOnlyList<Vector2> hole,
         IReadOnlyList<PreparedBoundaryLoop> siblingHoles,
-        PreparedBoundaryLoop currentHole,
-        float geometryEpsilon
+        PreparedBoundaryLoop currentHole
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         , ref int visitedEdgeCount,
         ref int segmentIntersectionTestCount
@@ -8176,8 +8986,7 @@ public sealed class MeshPlaneSplitter
                 holePoint,
                 polygonPoint,
                 polygon,
-                polygonPointIndex,
-                geometryEpsilon
+                polygonPointIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 , ref visitedEdgeCount,
                 ref segmentIntersectionTestCount
@@ -8191,8 +9000,7 @@ public sealed class MeshPlaneSplitter
                 holePoint,
                 polygonPoint,
                 hole,
-                holePointIndex,
-                geometryEpsilon
+                holePointIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 , ref visitedEdgeCount,
                 ref segmentIntersectionTestCount
@@ -8229,8 +9037,7 @@ public sealed class MeshPlaneSplitter
                     holePoint,
                     polygonPoint,
                     siblingHole.ProjectedPoints,
-                    siblingEndpointIndex,
-                    geometryEpsilon
+                    siblingEndpointIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , ref visitedEdgeCount,
                     ref segmentIntersectionTestCount
@@ -8283,20 +9090,17 @@ public sealed class MeshPlaneSplitter
         Vector2 segmentStart,
         Vector2 segmentEnd,
         IReadOnlyList<Vector2> polygon,
-        int allowedEndpointIndex,
-        float geometryEpsilon
+        int allowedEndpointIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         , ref int visitedEdgeCount,
         ref int segmentIntersectionTestCount
 #endif
         )
     {
-        // IsPointOnSegmentは座標ごとにgeometryEpsilonを許容するため、
-        // BridgeのAABBも同じ幅だけ広げる。交差し得ない辺だけを除外する。
-        float segmentMinX = Mathf.Min(segmentStart.x, segmentEnd.x) - geometryEpsilon;
-        float segmentMaxX = Mathf.Max(segmentStart.x, segmentEnd.x) + geometryEpsilon;
-        float segmentMinY = Mathf.Min(segmentStart.y, segmentEnd.y) - geometryEpsilon;
-        float segmentMaxY = Mathf.Max(segmentStart.y, segmentEnd.y) + geometryEpsilon;
+        float segmentMinX = Mathf.Min(segmentStart.x, segmentEnd.x);
+        float segmentMaxX = Mathf.Max(segmentStart.x, segmentEnd.x);
+        float segmentMinY = Mathf.Min(segmentStart.y, segmentEnd.y);
+        float segmentMaxY = Mathf.Max(segmentStart.y, segmentEnd.y);
 
         for (int edgeStartIndex = 0;
              edgeStartIndex < polygon.Count;
@@ -8315,8 +9119,7 @@ public sealed class MeshPlaneSplitter
             Vector2 edgeEnd =
                 polygon[edgeEndIndex];
 
-            // AABBが離れていれば厳密交差も許容誤差内の端点接触も起こらない。
-            // 重複Bridge端点の判定と詳細な外積計算を行う前に除外する。
+            // 重複Bridge端点の判定と詳細な外積計算を行う前に、離れた辺を除外する。
             if ((edgeStart.x < segmentMinX && edgeEnd.x < segmentMinX) ||
                 (edgeStart.x > segmentMaxX && edgeEnd.x > segmentMaxX) ||
                 (edgeStart.y < segmentMinY && edgeEnd.y < segmentMinY) ||
@@ -8353,7 +9156,7 @@ public sealed class MeshPlaneSplitter
                     segmentEnd,
                     edgeStart,
                     edgeEnd,
-                    geometryEpsilon))
+                    0.0f))
             {
                 return true;
             }
@@ -8391,8 +9194,8 @@ public sealed class MeshPlaneSplitter
         }
 
         // 端点接触の許容誤差は距離を各辺の長さで面積の次元へ変換する。
-        double firstTolerance = (double)epsilon * (firstEnd - firstStart).magnitude;
-        double secondTolerance = (double)epsilon * (secondEnd - secondStart).magnitude;
+        double firstTolerance = epsilon == 0.0f ? 0.0 : (double)epsilon * (firstEnd - firstStart).magnitude;
+        double secondTolerance = epsilon == 0.0f ? 0.0 : (double)epsilon * (secondEnd - secondStart).magnitude;
         return (Math.Abs(firstCross) <= firstTolerance &&
                 IsPointOnSegment(secondStart, firstStart, firstEnd, epsilon)) ||
                (Math.Abs(secondCross) <= firstTolerance &&
@@ -8569,10 +9372,9 @@ public sealed class MeshPlaneSplitter
                     Vector2 next =
                         polygon[nextIndex];
 
-                    float cornerCross =
-                        Cross2D(
-                            current - previous,
-                            next - current);
+                    double cornerCross = areaEpsilon == 0.0f
+                        ? CalculateOrientation(previous, current, next)
+                        : Cross2D(current - previous, next - current);
 
                     if (cornerCross <= areaEpsilon)
                     {
@@ -8586,6 +9388,14 @@ public sealed class MeshPlaneSplitter
                             nearCollinearRejectedCount++;
                         }
 #endif
+                        continue;
+                    }
+
+                    // 最後の3点も有効な三角形になるEarを選ぶ。
+                    if (remainingIndices.Count == 4 &&
+                        CalculateOrientation(previous, next,
+                            polygon[remainingIndices[(i + 2) % 4]]) <= areaEpsilon)
+                    {
                         continue;
                     }
 
@@ -8657,9 +9467,7 @@ public sealed class MeshPlaneSplitter
                         // Hole Bridgeでは同一座標が意図的に2回現れる。
                         // それを「Ear内部の別頂点」と判定すると、Bridge周辺の
                         // Earが永久に除外されて三角形分割できなくなる。
-                        if ((testPoint - previous).sqrMagnitude <= areaEpsilon ||
-                            (testPoint - current).sqrMagnitude <= areaEpsilon ||
-                            (testPoint - next).sqrMagnitude <= areaEpsilon)
+                        if (testPoint.Equals(previous) || testPoint.Equals(current) || testPoint.Equals(next))
                         {
                             continue;
                         }
@@ -8791,6 +9599,13 @@ public sealed class MeshPlaneSplitter
         Vector2 third,
         float areaEpsilon)
     {
+        if (areaEpsilon == 0.0f)
+        {
+            return CalculateOrientation(first, second, point) >= 0.0 &&
+                   CalculateOrientation(second, third, point) >= 0.0 &&
+                   CalculateOrientation(third, first, point) >= 0.0;
+        }
+
         float firstCross =
             Cross2D(
                 second - first,
@@ -9228,7 +10043,7 @@ public sealed class MeshPlaneSplitter
                first.y * second.x;
     }
 
-    private static void AddCapTriangle(
+    internal static void AddCapTriangle(
         PieceMeshBuilder builder,
         int cutSurfaceSubMeshIndex,
         Vector3 pointA,
@@ -9494,7 +10309,7 @@ public sealed class MeshPlaneSplitter
         }
     }
 
-    private readonly struct CutSegment
+    internal readonly struct CutSegment
     {
         public Vector3 First { get; }
         public Vector3 Second { get; }
@@ -10333,6 +11148,360 @@ public sealed class MeshPlaneSplitter
                     subMeshIndex,
                     isCap);
             }
+        }
+
+        internal bool CanMoveCapBoundaryVertex(int previousId, int vertexId, int nextId, Vector3 position, Vector3 target)
+        {
+            var link = new Dictionary<int, int>();
+            for (int subMesh = 0; subMesh < trianglesBySubMesh.Count; subMesh++)
+            {
+                var triangles = trianglesBySubMesh[subMesh];
+                for (int i = 0; i < triangles.Count; i += 3)
+                {
+                    int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+                    int idA = connectivityVertexIds[a], idB = connectivityVertexIds[b], idC = connectivityVertexIds[c];
+                    if (idA != vertexId && idB != vertexId && idC != vertexId) continue;
+                    if (idA == idB || idB == idC || idC == idA || !TryAddFoldLink(link, idA, idB, idC, vertexId))
+                        return false;
+
+                    int center = idA == vertexId ? a : idB == vertexId ? b : c;
+                    if (!vertices[center].Equals(position)) return false;
+                    Vector3 first = vertices[a], second = vertices[b], third = vertices[c];
+                    Vector3 normal = Vector3.Cross(second - first, third - first);
+                    if (center == a) first = target;
+                    else if (center == b) second = target;
+                    else third = target;
+                    if (!(Vector3.Dot(normal, Vector3.Cross(second - first, third - first)) > 0f))
+                        return false;
+                }
+            }
+            return IsSingleFoldVertexFan(link, previousId, nextId);
+        }
+
+        internal void MoveCapBoundaryVertex(int id, Vector3 target)
+        {
+            for (int i = 0; i < connectivityVertexIds.Count; i++)
+                if (connectivityVertexIds[i] == id) vertices[i] = target;
+            UpdateBounds(target);
+        }
+
+        internal bool TryPlanBoundaryFoldCollapse(
+            (int Previous, int First, int Second, int Next) ids,
+            (Vector3 First, Vector3 Second, Vector3 Intersection) positions,
+            float matchEpsilon,
+            out (int SubMesh, int Offset) removedFace,
+            out string failureReason)
+        {
+            removedFace = (-1, -1);
+            failureReason = null;
+            if (cacheTriangleAreas || !storeConnectivityVertexIds)
+            {
+                failureReason = "境界修復に対応しないBuilderの構成です。";
+                return false;
+            }
+            var firstLink = new Dictionary<int, int>();
+            var secondLink = new Dictionary<int, int>();
+            int oppositeId = -1;
+            for (int subMesh = 0; subMesh < trianglesBySubMesh.Count; subMesh++)
+            {
+                List<int> indices = trianglesBySubMesh[subMesh];
+                for (int i = 0; i < indices.Count; i += 3)
+                {
+                    int a = connectivityVertexIds[indices[i]];
+                    int b = connectivityVertexIds[indices[i + 1]];
+                    int c = connectivityVertexIds[indices[i + 2]];
+                    bool hasFirst = a == ids.First || b == ids.First || c == ids.First;
+                    bool hasSecond = a == ids.Second || b == ids.Second || c == ids.Second;
+                    if (!hasFirst && !hasSecond)
+                    {
+                        continue;
+                    }
+
+                    if (a == b || b == c || a == c ||
+                        (hasFirst && !TryAddFoldLink(firstLink, a, b, c, ids.First)) ||
+                        (hasSecond && !TryAddFoldLink(secondLink, a, b, c, ids.Second)))
+                    {
+                        failureReason = "折り返しの頂点に重複面または分岐する面があります。";
+                        return false;
+                    }
+
+                    Vector3 oldA = vertices[indices[i]];
+                    Vector3 oldB = vertices[indices[i + 1]];
+                    Vector3 oldC = vertices[indices[i + 2]];
+                    if (!TryMapFoldVertex(a, oldA, ids, positions, matchEpsilon, out Vector3 newA) ||
+                        !TryMapFoldVertex(b, oldB, ids, positions, matchEpsilon, out Vector3 newB) ||
+                        !TryMapFoldVertex(c, oldC, ids, positions, matchEpsilon, out Vector3 newC))
+                    {
+                        failureReason = "同じConnectivity IDに別位置のSurface頂点があります。";
+                        return false;
+                    }
+
+                    if (hasFirst && hasSecond)
+                    {
+                        if (removedFace.SubMesh >= 0)
+                        {
+                            failureReason = "折り返し辺に片側から複数の面が接続しています。";
+                            return false;
+                        }
+                        removedFace = (subMesh, i);
+                        oppositeId = a != ids.First && a != ids.Second ? a
+                            : b != ids.First && b != ids.Second ? b : c;
+                        continue;
+                    }
+
+                    Vector3 originalNormal = Vector3.Cross(oldB - oldA, oldC - oldA);
+                    Vector3 updatedNormal = Vector3.Cross(newB - newA, newC - newA);
+                    if (!(Vector3.Dot(originalNormal, updatedNormal) > 0.0f))
+                    {
+                        failureReason = "交差点への縮約で既存のSurface三角形が反転または縮退します。";
+                        return false;
+                    }
+                }
+            }
+
+            // 各頂点のリンクは両隣の境界Vertexを結ぶ単一の面Fanでなければならない。
+            // 2つのリンクが共有できるVertexは、除くTriangleの対角Vertexだけ。
+            if (removedFace.SubMesh < 0 ||
+                !IsSingleFoldVertexFan(firstLink, ids.Previous, ids.Second) ||
+                !IsSingleFoldVertexFan(secondLink, ids.First, ids.Next) ||
+                (ids.Previous != oppositeId && secondLink.ContainsKey(ids.Previous)))
+            {
+                failureReason = "切断片側で折り返し辺を挟む一意な境界面Fanを確認できません。";
+                return false;
+            }
+            // 有向Fanの終点はDictionaryのKeyに現れない。両端を含むリンク集合で
+            // 共通隣接頂点を検証し、連続する縮約で意図しない辺の統合が起きないようにする。
+            var secondNeighbors = new HashSet<int>(secondLink.Keys);
+            secondNeighbors.UnionWith(secondLink.Values);
+            foreach (var link in firstLink)
+            {
+                if ((link.Key != oppositeId && secondNeighbors.Contains(link.Key)) ||
+                    (link.Value != oppositeId && secondNeighbors.Contains(link.Value)))
+                {
+                    failureReason = "縮約で複数のSurface辺が意図せず同一の辺になります。";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool TryAddFoldLink(Dictionary<int, int> links, int a, int b, int c, int center)
+        {
+            if (a == center) return links.TryAdd(b, c);
+            if (b == center) return links.TryAdd(c, a);
+            return links.TryAdd(a, b);
+        }
+
+        private static bool IsSingleFoldVertexFan(Dictionary<int, int> links, int first, int second)
+        {
+            int start = links.ContainsKey(first) ? first : second;
+            int end = start == first ? second : first;
+            int visited = 0;
+            while (links.TryGetValue(start, out int next) && visited < links.Count)
+            {
+                start = next;
+                visited++;
+            }
+            return start == end && visited == links.Count && !links.ContainsKey(end);
+        }
+
+        private static bool TryMapFoldVertex(
+            int id,
+            Vector3 position,
+            (int Previous, int First, int Second, int Next) ids,
+            (Vector3 First, Vector3 Second, Vector3 Intersection) positions,
+            float matchEpsilon,
+            out Vector3 mapped)
+        {
+            if (id == ids.First || id == ids.Second)
+            {
+                mapped = positions.Intersection;
+                return ArePositionsClose(position, id == ids.First ? positions.First : positions.Second, matchEpsilon);
+            }
+            mapped = position;
+            return true;
+        }
+
+        internal int ApplyBoundaryFoldCollapse(int firstId, int secondId, Vector3 intersection,
+            (int SubMesh, int Offset) removedFace)
+        {
+            List<int> indices = trianglesBySubMesh[removedFace.SubMesh];
+            VertexData first = default, second = default;
+            for (int j = 0; j < 3; j++)
+            {
+                int index = indices[removedFace.Offset + j];
+                int id = connectivityVertexIds[index];
+                var vertex = new VertexData(vertices[index], normals[index], uv[index],
+                    hasTangents ? tangents[index] : default, id);
+                if (id == firstId) first = vertex;
+                else if (id == secondId) second = vertex;
+            }
+            Vector3 edge = second.Position - first.Position;
+            float squaredLength = edge.sqrMagnitude;
+            float interpolation = squaredLength > 0.0f
+                ? Mathf.Clamp01(Vector3.Dot(intersection - first.Position, edge) / squaredLength)
+                : 0.5f;
+            VertexData merged = VertexData.Lerp(first, second, interpolation, firstId);
+
+            int updatedVertices = 0;
+            for (int i = 0; i < connectivityVertexIds.Count; i++)
+            {
+                int id = connectivityVertexIds[i];
+                if (id != firstId && id != secondId)
+                {
+                    continue;
+                }
+                vertices[i] = intersection;
+                connectivityVertexIds[i] = firstId;
+                // 除去する面の両端と属性が連続していた頂点にだけ補間結果を使う。
+                // 既存のUV seamやhard edgeを表す別属性の頂点は、その属性のまま保持する。
+                VertexData original = id == firstId ? first : second;
+                if (normals[i].Equals(original.Normal)) normals[i] = merged.Normal;
+                if (uv[i].Equals(original.Uv)) uv[i] = merged.Uv;
+                if (hasTangents && tangents[i].Equals(original.Tangent)) tangents[i] = merged.Tangent;
+                updatedVertices++;
+            }
+            UpdateBounds(intersection);
+            indices.RemoveRange(removedFace.Offset, 3);
+            OriginalTriangleCount--;
+            TotalTriangleCount--;
+            return updatedVertices;
+        }
+
+        internal bool DoRepairedCapEdgesMatch(
+            IReadOnlyDictionary<long, (Vector3 Low, Vector3 High)> expectedEdges,
+            HashSet<int> repairedVertexIds,
+            int capSubMeshIndex)
+        {
+            const int SURFACE_MASK = 3;
+            const int CAP_MASK = 12;
+            var observedEdges = new Dictionary<long, int>(expectedEdges.Count);
+            var internalEdges = new Dictionary<long, (int SurfaceCount, int SurfaceBalance, int CapCount, int CapBalance)>();
+            for (int subMesh = 0; subMesh < trianglesBySubMesh.Count; subMesh++)
+            {
+                List<int> indices = trianglesBySubMesh[subMesh];
+                bool isCap = subMesh == capSubMeshIndex;
+                int mask = isCap ? CAP_MASK : SURFACE_MASK;
+                for (int i = 0; i < indices.Count; i += 3)
+                {
+                    if (!repairedVertexIds.Contains(connectivityVertexIds[indices[i]]) &&
+                        !repairedVertexIds.Contains(connectivityVertexIds[indices[i + 1]]) &&
+                        !repairedVertexIds.Contains(connectivityVertexIds[indices[i + 2]]))
+                    {
+                        continue;
+                    }
+                    for (int j = 0; j < 3; j++)
+                    {
+                        int a = indices[i + j], b = indices[i + (j + 1) % 3];
+                        int firstId = connectivityVertexIds[a], secondId = connectivityVertexIds[b];
+                        long key = CreateEdgeKey(firstId, secondId);
+                        if (!expectedEdges.TryGetValue(key, out var expected))
+                        {
+                            if (repairedVertexIds.Contains(firstId) || repairedVertexIds.Contains(secondId))
+                            {
+                                if (firstId == secondId)
+                                {
+                                    return false;
+                                }
+                                internalEdges.TryGetValue(key, out var incidence);
+                                int orientation = firstId < secondId ? 1 : -1;
+                                if (isCap)
+                                {
+                                    incidence.CapCount++;
+                                    incidence.CapBalance += orientation;
+                                }
+                                else
+                                {
+                                    incidence.SurfaceCount++;
+                                    incidence.SurfaceBalance += orientation;
+                                }
+                                internalEdges[key] = incidence;
+                            }
+                            continue;
+                        }
+                        bool forward = firstId < secondId;
+                        if (!vertices[forward ? a : b].Equals(expected.Low) ||
+                            !vertices[forward ? b : a].Equals(expected.High))
+                        {
+                            return false;
+                        }
+                        observedEdges.TryGetValue(key, out int directions);
+                        if ((directions & mask) != 0)
+                        {
+                            return false;
+                        }
+                        int direction = forward ? 1 : 2;
+                        observedEdges[key] = directions | (isCap ? direction << 2 : direction);
+                    }
+                }
+            }
+
+            foreach (long key in expectedEdges.Keys)
+            {
+                if (!observedEdges.TryGetValue(key, out int directions) ||
+                    (directions != 9 && directions != 6))
+                {
+                    return false;
+                }
+            }
+            // 修復で移動した頂点に接する非境界辺は、それぞれSurface内またはCap内で
+            // 逆方向の2面に共有される必要がある。新しい開放辺や非多様体辺を拒否する。
+            foreach (var incidence in internalEdges.Values)
+            {
+                if (!((incidence.SurfaceCount == 2 && incidence.SurfaceBalance == 0 && incidence.CapCount == 0) ||
+                      (incidence.CapCount == 2 && incidence.CapBalance == 0 && incidence.SurfaceCount == 0)))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // 既存のSurface三角形を、境界辺上の頂点列に沿って局所的に分割する。
+        // 元のIndex位置を保持し、追加分だけ末尾に置くため、他の分割計画のOffsetが無効にならない。
+        internal bool TrySplitCapBoundaryEdge(int subMesh, int offset, int edgeSlot,
+            IReadOnlyList<VertexData> insertedVertices)
+        {
+            if (cacheTriangleAreas || insertedVertices.Count == 0 ||
+                subMesh < 0 || subMesh >= trianglesBySubMesh.Count || edgeSlot < 0 || edgeSlot > 2)
+                return false;
+            List<int> indices = trianglesBySubMesh[subMesh];
+            if (offset < 0 || offset + 2 >= indices.Count || offset % 3 != 0)
+                return false;
+            int a = indices[offset + edgeSlot];
+            int b = indices[offset + (edgeSlot + 1) % 3];
+            int c = indices[offset + (edgeSlot + 2) % 3];
+            Vector3 originalNormal = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+            Vector3 previous = vertices[a];
+            for (int i = 0; i <= insertedVertices.Count; i++)
+            {
+                Vector3 next = i == insertedVertices.Count ? vertices[b] : insertedVertices[i].Position;
+                if (!(Vector3.Dot(Vector3.Cross(next - previous, vertices[c] - previous), originalNormal) > 0f))
+                    return false;
+                previous = next;
+            }
+            int previousIndex = a;
+            for (int i = 0; i <= insertedVertices.Count; i++)
+            {
+                int nextIndex = i == insertedVertices.Count ? b : AddVertex(insertedVertices[i]);
+                if (i == 0)
+                {
+                    indices[offset] = previousIndex;
+                    indices[offset + 1] = nextIndex;
+                    indices[offset + 2] = c;
+                }
+                else
+                {
+                    indices.Add(previousIndex);
+                    indices.Add(nextIndex);
+                    indices.Add(c);
+                    OriginalTriangleCount++;
+                    TotalTriangleCount++;
+                }
+                previousIndex = nextIndex;
+            }
+            return true;
         }
 
         public void AddTriangle(

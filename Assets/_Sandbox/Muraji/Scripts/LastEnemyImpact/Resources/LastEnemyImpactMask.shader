@@ -3,6 +3,11 @@ Shader "Hidden/Muraji/LastEnemyImpactMask"
     Properties
     {
         [HideInInspector] _MainTex ("Mask to invert", 2D) = "black" {}
+        [HideInInspector] _NearMask ("Near", 2D) = "black" {}
+        [HideInInspector] _MiddleMask ("Middle", 2D) = "black" {}
+        [HideInInspector] _FarMask ("Far", 2D) = "black" {}
+        [HideInInspector] _ChromaticPixels ("Chromatic offset", Float) = 4
+        [HideInInspector] _OutlinePixels ("Outline width", Float) = 2
         _ImpactTex ("Source", 2D) = "white" {}
         _ImpactTintAlpha ("Tint alpha", Float) = 1
         _ImpactAlphaCutoff ("Alpha cutoff", Float) = 0
@@ -99,6 +104,88 @@ Shader "Hidden/Muraji/LastEnemyImpactMask"
             {
                 half binary = 1.0 - tex2D(_MainTex, input.uv).r;
                 return half4(binary, binary, binary, 1);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Combine"
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            HLSLPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment Frag
+            #include "UnityCG.cginc"
+            sampler2D _MainTex;
+            sampler2D _NearMask, _MiddleMask, _FarMask;
+
+            // 各撮影カメラのマスクを通常のピクセル合成と同じ画面座標で重ねる。
+            half4 Frag(v2f_img i) : SV_Target
+            {
+                half m = max(tex2D(_MainTex, i.uv).r, tex2D(_NearMask, i.uv).r);
+                m = max(m, max(tex2D(_MiddleMask, i.uv).r, tex2D(_FarMask, i.uv).r));
+                return half4(m, m, m, 1);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Chromatic"
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            HLSLPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment Frag
+            #include "UnityCG.cginc"
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;
+            float _ChromaticPixels;
+
+            // 緑を基準に赤と青を左右にずらし、選択した対象の輪郭に色収差を作る。
+            half4 Frag(v2f_img i) : SV_Target
+            {
+                float2 shift = float2(abs(_MainTex_TexelSize.x) * _ChromaticPixels, 0);
+                return half4(tex2D(_MainTex, i.uv - shift).r, tex2D(_MainTex, i.uv).r,
+                    tex2D(_MainTex, i.uv + shift).r, 1);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Outline"
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            HLSLPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment Frag
+            #include "UnityCG.cginc"
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;
+            float _OutlinePixels;
+
+            // 8方向を調べ、対象と外側の境界に白い線を引く。
+            half4 Frag(v2f_img i) : SV_Target
+            {
+                float2 delta = abs(_MainTex_TexelSize.xy) * _OutlinePixels;
+                half center = tex2D(_MainTex, i.uv).r;
+                half inside = center;
+                [unroll] for (int y = -1; y <= 1; y++)
+                {
+                    [unroll] for (int x = -1; x <= 1; x++)
+                    {
+                        float2 v = float2(x, y);
+                        float2 uv = i.uv + delta * v * rsqrt(max(1.0, dot(v, v)));
+                        inside = min(inside, tex2D(_MainTex, uv).r);
+                    }
+                }
+                half edge = saturate(center - inside);
+                return half4(edge, edge, edge, 1);
             }
             ENDHLSL
         }

@@ -7,6 +7,15 @@ public sealed class LastEnemyImpactSettings : ScriptableObject
     internal const float DEFAULT_OPACITY_THRESHOLD = 0.1f;
     internal const float DEFAULT_MAX_EFFECT_VIEWPORT_SPAN = 0.5f;
 
+    internal const float DEFAULT_CHROMATIC_PIXELS = 4f;
+    internal const float DEFAULT_OUTLINE_PIXELS = 2f;
+
+    [Header("画面効果")]
+    [Range(0f, 32f), Tooltip("色収差で赤と青を中央から左右にずらす距離です。画面のピクセル数で指定します。")]
+    [SerializeField] private float chromaticPixels = DEFAULT_CHROMATIC_PIXELS;
+    [Range(1f, 16f), Tooltip("アウトラインで描く白い輪郭の幅です。画面のピクセル数で指定します。")]
+    [SerializeField] private float outlinePixels = DEFAULT_OUTLINE_PIXELS;
+
     [Header("閾値変換")]
     [Tooltip("半透明エフェクトの輪郭に使うしきい値です。値を上げると薄い部分が消えます。")]
     [Range(0f, 1f), SerializeField] private float opacityThreshold = DEFAULT_OPACITY_THRESHOLD;
@@ -19,6 +28,8 @@ public sealed class LastEnemyImpactSettings : ScriptableObject
     [Tooltip("上から順に再生します。各コマの種類と表示フレーム数を設定できます。")]
     [SerializeField] private LastEnemyImpactDisplay.Step[] sequence = CreateDefaultSequence();
 
+    internal float ChromaticPixels => Mathf.Clamp(chromaticPixels, 0f, 32f);
+    internal float OutlinePixels => Mathf.Clamp(outlinePixels, 1f, 16f);
     internal float OpacityThreshold => Mathf.Clamp01(opacityThreshold);
     internal float MaxEffectViewportSpan => Mathf.Clamp(maxEffectViewportSpan, 0.01f, 1f);
     internal int DelayFrames => Mathf.Max(0, delayFrames);

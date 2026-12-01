@@ -37,16 +37,7 @@ public sealed class LastEnemyImpactDisplayEditor : Editor
             assetProperties.CopyFromSerializedProperty(serializedObject.FindProperty("opacityThreshold"));
             assetProperties.CopyFromSerializedProperty(serializedObject.FindProperty("delayFrames"));
 
-            SerializedProperty previousSteps = serializedObject.FindProperty("sequence");
-            SerializedProperty assetSteps = assetProperties.FindProperty("sequence");
-            assetSteps.arraySize = previousSteps.arraySize;
-            for (int i = 0; i < previousSteps.arraySize; i++)
-            {
-                SerializedProperty from = previousSteps.GetArrayElementAtIndex(i);
-                SerializedProperty to = assetSteps.GetArrayElementAtIndex(i);
-                to.FindPropertyRelative("kind").intValue = from.FindPropertyRelative("kind").intValue;
-                to.FindPropertyRelative("frames").intValue = from.FindPropertyRelative("frames").intValue;
-            }
+            assetProperties.CopyFromSerializedProperty(serializedObject.FindProperty("sequence"));
             assetProperties.ApplyModifiedPropertiesWithoutUndo();
         }
 

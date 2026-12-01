@@ -148,7 +148,7 @@ Material:
     - _Metallic: 0
     - _OcclusionStrength: 1
     - _Parallax: 0.005
-    - _PixelEffectEnabled: 1
+    - _PixelEffectEnabled: 0
     - _PointLightDebugDistance: 30
     - _PointLightDebugGain: 5
     - _PointLightDebugMode: 0
@@ -159,7 +159,7 @@ Material:
     - _ReceiveShadows: 1
     - _SampleCount: 128
     - _ScatteringIntensity: 1.5
-    - _SceneNormalPreviewEnabled: 0
+    - _SceneNormalPreviewEnabled: 1
     - _SkyFogStrength: 0.4
     - _SkyMaxDistance: 30
     - _Smoothness: 0.5

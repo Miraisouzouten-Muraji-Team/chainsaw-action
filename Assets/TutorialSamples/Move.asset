@@ -12,10 +12,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e3899f69d9f93a14f895ecb2a5b8f7cd, type: 3}
   m_Name: Move
   m_EditorClassIdentifier: Assembly-CSharp::Project.Tutorial.TutorialDefinition
-  mode: 0
+  mode: 2
+  openImageAndClipWithButton: 0
   fadeSeconds: 0.5
   pages:
-  - title: "\u79FB\u52D5"
+  - illustration: {fileID: 21300000, guid: e2d646dd4bafdcf40af63e9b5809f21f, type: 3}
+    imageScale: 1
+    animatorController: {fileID: 9100000, guid: a90d3f8dd72981f45b48d22a200cd712, type: 2}
+    animatorArtworkPrefab: {fileID: 0}
+    zoneExitAnimationSeconds: 0.5
+    animationClip: {fileID: 0}
+    animationFrames: []
+    cycleSeconds: 2.4
+    title: "\u79FB\u52D5"
     description: "L\u30B9\u30C6\u30A3\u30C3\u30AF\u3092\u5DE6\u53F3\u306B\u5012\u3059\u3068\u79FB\u52D5\u3057\u307E\u3059\u3002"
     demo: 0
     buttonLabel: A
@@ -26,12 +35,13 @@ MonoBehaviour:
     demoAfterBonusRPM: 35
     demoBonusTravelDuration: 0.04
     demoKnockback: {x: 0.18, y: 0.1}
-    illustration: {fileID: 0}
-    animationFrames: []
     alternateAnimationFrames: []
     triggerPressDuration: 0.08
-    cycleSeconds: 2.4
     firstPress: 0.15
     secondPress: 0.38
     landing: 0.75
     customRelease: 0.7
+  openPromptSprite: {fileID: 0}
+  previousPageSprite: {fileID: 0}
+  nextPageSprite: {fileID: 0}
+  closeSprite: {fileID: 0}

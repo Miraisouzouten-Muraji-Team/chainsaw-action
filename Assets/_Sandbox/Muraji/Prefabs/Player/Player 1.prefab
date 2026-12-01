@@ -863,7 +863,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawAttack
   attackParameter: {fileID: 0}
   hitBox: {fileID: 5368958557941454636}
-  weakFinisherHitBox: {fileID: 36270336697324364}
+  weakFinisherHitBox: {fileID: 0}
   damagePopupPresenter: {fileID: 1801222058023634693}
   hitParticle: {fileID: 0}
   cameraShake: {fileID: 0}
@@ -1117,6 +1117,7 @@ MonoBehaviour:
   isGroundedByRay: 0
   visualRoot: {fileID: 2710749393844264851}
   alignFloorDiggingVisual: 1
+  floorDiggingModelRoot: {fileID: 0}
   debugRotationSpeed: 0
   debugSpeedBonus: 0
   debugTargetSpeed: 0

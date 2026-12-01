@@ -9,14 +9,13 @@ public class ChainsawAttack : MonoBehaviour
     private bool weakAttackStartedInAir;
     private MonoBehaviour weakDigTarget;
     private Collider weakDigCollider;
-    private Vector3 weakDigPoint;
     private bool weakDigHolding;
     private bool lastHitDealtDamage;
     // 通常敵はHP減少、専用Receiverは有効な命中送信を成立として扱う。
     public bool LastHitDealtDamage => lastHitDealtDamage;
     private bool weakFinisherAcceleratorGranted;
     private SensorChainsawDigging weakAttackDigging;
-    private Collider finishingTargetCollider;
+    private bool weakAttackContactAccepted;
     private SensorPlayerController weakAttackController;
 
     [Header("チェーンソー攻撃設定")]
@@ -48,10 +47,10 @@ public class ChainsawAttack : MonoBehaviour
     [Header("通常攻撃の判定。食い込み検出とは別")]
     [SerializeField] private Collider hitBox;
 
-    [Header("弱攻撃の振り抜き用の追加判定")]
-    [Tooltip("プレイヤー本体の直下に置く追加のBoxColliderです。右向きのときの範囲を設定してください。コンポーネントを無効にしても位置とサイズを読み取ります。未設定なら刃の判定だけを使います。")]
+    [Header("弱攻撃用の追加判定")]
+    [Tooltip("刃で命中を取れなかったときだけ使う補助のBoxColliderです。右向きのときの範囲を設定してください。コンポーネントを無効にしても位置とサイズを読み取ります。未設定なら刃の判定だけを使います。")]
     [SerializeField] private BoxCollider weakFinisherHitBox;
-    private Collider[] weakFinisherOverlaps = new Collider[16];
+    private Collider[] weakAttackOverlaps = new Collider[16];
 
 
     // 振り抜いた敵との衝突だけを一時停止する。元から無視していた組は変更しない。
@@ -181,12 +180,7 @@ public class ChainsawAttack : MonoBehaviour
     private bool attackPrepared;
     private bool hitWindowOpen;
     private bool diggingActive;
-    private int slashHitIndex;
-    private int weakFinisherHitIndex;
-
-    // 通常攻撃の1段ごとに、送信済みの敵を記録する。
-    private readonly HashSet<MonoBehaviour> hitEnemies =
-        new HashSet<MonoBehaviour>();
+    private int weakDiggingHitsRemaining;
 
     [Header("アクセルによるダメージボーナス")]
     [Tooltip("ダメージボーナスと弱攻撃の命中加算に使うプレイヤーのアクセル管理です。未指定なら、この武器の最上位の親とその子から取得します。")]
@@ -242,6 +236,7 @@ public class ChainsawAttack : MonoBehaviour
         }
     }
 
+    // 連撃の回数と振り抜きの演出値を、弱攻撃の開始時に確定する。
     public void BeginAttack(AttackData data)
     {
         EndDigging();
@@ -255,69 +250,50 @@ public class ChainsawAttack : MonoBehaviour
         }
 
         currentData = data;
-        slashHitIndex = 0;
         weakFinisherAcceleratorGranted = false;
 
         // 各段の開始時点で演出値を保存する。
         attackHitStopTime = Mathf.Max(0f, data.hitStopTime);
         attackShakeMagnitude = Mathf.Max(0f, data.cameraShack);
 
-        // 最初の接触はダメージに数えないため、振り抜きの番号を命中回数より1つ先にする。
-        weakFinisherHitIndex = Mathf.Clamp(AttackSettings.weakDiggingHitCount, 1, int.MaxValue - 1) + 1;
+        weakDiggingHitsRemaining = Mathf.Max(1, AttackSettings.weakDiggingHitCount);
         attackPrepared = true;
     }
 
+    // 追加判定と刃の判定を開き、どちらのイベントでも初回の接触を受け付ける。
     public void EnableHitBox()
     {
-        if (!attackPrepared ||
-            !isActiveAndEnabled ||
-            hitBox == null)
-        {
+        if (!attackPrepared || !isActiveAndEnabled || hitBox == null ||
+            weakAttackContactAccepted || weakDigHolding)
             return;
-        }
 
-        if (weakDigHolding || hitWindowOpen || slashHitIndex >= weakFinisherHitIndex)
-        {
-            return;
-        }
-
-        // アニメーションイベント1回につき1撃分の判定を開く。
-        slashHitIndex = slashHitIndex == 0 ? 1 : weakFinisherHitIndex;
-        hitEnemies.Clear();
         hitWindowOpen = true;
         hitBox.enabled = true;
-        // 振り抜きは食い込んだ敵へ送る。姿勢変化でColliderが離れても取りこぼさない。
-        if (slashHitIndex == weakFinisherHitIndex && finishingTargetCollider != null)
-        {
-            Collider targetCollider = finishingTargetCollider;
-            finishingTargetCollider = null;
-            TryHitSlash(targetCollider);
-        }
-
-        // 短い振り抜き区間でも、判定を開いた時点の重なりを拾う。
-        ScanWeakFinisher(syncTransforms: true);
+        ScanWeakAttackHitBox();
     }
 
-    // 振り抜きのイベントから、接続していた敵への最後の攻撃判定を開始する。
+    // 振り抜きイベントでも、まだ命中していなければ同じ弱攻撃の判定を開く。
     public void EnableWeakAttackFinisher()
     {
-        if (!attackPrepared || weakDigHolding || slashHitIndex == 0 ||
-            slashHitIndex >= weakFinisherHitIndex) return;
-        DisableHitBox();
         EnableHitBox();
     }
 
-    // 振り抜き中だけ追加の箱を照会し、刃と同じ命中処理へ渡す。
-    private void ScanWeakFinisher(bool syncTransforms = false)
+    // 刃で成立する命中を先に探し、見つからなければ補助判定を使う。
+    private void ScanWeakAttackHitBox()
     {
-        if (!isActiveAndEnabled || !attackPrepared || !hitWindowOpen || weakDigHolding ||
-            slashHitIndex != weakFinisherHitIndex || Time.timeScale <= 0f ||
-            weakFinisherHitBox == null || weakFinisherHitBox == hitBox)
-        {
+        if (!isActiveAndEnabled || !attackPrepared || !hitWindowOpen ||
+            weakAttackContactAccepted || weakDigHolding || Time.timeScale <= 0f ||
+            hitBox == null || !hitBox.enabled || !hitBox.gameObject.activeInHierarchy ||
+            weakFinisherHitBox == null || weakFinisherHitBox == hitBox ||
+            (weakAttackController != null && weakAttackController.IsImpactFrameFrozen))
             return;
-        }
 
-        if (syncTransforms) Physics.SyncTransforms();
+        // このフレームの刃と敵のColliderを同期し、両方の判定に同じ状態を使う。
+        Physics.SyncTransforms();
+        Bounds bladeBounds = hitBox.bounds;
+        ScanWeakAttackOverlaps(bladeBounds.center, bladeBounds.extents,
+            Quaternion.identity, bladeOnly: true);
+        if (weakAttackContactAccepted) return;
 
         Transform box = weakFinisherHitBox.transform;
         Vector3 center = box.TransformPoint(weakFinisherHitBox.center);
@@ -335,26 +311,49 @@ public class ChainsawAttack : MonoBehaviour
                 Vector3.Reflect(box.up, across));
         }
 
+        ScanWeakAttackOverlaps(center, halfSize, rotation, bladeOnly: false);
+    }
+
+    // 共通の照会で候補を集め、刃のときだけ実際のCollider形状で絞り込む。
+    private void ScanWeakAttackOverlaps(
+        Vector3 center, Vector3 halfSize, Quaternion rotation, bool bladeOnly)
+    {
         int count;
         do
         {
-            count = Physics.OverlapBoxNonAlloc(center, halfSize, weakFinisherOverlaps,
+            count = Physics.OverlapBoxNonAlloc(center, halfSize, weakAttackOverlaps,
                 rotation, Physics.AllLayers, QueryTriggerInteraction.Collide);
-            if (count < weakFinisherOverlaps.Length) break;
+            if (count < weakAttackOverlaps.Length) break;
 
-            System.Array.Resize(ref weakFinisherOverlaps, weakFinisherOverlaps.Length * 2);
+            System.Array.Resize(ref weakAttackOverlaps, weakAttackOverlaps.Length * 2);
         }
         while (true);
 
         for (int i = 0; i < count; i++)
         {
-            Collider other = weakFinisherOverlaps[i];
-            weakFinisherOverlaps[i] = null;
-            if (other == null || (weakAttackAnimator != null &&
-                other.transform.IsChildOf(weakAttackAnimator.transform))) continue;
+            Collider other = weakAttackOverlaps[i];
+            weakAttackOverlaps[i] = null;
+            if (weakAttackContactAccepted || other == null || other == hitBox ||
+                (weakAttackAnimator != null && other.transform.IsChildOf(weakAttackAnimator.transform)))
+                continue;
 
+            if (bladeOnly && !OverlapsChainsawBlade(other)) continue;
             TryHitSlash(other, center);
         }
+    }
+
+    // 外接箱で拾った候補が刃の物理判定と実際に重なっているか確認する。
+    private bool OverlapsChainsawBlade(Collider other)
+    {
+        if (Physics.GetIgnoreLayerCollision(hitBox.gameObject.layer, other.gameObject.layer) ||
+            Physics.GetIgnoreCollision(hitBox, other))
+            return false;
+
+        Transform blade = hitBox.transform;
+        Transform target = other.transform;
+        return Physics.ComputePenetration(
+            hitBox, blade.position, blade.rotation,
+            other, target.position, target.rotation, out _, out _);
     }
 
     public void DisableHitBox()
@@ -378,9 +377,8 @@ public class ChainsawAttack : MonoBehaviour
         attackHitStopTime = 0f;
         attackShakeMagnitude = 0f;
 
-        hitEnemies.Clear();
-        slashHitIndex = 0;
-        finishingTargetCollider = null;
+        weakAttackContactAccepted = false;
+        weakDiggingHitsRemaining = 0;
     }
 
     public void BeginDigging()
@@ -582,110 +580,80 @@ public class ChainsawAttack : MonoBehaviour
         TryHitSlash(other);
     }
 
-    /// <summary>
-    /// 刃と追加判定の命中を処理し、同じ敵へ1段につき1回だけ命中情報を送る。
-    /// </summary>
+    // 刃と追加判定のどちらで触れても、この攻撃で最初に成立した敵へ食い込みを開始する。
     private void TryHitSlash(Collider other, Vector3? hitCenter = null)
     {
-        if (!isActiveAndEnabled ||
-            !attackPrepared ||
-            !hitWindowOpen ||
-            hitBox == null ||
-            !hitBox.enabled ||
-            other == null ||
-            !ChainsawContactZone.AllowsAttack(other) ||
+        if (!isActiveAndEnabled || !attackPrepared || !hitWindowOpen ||
+            weakAttackContactAccepted || weakDigHolding || hitBox == null || !hitBox.enabled ||
+            other == null || !ChainsawContactZone.AllowsAttack(other) ||
             (weakAttackController != null && weakAttackController.IsImpactFrameFrozen) ||
-            Time.timeScale <= 0f || weakDigHolding)
-        {
+            Time.timeScale <= 0f)
             return;
-        }
 
         EnemyAttackHitReceiver regular = other.GetComponentInParent<EnemyAttackHitReceiver>();
         MonoBehaviour receiver = regular;
         if (regular == null && weakAttackDigging != null && weakAttackDigging.IsEnemyHitLayer(other))
             receiver = other.GetComponentInParent<IAttackHitReceiver>() as MonoBehaviour;
 
-        if (receiver == null ||
-            !receiver.isActiveAndEnabled ||
-            hitEnemies.Contains(receiver))
+        if (!SensorChainsawContactDetector.CanReceiveEnemyHit(receiver) ||
+            weakAttackAnimator == null || weakAttackDigging == null ||
+            !weakAttackAnimator.HoldWeakAttackPose())
+            return;
+
+        Vector3 point = other.ClosestPoint(hitCenter ?? hitBox.bounds.center);
+        weakDigTarget = receiver;
+        weakDigCollider = other;
+        weakDigHolding = true;
+        if (!weakAttackDigging.BeginWeakEnemyAttack(receiver, other, point, weakAttackStartedInAir))
         {
+            FinishWeakDigHold();
             return;
         }
 
-        Vector3 point =
-            other.ClosestPoint(hitCenter ?? hitBox.bounds.center);
+        weakAttackContactAccepted = true;
+        if (regular != null) HoldEnemy(regular, other);
+        DisableHitBox();
+    }
 
-        if (slashHitIndex < weakFinisherHitIndex)
-        {
-            if (weakAttackAnimator == null || weakAttackDigging == null ||
-                !weakAttackAnimator.HoldWeakAttackPose()) return;
-            weakDigTarget = receiver;
-            weakDigCollider = other;
-            weakDigPoint = point;
-            weakDigHolding = true;
-            if (!weakAttackDigging.BeginWeakEnemyAttack(receiver, other, point, weakAttackStartedInAir))
-            {
-                FinishWeakDigHold();
-                return;
-            }
-            finishingTargetCollider = other;
-            if (regular != null) HoldEnemy(regular, other);
-            DisableHitBox();
-            return;
-        }
+    // 規定回数が成立した同じ敵へ、接触判定をやり直さず振り抜きを一度だけ送る。
+    public bool TryFinishWeakEnemyAttack(Vector3 point)
+    {
+        if (!attackPrepared || !weakDigHolding || weakDiggingHitsRemaining > 0)
+            return false;
 
-        // 受信側で攻撃が中断されても、今回の命中に使う演出値を維持する。
+        MonoBehaviour receiver = weakDigTarget;
+        Collider targetCollider = weakDigCollider;
+        AttackData sourceData = currentData;
         float hitStopTime = attackHitStopTime;
         float shakeMagnitude = attackShakeMagnitude;
+        // 停止姿勢を解除し、以後のイベントや接触からは再開できないようにする。
+        FinishWeakDigHold();
 
-        // 受信側の処理で攻撃が終了しても、命中時のSOと左右判定を維持する。
-        bool isFinishingHit = slashHitIndex >= weakFinisherHitIndex;
-        // OnWeakAttackSwingで開いたこの区間に、開始時の振り抜き専用SOのベクトルを適用する。
-        AttackData sourceData = currentData;
+        if (!attackPrepared || sourceData == null ||
+            !SensorChainsawContactDetector.CanReceiveEnemyHit(receiver))
+            return true;
+
+        EnemyAttackHitReceiver regular = receiver as EnemyAttackHitReceiver;
         int attackDamage = Mathf.Max(0, Mathf.RoundToInt(
             sourceData.damage * GetAttackDamageMultiplier(sourceData)));
-        // 共有SOを変更せず、今回の命中に使うダメージだけを実行時コピーへ反映する。
-        AttackData attackData = GetScaledDiggingData(sourceData, attackDamage);
-        // 専用Receiverには振り抜きダメージだけを送り、物理制御はボスに任せる。
+        AttackData attackData = GetScaledDiggingData(sourceData, attackDamage, regular == null);
         if (regular == null)
         {
-            hitEnemies.Add(receiver);
-            AttackData bossData = GetScaledDiggingData(attackData, attackData.damage, true);
-            ((IAttackHitReceiver)receiver).ReceiveAttackHit(new PlayerAttackHitData(bossData));
-            // 専用ReceiverはHPを公開しないため、既存の食い込みと同様に正のダメージの送信を命中として扱う。
+            // 専用Receiverの反動は、従来どおり敵固有の処理に任せる。
+            ((IAttackHitReceiver)receiver).ReceiveAttackHit(new PlayerAttackHitData(attackData));
             if (attackDamage > 0) GrantWeakFinisherAccelerator();
-            PlayHitEffects(point, hitStopTime, true, shakeMagnitude);
-            return;
         }
-        bool hasKnockback = TryGetSlashKnockbackVector(
-            regular,
-            currentData,
-            out Vector2 knockbackVector);
-
-        // 送信先の処理中に再度呼ばれても重複送信しないよう、先に登録する。
-        hitEnemies.Add(regular);
-
-        if (isFinishingHit)
+        else
         {
             ReleaseHeldEnemy(regular);
-            if (hasKnockback) ProtectPlayerFromKnockback(other);
-        }
-        if (!SendAttackHit(regular, attackData, point))
-        {
-            // 送信できなかった場合は、次の接触通知で再試行できるようにする。
-            hitEnemies.Remove(regular);
-            return;
+            if (TryGetSlashKnockbackVector(regular, sourceData, out _))
+                ProtectPlayerFromKnockback(targetCollider);
+            if (!SendAttackHit(regular, attackData, point)) return true;
+            if (lastHitDealtDamage) GrantWeakFinisherAccelerator();
         }
 
-        if (lastHitDealtDamage) GrantWeakFinisherAccelerator();
-
-        // ベクトルは既存の命中情報で敵側へ送信済み。速度をプレイヤー側から再設定しない。
-
-        PlayHitEffects(
-            point,
-            hitStopTime,
-            true,
-            shakeMagnitude);
+        PlayHitEffects(point, hitStopTime, true, shakeMagnitude);
+        return true;
     }
 
     // 命中時のPlayer本体と敵の位置から、SOのXだけを必要に応じて反転する。
@@ -722,13 +690,13 @@ public class ChainsawAttack : MonoBehaviour
         return true;
     }
 
-    // 弱攻撃の進行、震え、一時的な接触無視を更新し、振り抜き中の追加判定を確認する。
+    // 弱攻撃の接続、震え、一時的な接触無視を更新し、初回命中の追加判定を確認する。
     private void FixedUpdate()
     {
         UpdateKnockbackCollisionPairs();
         TickWeakDigHold();
         UpdateHeldEnemies();
-        ScanWeakFinisher();
+        ScanWeakAttackHitBox();
     }
 
     // 接続先の消失やアニメーション中断を監視する。ダメージ間隔は通常食い込み側で管理する。
@@ -743,19 +711,17 @@ public class ChainsawAttack : MonoBehaviour
         }
     }
 
-    // 通常敵食い込みの共通処理から、HPを減らせた回数を数えて設定回数に達したら再開する。
+    // 食い込みダメージが成立した分だけ、振り抜きまでの残り回数を減らす。
     public bool RegisterWeakEnemyDamage()
     {
-        if (!weakDigHolding || !lastHitDealtDamage) return false;
-        slashHitIndex++;
+        if (!weakDigHolding || weakDiggingHitsRemaining <= 0 || !lastHitDealtDamage) return false;
+        weakDiggingHitsRemaining--;
         if (damageBonusAccelerator != null)
             damageBonusAccelerator.AddSpeed(AttackSettings.weakDiggingAcceleratorGain);
-        // 初段の接触自体はダメージに数えないため、命中数を振り抜きの番号と比較する。
-        if (slashHitIndex >= weakFinisherHitIndex) FinishWeakDigHold();
         return true;
     }
 
-    // 複数の敵に振り抜きが当たった場合も、加算は弱攻撃1回につき一度にする。
+    // 振り抜きのアクセル加算を、弱攻撃1回につき一度にする。
     private void GrantWeakFinisherAccelerator()
     {
         if (weakFinisherAcceleratorGranted || damageBonusAccelerator == null) return;
@@ -764,7 +730,7 @@ public class ChainsawAttack : MonoBehaviour
         damageBonusAccelerator.AddSpeed(AttackSettings.weakFinisherAcceleratorGain);
     }
 
-    // プレイヤーの食い込み停止姿勢を解除し、次の判定を振り抜きとして扱う。
+    // 弱攻撃中の食い込みを閉じて停止姿勢を解除する。
     private void FinishWeakDigHold()
     {
         if (weakDigHolding) DisableHitBox();
@@ -774,8 +740,6 @@ public class ChainsawAttack : MonoBehaviour
         weakDigTarget = null;
         weakDigCollider = null;
         if (weakAttackAnimator != null) weakAttackAnimator.ResumeWeakAttackPose();
-        // 次の判定開始イベントを振り抜きとして扱う。
-        if (attackPrepared && slashHitIndex > 0) slashHitIndex = weakFinisherHitIndex - 1;
     }
 
     // 敵死亡や通常食い込み側のキャンセルで、停止姿勢を解除する。

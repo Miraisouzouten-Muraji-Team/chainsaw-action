@@ -1016,10 +1016,18 @@ public class SensorPlayerController : MonoBehaviour
                 chainsawAccelerator.Tick(deltaTime, chainsawDigging.IsDigging);
                 if (chainsawAudioSource != null) chainsawAudioSource.pitch = chainsawAccelerator.CurrentPitch;
             }
-            // 通常敵食い込みと同じ接続情報・位置追従・リソース更新を実行する。
+            // 初段後の物理更新で横の間隔を補正し、以後は補正後の位置差で追従する。
             if (chainsawDigging.TryGetEnemyFollowPosition(out Vector3 followPosition))
-                playerRigidbody.position = followPosition;
-            else playerRigidbody.position = weakAttackHoldPosition;
+            {
+                if (weakAttackSeparationPending)
+                {
+                    weakAttackSeparationPending = false;
+                    SeparateWeakAttackBodies(ref followPosition);
+                }
+
+                weakAttackHoldPosition = followPosition;
+            }
+            playerRigidbody.position = weakAttackHoldPosition;
             chainsawDigging.Tick(deltaTime, facingDirection);
             return;
         }
@@ -1738,7 +1746,7 @@ public class SensorPlayerController : MonoBehaviour
             wallJumpLaunchPending || wallJumpDirectionHoldRemaining > 0f ||
             knockbackHopPending || knockbackVelocity != 0f ||
             ceilingCornerJumpPending || ceilingJumpLaunchPending || ceilingJumpReleaseRemaining > 0f ||
-            !TryGetWallTopBodyBounds(out Bounds body))
+            !TryGetPlayerBodyBounds(out Bounds body))
         {
             return false;
         }
@@ -1795,7 +1803,7 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     // 本体Rigidbodyが動かす物理Colliderから足元と横幅を求める。
-    private bool TryGetWallTopBodyBounds(out Bounds bounds)
+    private bool TryGetPlayerBodyBounds(out Bounds bounds)
     {
         bounds = default;
         bool found = false;
@@ -1861,11 +1869,17 @@ public class SensorPlayerController : MonoBehaviour
             floor.collider.attachedRigidbody != playerRigidbody;
     }
 
-    // 実際の本体形状で移動経路を調べ、移動方向を塞ぐ接触があれば停止する。
+    // 壁の上を越えるときは、移動距離に乗り越え用の余裕を足して判定する。
     private bool CanMoveOverWallTop(Vector3 direction, float distance)
     {
+        return CanSweepPlayerBody(direction, distance + playerParameter.wallTopStepMargin);
+    }
+
+    // 実際の本体形状で移動経路を調べ、移動方向を塞ぐ接触があれば停止する。
+    private bool CanSweepPlayerBody(Vector3 direction, float distance)
+    {
         foreach (RaycastHit hit in playerRigidbody.SweepTestAll(
-            direction, distance + playerParameter.wallTopStepMargin, QueryTriggerInteraction.Ignore))
+            direction, distance, QueryTriggerInteraction.Ignore))
         {
             if (Vector3.Dot(direction, hit.normal) < -0.1f)
                 return false;
@@ -3321,7 +3335,7 @@ public class SensorPlayerController : MonoBehaviour
     {
         Vector3 offset = destination - position;
         if (offset.sqrMagnitude < WALL_RECOVERY_CLEARANCE * WALL_RECOVERY_CLEARANCE ||
-            !IsWallRecoveryDestinationClear(destination))
+            !IsPlayerBodyDestinationClear(destination))
             return false;
 
         playerRigidbody.position = destination;
@@ -3350,7 +3364,7 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     // 候補位置で頭や胴体が、地形や別の物理Colliderに重ならないことを確認する。
-    private bool IsWallRecoveryDestinationClear(Vector3 destination)
+    private bool IsPlayerBodyDestinationClear(Vector3 destination)
     {
         Vector3 rootPosition = playerRigidbody.transform.position;
         Vector3 offset = destination - rootPosition;
@@ -3548,6 +3562,7 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     private bool weakAttackHoldActive;
+    private bool weakAttackSeparationPending;
     private Vector3 weakAttackHoldPosition;
     private bool postAttackDiggingPressed;
     private float postAttackDiggingMove;
@@ -3614,16 +3629,51 @@ public class SensorPlayerController : MonoBehaviour
     {
         ClearCeilingJumpRelease();
         weakAttackHoldActive = true;
+        weakAttackSeparationPending = true;
         PauseWeakStartEffect();
         weakAttackHoldPosition = playerRigidbody.position;
         ClearAttackMovement();
         playerRigidbody.linearVelocity = Vector3.zero;
     }
 
+    // 画面のXY平面で本体が重なる場合、プレイヤーを元の側へ必要な距離だけ離す。
+    private void SeparateWeakAttackBodies(ref Vector3 followPosition)
+    {
+        if ((playerRigidbody.constraints & RigidbodyConstraints.FreezePositionX) != 0 ||
+            !chainsawDigging.TryGetWeakAttackSeparationTarget(out Bounds targetBounds, out float gap) ||
+            !TryGetPlayerBodyBounds(out Bounds bodyBounds))
+            return;
+
+        // Colliderの現在位置を、次に追従しようとしている位置へ換算する。
+        bodyBounds.center += followPosition - playerRigidbody.transform.position;
+        if (bodyBounds.max.x <= targetBounds.min.x || bodyBounds.min.x >= targetBounds.max.x ||
+            bodyBounds.max.y <= targetBounds.min.y || bodyBounds.min.y >= targetBounds.max.y)
+            return;
+
+        float centerDeltaX = bodyBounds.center.x - targetBounds.center.x;
+        float side = Mathf.Approximately(centerDeltaX, 0f)
+            ? -Mathf.Sign(facingDirection)
+            : Mathf.Sign(centerDeltaX);
+        float offsetX = side < 0f
+            ? targetBounds.min.x - bodyBounds.max.x - gap
+            : targetBounds.max.x - bodyBounds.min.x + gap;
+
+        Vector3 destination = followPosition + Vector3.right * offsetX;
+        float movementX = destination.x - playerRigidbody.position.x;
+        if ((movementX != 0f &&
+                !CanSweepPlayerBody(Vector3.right * Mathf.Sign(movementX), Mathf.Abs(movementX))) ||
+            !IsPlayerBodyDestinationClear(destination))
+            return;
+
+        chainsawDigging.ApplyWeakAttackSeparation(offsetX);
+        followPosition = destination;
+    }
+
     // 弱攻撃の食い込み停止を解除し、通常の物理制御へ戻す。
     public void EndWeakAttackHold()
     {
         weakAttackHoldActive = false;
+        weakAttackSeparationPending = false;
         ResumeWeakStartEffect();
     }
 

@@ -19,6 +19,10 @@ public class DiggingParameter : ScriptableObject
     [Range(0f, 1f)]
     public float bonusThreshold = 0.8f;
 
+    [Tooltip("弱攻撃の初段で本体が重なったとき、敵の当たり判定とプレイヤーの間に空ける横の距離です。")]
+    [Min(0f)]
+    public float weakAttackSeparationGap = 0.05f;
+
     [Header("床")]
     [Tooltip("速度加算＝回転速度÷この値")]
     [Min(0.01f)]

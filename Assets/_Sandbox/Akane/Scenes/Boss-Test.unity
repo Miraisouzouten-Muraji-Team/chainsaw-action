@@ -206729,59 +206729,6 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
   m_PrefabInstance: {fileID: 1721943765}
   m_PrefabAsset: {fileID: 0}
---- !u!1 &1726324513
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1726324515}
-  - component: {fileID: 1726324514}
-  m_Layer: 0
-  m_Name: BossAnimationTimeline
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!320 &1726324514
-PlayableDirector:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1726324513}
-  m_Enabled: 1
-  serializedVersion: 3
-  m_PlayableAsset: {fileID: 11400000, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-  m_InitialState: 1
-  m_WrapMode: 0
-  m_DirectorUpdateMode: 1
-  m_InitialTime: 0
-  m_SceneBindings:
-  - key: {fileID: 3278523437806553366, guid: 0f4c9d558eda6304f86e666373d8e88e, type: 2}
-    value: {fileID: 991414195}
-  - key: {fileID: 2448224172008693883, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
-    value: {fileID: 991414195}
-  m_ExposedReferences:
-    m_References: []
---- !u!4 &1726324515
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1726324513}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 13.76131, y: -0, z: 177.10538}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1731132480
 GameObject:
   m_ObjectHideFlags: 0
@@ -263181,5 +263128,4 @@ SceneRoots:
   - {fileID: 1003667282}
   - {fileID: 1320123395}
   - {fileID: 991414194}
-  - {fileID: 1726324515}
   - {fileID: 509530948}

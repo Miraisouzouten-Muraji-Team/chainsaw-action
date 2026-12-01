@@ -13,6 +13,7 @@ namespace Project.InGame.Boss
     {
         private const int ANIMATION_LAYER = 0;
         private const string STATE_PATH_PREFIX = "Base Layer.";
+        private const string NO_SHIELD_IDLE_STATE = "Idle_NoShield";
 
         [Header("制御方式")]
         [SerializeField]
@@ -71,10 +72,14 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 待機モーションを再生する。
         /// </summary>
-        public void PlayIdle()
+        public void PlayIdle(bool hasShield = true)
         {
             CancelAttack();
-            TryPlayState(idleState);
+            string state = !hasShield && UsesAnimator &&
+                animator.HasState(ANIMATION_LAYER, GetStateHash(NO_SHIELD_IDLE_STATE))
+                ? NO_SHIELD_IDLE_STATE
+                : idleState;
+            TryPlayState(state);
         }
 
         /// <summary>

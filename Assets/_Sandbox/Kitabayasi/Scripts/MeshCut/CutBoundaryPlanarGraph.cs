@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using Unity.Mathematics;
 using Unity.Profiling;
@@ -35,9 +36,18 @@ internal sealed class CutBoundaryPlanarGraph
     internal readonly List<BoundaryEdge> SourceEdges;
     private readonly Dictionary<int, int> nodeById = new Dictionary<int, int>();
     private readonly Dictionary<double2, int> nodeByPoint = new Dictionary<double2, int>();
+    private Dictionary<long, Edge> constraints;
     private readonly Vector3 origin, axisU, axisV;
     private readonly float positionTolerance;
     internal int IntersectionCount { get; private set; }
+    internal int IntersectionPairTests { get; private set; }
+
+    private struct SweepEdge : IComparable<SweepEdge>
+    {
+        public int A, B, Index;
+        public double MinX, MaxX, MinY, MaxY;
+        public int CompareTo(SweepEdge other) => MinX.CompareTo(other.MinX);
+    }
 
     private CutBoundaryPlanarGraph(List<BoundaryEdge> source, Vector3 u, Vector3 v, float epsilon)
     {
@@ -91,10 +101,11 @@ internal sealed class CutBoundaryPlanarGraph
             if (!g.TryAddEndpoint(edge.FirstId, edge.First, out int a) ||
                 !g.TryAddEndpoint(edge.SecondId, edge.Second, out int b) || a == b)
             { reason = "同一Connectivity IDの座標不一致、別IDの同一点接触、または縮退辺です。"; return false; }
+            edge.Splits ??= new List<(double, int, int)>(2);
             edge.Splits.Clear(); edge.Splits.Add((0, a, edge.FirstId)); edge.Splits.Add((1, b, edge.SecondId));
         }
-        if (!g.TryResolveIntersections(ref nextId, out reason)) return false;
-        var unique = new HashSet<long>();
+        if (!g.TryResolveIntersections(true, ref nextId, out reason)) return false;
+        g.constraints = new Dictionary<long, Edge>(source.Count);
         var incoming = new int[g.Nodes.Count]; var outgoing = new int[g.Nodes.Count];
         foreach (var edge in source)
         {
@@ -102,9 +113,10 @@ internal sealed class CutBoundaryPlanarGraph
             for (int i = 0; i + 1 < edge.Splits.Count; i++)
             {
                 int a = edge.Splits[i].Node, b = edge.Splits[i + 1].Node;
-                if (a == b || !unique.Add(CutPieceBoundaryUpdater.EdgeKey(a, b)))
+                var constraint = new Edge(a, b, edge.Splits[i].Id, edge.Splits[i + 1].Id);
+                if (a == b || !g.constraints.TryAdd(CutPieceBoundaryUpdater.EdgeKey(a, b), constraint))
                 { reason = "分割後の制約辺が重複または縮退しています。"; return false; }
-                g.Edges.Add(new Edge(a, b, edge.Splits[i].Id, edge.Splits[i + 1].Id)); outgoing[a]++; incoming[b]++;
+                g.Edges.Add(constraint); outgoing[a]++; incoming[b]++;
             }
         }
         for (int i = 0; i < g.Nodes.Count; i++)
@@ -116,55 +128,111 @@ internal sealed class CutBoundaryPlanarGraph
         return true;
     }
 
-    private double2 Start(BoundaryEdge edge) => Nodes[edge.Splits[0].Node].Point;
-    private double2 End(BoundaryEdge edge) => Nodes[edge.Splits[1].Node].Point;
+    internal static bool TryBuildSimple(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,
+        float epsilon, out CutBoundaryPlanarGraph graph, out string reason)
+    {
+        using var scope = graphMarker.Auto();
+        graph = null;
+        reason = null;
+        if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
+        { reason = "EdgeCount"; return false; }
+        graph = new CutBoundaryPlanarGraph(source, axisU, axisV, epsilon);
+        var degrees = ArrayPool<byte>.Shared.Rent(source.Count * 2);
+        try
+        {
+            Array.Clear(degrees, 0, source.Count * 2);
+            // 点を投影してIDとの1対1対応とIn/Out各1本を確認する。自己交差は別途同じ精度で確認する。
+            double shortEdge = epsilon * 0.01;
+            foreach (var edge in source)
+            {
+                if (!graph.TryAddEndpoint(edge.FirstId, edge.First, out int a) ||
+                    !graph.TryAddEndpoint(edge.SecondId, edge.Second, out int b))
+                { reason = "EndpointMismatch"; return false; }
+                double2 difference = graph.Nodes[a].Point - graph.Nodes[b].Point;
+                if (!(math.lengthsq(difference) > shortEdge * shortEdge))
+                { reason = "ShortEdge"; return false; }
+                if ((degrees[a] & 1) != 0 || (degrees[b] & 2) != 0)
+                { reason = "BranchOrDuplicateEdge"; return false; }
+                degrees[a] |= 1;
+                degrees[b] |= 2;
+                graph.Edges.Add(new Edge(a, b, edge.FirstId, edge.SecondId));
+            }
+            if (graph.Nodes.Count != source.Count || graph.nodeById.Count != graph.Nodes.Count)
+            { reason = "OpenOrTouchingBoundary"; return false; }
+            for (int i = 0; i < graph.Nodes.Count; i++)
+                if (degrees[i] != 3) { reason = "OpenBoundary"; return false; }
 
-    private bool TryResolveIntersections(ref int nextId, out string reason)
+            int unusedId = 0;
+            return graph.TryResolveIntersections(false, ref unusedId, out reason);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(degrees);
+        }
+    }
+
+    private bool TryResolveIntersections(bool allowRepair, ref int nextId, out string reason)
     {
         using var scope = intersectionMarker.Auto();
         reason = null;
-        // X方向にソートしてAABBが重ならない辺の詳細判定を省く。
-        var order = new List<int>(SourceEdges.Count);
-        for (int i = 0; i < SourceEdges.Count; i++) order.Add(i);
-        order.Sort((a, b) => Math.Min(Start(SourceEdges[a]).x, End(SourceEdges[a]).x)
-            .CompareTo(Math.Min(Start(SourceEdges[b]).x, End(SourceEdges[b]).x)));
-        int tests = 0;
-        for (int i = 0; i < order.Count; i++)
+        int count = SourceEdges.Count;
+        var order = ArrayPool<SweepEdge>.Shared.Rent(count);
+        try
         {
-            var first = SourceEdges[order[i]];
-            var a = Start(first); var b = End(first);
-            for (int j = i + 1; j < order.Count; j++)
+            // X/Yの範囲は辺ごとに1回だけ求める。高速経路でも端点接触と共線重複を検出する。
+            for (int i = 0; i < count; i++)
             {
-                var second = SourceEdges[order[j]];
-                var c = Start(second); var d = End(second);
-                if (Math.Min(c.x, d.x) > Math.Max(a.x, b.x)) break;
-                if (++tests > MAX_PAIR_TESTS) { reason = "境界交差判定の安全上限を超えました。"; return false; }
-                if (Math.Min(c.y, d.y) > Math.Max(a.y, b.y) || Math.Min(a.y, b.y) > Math.Max(c.y, d.y)) continue;
-                double2 r = b - a, s = d - c;
-                double determinant = Cross(r, s);
-                // Geometry Epsilonによる近接辺の交差扱いは行わない。
-                if (determinant == 0)
-                {
-                    if (Cross(c - a, r) != 0) continue;
-                    bool useX = Math.Abs(r.x) >= Math.Abs(r.y);
-                    double t0 = useX ? (c.x - a.x) / r.x : (c.y - a.y) / r.y;
-                    double t1 = useX ? (d.x - a.x) / r.x : (d.y - a.y) / r.y;
-                    if (Math.Max(0, Math.Min(t0, t1)) < Math.Min(1, Math.Max(t0, t1)))
-                    { reason = "同一元部品の共線重複辺は表面の重複を安全に解消できません。"; return false; }
-                    continue;
-                }
-                int firstA = first.Splits[0].Node, firstB = first.Splits[1].Node;
-                int secondA = second.Splits[0].Node, secondB = second.Splits[1].Node;
-                if (firstA == secondA || firstA == secondB || firstB == secondA || firstB == secondB) continue;
-                double t = Cross(c - a, s) / determinant;
-                double u = Cross(c - a, r) / determinant;
-                if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-                if (!TryNodeIntersection(first, second, t, u, a + t * r, ref nextId))
-                { reason = "交差点の3D対応またはConnectivityを安全に確定できません。"; return false; }
-                IntersectionCount++;
+                int a = allowRepair ? SourceEdges[i].Splits[0].Node : Edges[i].A;
+                int b = allowRepair ? SourceEdges[i].Splits[1].Node : Edges[i].B;
+                var p = Nodes[a].Point;
+                var q = Nodes[b].Point;
+                order[i] = new SweepEdge { A = a, B = b, Index = i,
+                    MinX = Math.Min(p.x, q.x), MaxX = Math.Max(p.x, q.x),
+                    MinY = Math.Min(p.y, q.y), MaxY = Math.Max(p.y, q.y) };
             }
+            Array.Sort(order, 0, count);
+            for (int i = 0; i < count; i++)
+            {
+                var first = order[i];
+                var a = Nodes[first.A].Point;
+                var r = Nodes[first.B].Point - a;
+                for (int j = i + 1; j < count; j++)
+                {
+                    var second = order[j];
+                    if (second.MinX > first.MaxX) break;
+                    if (++IntersectionPairTests > MAX_PAIR_TESTS) { reason = "境界交差判定の安全上限を超えました。"; return false; }
+                    if (second.MinY > first.MaxY || first.MinY > second.MaxY) continue;
+                    var c = Nodes[second.A].Point;
+                    var d = Nodes[second.B].Point;
+                    double2 s = d - c;
+                    double determinant = Cross(r, s);
+                    // Geometry Epsilonによる近接辺の交差扱いは行わない。
+                    if (determinant == 0)
+                    {
+                        if (Cross(c - a, r) != 0) continue;
+                        bool useX = Math.Abs(r.x) >= Math.Abs(r.y);
+                        double t0 = useX ? (c.x - a.x) / r.x : (c.y - a.y) / r.y;
+                        double t1 = useX ? (d.x - a.x) / r.x : (d.y - a.y) / r.y;
+                        if (Math.Max(0, Math.Min(t0, t1)) < Math.Min(1, Math.Max(t0, t1)))
+                        { reason = "同一元部品の共線重複辺は表面の重複を安全に解消できません。"; return false; }
+                        continue;
+                    }
+                    if (first.A == second.A || first.A == second.B || first.B == second.A || first.B == second.B) continue;
+                    double t = Cross(c - a, s) / determinant;
+                    double u = Cross(c - a, r) / determinant;
+                    if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+                    if (!allowRepair) { reason = "Intersection"; return false; }
+                    if (!TryNodeIntersection(SourceEdges[first.Index], SourceEdges[second.Index], t, u, a + t * r, ref nextId))
+                    { reason = "交差点の3D対応またはConnectivityを安全に確定できません。"; return false; }
+                    IntersectionCount++;
+                }
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            ArrayPool<SweepEdge>.Shared.Return(order);
+        }
     }
 
     private bool TryNodeIntersection(BoundaryEdge first, BoundaryEdge second, double t, double u,
@@ -200,20 +268,30 @@ internal sealed class CutBoundaryPlanarGraph
         edge.Splits.Add((t, node, nextId++)); return true;
     }
 
+    internal IReadOnlyDictionary<long, Edge> GetConstraints()
+    {
+        if (constraints == null)
+        {
+            var byKey = new Dictionary<long, Edge>(Edges.Count);
+            foreach (var edge in Edges) byKey.Add(CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B), edge);
+            constraints = byKey;
+        }
+        return constraints;
+    }
+
     // CDTのFaceを方向付き制約辺から分類する。Bridgeや単純Polygon化は不要。
     internal bool TryClassify(IReadOnlyList<int> triangles, List<int> selected, out int[] repairWinding, out string reason)
     {
         using var scope = regionMarker.Auto();
         repairWinding = null;
         reason = null;
-        var constraints = new Dictionary<long, int>(Edges.Count);
-        foreach (var edge in Edges) constraints.Add(CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B), edge.A < edge.B ? 1 : -1);
+        var constraints = GetConstraints();
         int count = triangles.Count / 3;
         var incident = new Dictionary<long, (int Face, int Slot, int Direction)>(triangles.Count);
         var neighbor = new int[triangles.Count];
         var delta = new int[triangles.Count];
         for (int i = 0; i < neighbor.Length; i++) neighbor[i] = -1;
-        var usedConstraints = new HashSet<long>();
+        int usedConstraints = 0;
         for (int f = 0; f < count; f++)
         for (int slot = 0; slot < 3; slot++)
         {
@@ -221,17 +299,22 @@ internal sealed class CutBoundaryPlanarGraph
             int a = triangles[at], b = triangles[f * 3 + (slot + 1) % 3];
             long key = CutPieceBoundaryUpdater.EdgeKey(a, b);
             int direction = a < b ? 1 : -1;
-            if (constraints.TryGetValue(key, out int constraintDirection))
-            { delta[at] = direction * constraintDirection; usedConstraints.Add(key); }
+            bool constrained = constraints.TryGetValue(key, out Edge constraint);
+            if (constrained)
+                delta[at] = direction * (constraint.A < constraint.B ? 1 : -1);
             if (incident.TryGetValue(key, out var old))
             {
                 if (neighbor[old.Face * 3 + old.Slot] >= 0 || old.Direction == direction)
                 { reason = "CDT Faceの辺接続が不正です。"; return false; }
                 neighbor[at] = old.Face; neighbor[old.Face * 3 + old.Slot] = f;
             }
-            else incident.Add(key, (f, slot, direction));
+            else
+            {
+                incident.Add(key, (f, slot, direction));
+                if (constrained) usedConstraints++;
+            }
         }
-        if (usedConstraints.Count != constraints.Count) { reason = "CDTが制約辺を保持していません。"; return false; }
+        if (usedConstraints != constraints.Count) { reason = "CDTが制約辺を保持していません。"; return false; }
         var winding = new int[count]; for (int i = 0; i < count; i++) winding[i] = int.MinValue;
         var queue = new Queue<int>();
         for (int at = 0; at < neighbor.Length; at++)
@@ -495,6 +578,7 @@ internal sealed class CutBoundaryPlanarGraph
     internal void RemoveOverlappingFold(int repairedId, int crossing, HashSet<int> interiorNodes)
     {
         // 折り返しの頂点はCDT内に残るが、修復後のSurface制約には含めない。
+        constraints = null;
         Edges.RemoveAll(edge => interiorNodes.Contains(edge.A) || interiorNodes.Contains(edge.B));
         for (int i = 0; i < Edges.Count; i++)
         {

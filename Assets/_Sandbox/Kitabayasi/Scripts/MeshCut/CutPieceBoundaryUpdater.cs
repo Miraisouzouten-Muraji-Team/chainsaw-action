@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
 using Unity.Profiling;
@@ -24,8 +25,7 @@ internal sealed class CutPieceBoundaryUpdater
         public int Component, FirstId, SecondId;
         public Vector3 First, Second;
         public SurfaceEdge Positive, Negative;
-        public CutSegment Source;
-        public readonly List<(double T, int Node, int Id)> Splits = new List<(double, int, int)>();
+        public List<(double T, int Node, int Id)> Splits;
     }
 
     private struct Occurrence
@@ -40,11 +40,11 @@ internal sealed class CutPieceBoundaryUpdater
     }
 
     private static Dictionary<long, Occurrence> Collect(PieceMeshBuilder builder,
-        HashSet<long> keys, int surfaceSubMeshCount, bool[] planeVertices = null)
+        ICollection<long> keys, int surfaceSubMeshCount, bool[] planeVertices = null, int firstSubMesh = 0)
     {
         var result = new Dictionary<long, Occurrence>(keys.Count);
         var ids = builder.ConnectivityVertexIds;
-        for (int sub = 0; sub < surfaceSubMeshCount; sub++)
+        for (int sub = firstSubMesh; sub < surfaceSubMeshCount; sub++)
         {
             var indices = builder.TrianglesBySubMesh[sub];
             for (int offset = 0; offset < indices.Count; offset += 3)
@@ -52,7 +52,7 @@ internal sealed class CutPieceBoundaryUpdater
             {
                 int a = indices[offset + slot], b = indices[offset + (slot + 1) % 3];
                 long key = EdgeKey(ids[a], ids[b]);
-                if (!keys.Contains(key) && (planeVertices == null || !planeVertices[a] || !planeVertices[b])) continue;
+                if ((planeVertices == null || !planeVertices[a] || !planeVertices[b]) && !keys.Contains(key)) continue;
                 result.TryGetValue(key, out Occurrence occurrence);
                 occurrence.Edge = new SurfaceEdge(sub, offset, slot, a, b);
                 occurrence.Count++;
@@ -68,7 +68,7 @@ internal sealed class CutPieceBoundaryUpdater
     {
         edges = new List<BoundaryEdge>(segments.Count);
         reason = null;
-        var sourceByKey = new Dictionary<long, (CutSegment Segment, int Component)>(segments.Count);
+        var sourceByKey = new Dictionary<long, int>(segments.Count);
         foreach (var s in segments)
         {
             if (s.FirstConnectivityVertexId < 0 || s.SecondConnectivityVertexId < 0 ||
@@ -81,13 +81,24 @@ internal sealed class CutPieceBoundaryUpdater
             { reason = "切断線分の生成元Topologyが不正です。"; return false; }
             int component = sourceComponents[s.SourceSubMeshIndex][s.SourceTriangleIndex];
             long key = EdgeKey(s.FirstConnectivityVertexId, s.SecondConnectivityVertexId);
-            if (sourceByKey.TryGetValue(key, out var previous) && previous.Component != component)
+            if (sourceByKey.TryGetValue(key, out int previous) && previous != component)
             { reason = "異なる元Surfaceが同一Connectivity辺を共有しています。"; return false; }
-            sourceByKey[key] = (s, component);
+            sourceByKey[key] = component;
         }
-        var keys = new HashSet<long>(sourceByKey.Keys);
-        var p = Collect(positive, keys, surfaceSubMeshCount, GetPlaneVertices(positive, plane, epsilon, firstCutId));
-        var n = Collect(negative, keys, surfaceSubMeshCount, GetPlaneVertices(negative, plane, epsilon, firstCutId));
+        var keys = sourceByKey.Keys;
+        Dictionary<long, Occurrence> p, n;
+        var planeVertices = ArrayPool<bool>.Shared.Rent(Math.Max(positive.Vertices.Count, negative.Vertices.Count));
+        try
+        {
+            FindPlaneVertices(positive, plane, epsilon, firstCutId, planeVertices);
+            p = Collect(positive, keys, surfaceSubMeshCount, planeVertices);
+            FindPlaneVertices(negative, plane, epsilon, firstCutId, planeVertices);
+            n = Collect(negative, keys, surfaceSubMeshCount, planeVertices);
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(planeVertices);
+        }
         // CutSegmentに記録されなかった新規の切断面開放辺も検出する。
         // 元MeshのPlane上の開放辺は両側に存在せず、元頂点IDのみなら区別して扱う。
         if (HasUnrecordedBoundary(p, n, keys, positive, firstCutId) ||
@@ -103,20 +114,18 @@ internal sealed class CutPieceBoundaryUpdater
             if (negative.ConnectivityVertexIds[ne.Edge.A] != b || negative.ConnectivityVertexIds[ne.Edge.B] != a ||
                 !negative.Vertices[ne.Edge.A].Equals(pb) || !negative.Vertices[ne.Edge.B].Equals(pa))
             { reason = "正負Surface辺の位置または面方向が一致しません。"; return false; }
-            edges.Add(new BoundaryEdge { Component = entry.Value.Component,
-                FirstId = a, SecondId = b, First = pa, Second = pb, Positive = pe.Edge, Negative = ne.Edge,
-                Source = entry.Value.Segment });
+            edges.Add(new BoundaryEdge { Component = entry.Value,
+                FirstId = a, SecondId = b, First = pa, Second = pb, Positive = pe.Edge, Negative = ne.Edge });
         }
         return edges.Count > 0;
     }
 
-    private static bool[] GetPlaneVertices(PieceMeshBuilder builder, Plane plane, float epsilon, int firstCutId)
+    private static void FindPlaneVertices(PieceMeshBuilder builder, Plane plane, float epsilon, int firstCutId,
+        bool[] result)
     {
-        var result = new bool[builder.Vertices.Count];
-        for (int i = 0; i < result.Length; i++)
+        for (int i = 0; i < builder.Vertices.Count; i++)
             result[i] = builder.ConnectivityVertexIds[i] >= firstCutId ||
                 Mathf.Abs(plane.GetDistanceToPoint(builder.Vertices[i])) <= epsilon;
-        return result;
     }
 
     internal static bool TrySeparateTouchingFans(PieceMeshBuilder positive, PieceMeshBuilder negative,
@@ -226,7 +235,7 @@ internal sealed class CutPieceBoundaryUpdater
     }
 
     private static bool HasUnrecordedBoundary(Dictionary<long, Occurrence> side,
-        Dictionary<long, Occurrence> other, HashSet<long> keys, PieceMeshBuilder builder, int firstCutId)
+        Dictionary<long, Occurrence> other, ICollection<long> keys, PieceMeshBuilder builder, int firstCutId)
     {
         foreach (var item in side)
         {
@@ -248,7 +257,6 @@ internal sealed class CutPieceBoundaryUpdater
     private static bool ApplyOne(PieceMeshBuilder builder, SurfaceEdge surface,
         BoundaryEdge edge, CutBoundaryPlanarGraph graph, bool reverse)
     {
-        if (edge.Splits.Count <= 2) return true;
         var first = ReadVertex(builder, surface.A);
         var second = ReadVertex(builder, surface.B);
         var inserted = new List<VertexData>(edge.Splits.Count - 2);
@@ -279,6 +287,7 @@ internal sealed class CutPieceBoundaryUpdater
         }
         foreach (var edge in graph.SourceEdges)
         {
+            if (edge.Splits.Count <= 2) continue;
             if (!ApplyOne(positive, edge.Positive, edge, graph, false) ||
                 !ApplyOne(negative, edge.Negative, edge, graph, true))
             { reason = "Surface辺の局所分割で面積または面方向を維持できません。"; return false; }
@@ -367,6 +376,44 @@ internal sealed class CutPieceBoundaryUpdater
         return expected.Count == 2 &&
             positive.DoRepairedCapEdgesMatch(expected, repaired, capSubMesh) &&
             negative.DoRepairedCapEdgesMatch(expected, repaired, capSubMesh);
+    }
+
+    /// <summary>局所修復後に残りのSurfaceを追加した最終Pieceで、全Cap境界の位置・向き・入射数を再照合する。</summary>
+    internal static bool ValidateFinalPieces(PieceMeshBuilder positive, PieceMeshBuilder negative,
+        IReadOnlyList<CutBoundaryPlanarGraph> graphs, int capSubMesh)
+    {
+        var keys = new HashSet<long>();
+        foreach (var graph in graphs)
+            foreach (var edge in graph.Edges)
+                if (!keys.Add(EdgeKey(edge.IdA, edge.IdB))) return false;
+        if (keys.Count == 0) return false;
+
+        // 全Surfaceを1回ずつ走査する。Surfaceグループ数に比例した全Mesh走査を避ける。
+        var pSurface = Collect(positive, keys, capSubMesh);
+        var nSurface = Collect(negative, keys, capSubMesh);
+        var pCap = Collect(positive, keys, capSubMesh + 1, null, capSubMesh);
+        var nCap = Collect(negative, keys, capSubMesh + 1, null, capSubMesh);
+        foreach (var graph in graphs)
+        foreach (var edge in graph.Edges)
+        {
+            var a = graph.Nodes[edge.A].Position;
+            var b = graph.Nodes[edge.B].Position;
+            long key = EdgeKey(edge.IdA, edge.IdB);
+            if (!MatchesFinalEdge(positive, pSurface, key, edge.IdA, edge.IdB, a, b) ||
+                !MatchesFinalEdge(negative, nSurface, key, edge.IdB, edge.IdA, b, a) ||
+                !MatchesFinalEdge(positive, pCap, key, edge.IdB, edge.IdA, b, a) ||
+                !MatchesFinalEdge(negative, nCap, key, edge.IdA, edge.IdB, a, b)) return false;
+        }
+        return true;
+    }
+
+    private static bool MatchesFinalEdge(PieceMeshBuilder builder, Dictionary<long, Occurrence> observed,
+        long key, int firstId, int secondId, Vector3 first, Vector3 second)
+    {
+        return observed.TryGetValue(key, out var occurrence) && occurrence.Count == 1 &&
+            builder.ConnectivityVertexIds[occurrence.Edge.A] == firstId &&
+            builder.ConnectivityVertexIds[occurrence.Edge.B] == secondId &&
+            builder.Vertices[occurrence.Edge.A].Equals(first) && builder.Vertices[occurrence.Edge.B].Equals(second);
     }
 
     internal static bool ValidateSurface(PieceMeshBuilder builder, CutBoundaryPlanarGraph graph,

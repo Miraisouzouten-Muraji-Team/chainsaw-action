@@ -1376,7 +1376,7 @@ public sealed class MeshConnectedComponentSplitter
         return destinationVertexIndex;
     }
 
-    private static float CalculatePositionEpsilon(Bounds bounds)
+    internal static float CalculatePositionEpsilon(Bounds bounds)
     {
         float largestExtent = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
         return Mathf.Max(MIN_POSITION_EPSILON, largestExtent * POSITION_EPSILON_RATIO);

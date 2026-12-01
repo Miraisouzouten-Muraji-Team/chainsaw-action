@@ -161,6 +161,28 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private float cutSurfaceUvScale = 1.0f;
 
+    [Header("通常メッシュ分割の最適化")]
+
+    [Tooltip("元Meshの頂点接続とSurface所属を初期化時に構築し、同じMeshを使う敵で共有する。")]
+    [SerializeField]
+    private bool usePrebuiltConnectivity = true;
+
+    [Tooltip("Read/Write無効のSkinnedMesh用にEditorで生成した元Meshの接続データ。")]
+    [SerializeField]
+    private TextAsset skinnedConnectivityAsset;
+
+    [Tooltip("接続データを抽出した元Mesh。RendererのsharedMeshと同じ場合にだけ接続データを使う。")]
+    [SerializeField]
+    private Mesh skinnedConnectivitySource;
+
+    [Tooltip("正常な切断境界では修復用データを省略し、複雑な境界は従来の断面生成へ渡す。")]
+    [SerializeField]
+    private bool useCapFastPath = true;
+
+    [Tooltip("通常切断のPlane候補をBVHで探索する。OFFでは従来の全三角形判定を使用する。")]
+    [SerializeField]
+    private bool useTriangleBvh = true;
+
     [Header("Scene表示")]
 
     [Tooltip("選択中のEnemyに、最終的な切断境界を許可するCut Rangeを赤く表示する。")]
@@ -222,6 +244,16 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private void Awake()
     {
         PreGeneratePieceObjects();
+    }
+
+    private void OnEnable()
+    {
+        Mesh sharedMesh = targetSkinnedMeshRenderer != null
+            ? targetSkinnedMeshRenderer.sharedMesh
+            : targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
+        ChainsawMeshCutProcessor.PrepareSourceMesh(sharedMesh, targetSkinnedMeshRenderer, gameObject.scene,
+            usePrebuiltConnectivity, useTriangleBvh, ShouldRunDiagnostics,
+            sharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null);
     }
 
     /// <summary>
@@ -371,9 +403,10 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     $" SourceToCutRangeDeterminant={sourceToCutRangeSpace.determinant:F6}");
             }
 
+            Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
             bool succeeded = cutProcessor.TryCut(
                 sourceMesh,
-                targetMeshFilter != null,
+                usePrebuiltConnectivity,
                 useSinglePiecePerSide,
                 localTipPositions,
                 localRootPositions,
@@ -385,7 +418,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutSurfaceUvScale,
                 ShouldRunDiagnostics,
                 out List<Mesh> finalPieceMeshes,
-                out failureReason);
+                out failureReason,
+                ShouldRunDiagnostics ? gameObject.name : null,
+                useTriangleBvh,
+                skinnedSharedMesh,
+                skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
+                useCapFastPath);
 
             if (!succeeded)
             {

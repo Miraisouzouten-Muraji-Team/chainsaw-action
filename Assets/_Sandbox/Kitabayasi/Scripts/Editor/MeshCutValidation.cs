@@ -1,12 +1,16 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using Unity.Profiling;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
 
 internal static class MeshCutValidation
@@ -15,6 +19,299 @@ internal static class MeshCutValidation
     private static readonly float[] PlaneHeights = { .4f, .55f, .7f, .45f, .5f, .65f };
     private static readonly MethodInfo Split = typeof(MeshPlaneSplitter).GetMethod(
         "TrySplitConnectedPieces", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private static readonly MethodInfo ExportConnectivity = typeof(ChainsawMeshCutProcessor).GetMethod(
+        "ExportSkinnedConnectivity", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo PrepareSource = typeof(ChainsawMeshCutProcessor).GetMethod(
+        "PrepareSourceMesh", BindingFlags.Static | BindingFlags.NonPublic);
+    private const string ChargeConnectivityPath =
+        "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/ChargeEnemy/ChargeEnemyConnectivity.bytes";
+    private static readonly ProfilerMarker[] comparisonMarkers =
+    {
+        new ProfilerMarker("EnemyMeshCut.Validation.Legacy"),
+        new ProfilerMarker("EnemyMeshCut.Validation.Connectivity"),
+        new ProfilerMarker("EnemyMeshCut.Validation.Cap"),
+        new ProfilerMarker("EnemyMeshCut.Validation.Both")
+    };
+
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Generate Selected Skinned Mesh Connectivity")]
+    private static void GenerateSelectedConnectivity()
+    {
+        Mesh mesh = Selection.activeObject as Mesh;
+        if (mesh == null && Selection.activeGameObject != null)
+            mesh = Selection.activeGameObject.GetComponentInChildren<SkinnedMeshRenderer>(true)?.sharedMesh;
+        if (mesh == null) throw new InvalidOperationException("MeshまたはSkinnedMeshRendererを選択してください。");
+        string path = EditorUtility.SaveFilePanelInProject("Save source connectivity", mesh.name + "Connectivity",
+            "bytes", "Assign the saved TextAsset and the original Mesh to EnemyMeshCutter.");
+        if (!string.IsNullOrEmpty(path)) Export(mesh, path);
+    }
+
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Regenerate ChargeEnemy Connectivity")]
+    private static void GenerateChargeConnectivity()
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ChargeEnemyPath);
+        using var cutter = new SerializedObject(prefab.GetComponent<EnemyMeshCutter>());
+        var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
+        Export(renderer.sharedMesh, ChargeConnectivityPath);
+    }
+
+    private static void Export(Mesh mesh, string path)
+    {
+        var bytes = (byte[])ExportConnectivity.Invoke(null, new object[] { mesh });
+        if (bytes == null) throw new InvalidOperationException($"接続情報を取得できません。Mesh={mesh.name}");
+        File.WriteAllBytes(path, bytes);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId);
+        Debug.Log($"[MeshCutValidation] Exported {mesh.name}: Readable={mesh.isReadable}, Vertices={mesh.vertexCount}, BlendShapes={mesh.blendShapeCount}, Bytes={bytes.Length}, GUID={guid}, FileID={fileId}");
+    }
+
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Normal Cut Optimization Comparison")]
+    private static void ValidateNormalOptimizations()
+    {
+        ValidateSyntheticOptimizations();
+        var scene = EditorSceneManager.NewPreviewScene();
+        var bake = new Mesh();
+        try
+        {
+            int regressions = 0;
+            foreach (string name in new[] { "ChargeEnemy", "SandBag", "OldDroneEnemy", "NewDroneEnemy", "TurretEnemy" })
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/{name}.prefab");
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
+                using var cutter = new SerializedObject(instance.GetComponent<EnemyMeshCutter>());
+                var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
+                var filter = (MeshFilter)cutter.FindProperty("targetMeshFilter").objectReferenceValue;
+                var asset = (TextAsset)cutter.FindProperty("skinnedConnectivityAsset").objectReferenceValue;
+                var rangeAxis = (MeshCutRangeAxis)cutter.FindProperty("cutRangeAxis").enumValueIndex;
+                float rangeMin = cutter.FindProperty("cutRangeMinimumNormalized").floatValue;
+                float rangeMax = cutter.FindProperty("cutRangeMaximumNormalized").floatValue;
+                float uvScale = cutter.FindProperty("cutSurfaceUvScale").floatValue;
+                int directionSamples = cutter.FindProperty("cutDirectionSampleCount").intValue;
+                bool singlePiece = cutter.FindProperty("keepCutSidesAsSinglePieces").boolValue;
+                Mesh original = renderer != null ? renderer.sharedMesh : filter.sharedMesh;
+                if (original != cutter.FindProperty("skinnedConnectivitySource").objectReferenceValue) asset = null;
+                Debug.Log($"[MeshCutModel] Enemy={name}, Mesh={original.name}, Path={AssetDatabase.GetAssetPath(original)}, Skinned={renderer != null}, Readable={original.isReadable}, Vertices={original.vertexCount}, BlendShapes={original.blendShapeCount}, Asset={asset != null}");
+                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, true, asset });
+                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, true, asset });
+                Mesh source = renderer != null ? bake : original;
+                var animator = renderer != null ? renderer.GetComponentInParent<Animator>() : null;
+                var clips = animator != null && animator.runtimeAnimatorController != null
+                    ? animator.runtimeAnimatorController.animationClips : Array.Empty<AnimationClip>();
+                var processors = Enumerable.Range(0, 4).Select(_ => new ChainsawMeshCutProcessor()).ToArray();
+                var times = processors.Select(_ => new List<double>()).ToArray();
+                var first = new double[4];
+                var successes = new int[4];
+                int cases = 0, fastResultDifferences = 0, cacheSuccessRegressions = 0;
+                var roots = new Vector3[2];
+                var tips = new Vector3[2];
+                for (int clipIndex = 0; clipIndex < Math.Max(clips.Length, 1); clipIndex++)
+                for (int pose = 0; pose < (clips.Length == 0 ? 1 : 4); pose++)
+                {
+                    if (clips.Length > 0)
+                        clips[clipIndex].SampleAnimation(animator.gameObject, clips[clipIndex].length * pose / 4f);
+                    if (renderer != null)
+                    {
+                        renderer.BakeMesh(bake, false);
+                        bake.RecalculateBounds();
+                    }
+                    Matrix4x4 meshToWorld = renderer == null ? filter.transform.localToWorldMatrix :
+                        Matrix4x4.TRS(renderer.transform.position, renderer.transform.rotation, Vector3.one);
+                    Matrix4x4 sourceToRange = instance.transform.worldToLocalMatrix * meshToWorld;
+                    Matrix4x4 rangeToSource = sourceToRange.inverse;
+                    var vertices = source.vertices;
+                    var bounds = new Bounds(sourceToRange.MultiplyPoint3x4(vertices[0]), Vector3.zero);
+                    foreach (var vertex in vertices) bounds.Encapsulate(sourceToRange.MultiplyPoint3x4(vertex));
+                    int axis = (int)rangeAxis, bladeAxis = (axis + 1) % 3, travelAxis = (axis + 2) % 3;
+                    foreach (float fraction in new[] { .15f, .5f, .85f })
+                    {
+                        Vector3 root = bounds.min;
+                        root[axis] = Mathf.Lerp(bounds.min[axis], bounds.max[axis], Mathf.Lerp(rangeMin, rangeMax, fraction));
+                        Vector3 tip = root;
+                        tip[bladeAxis] = bounds.max[bladeAxis];
+                        roots[0] = rangeToSource.MultiplyPoint3x4(root);
+                        tips[0] = rangeToSource.MultiplyPoint3x4(tip);
+                        root[travelAxis] = tip[travelAxis] = bounds.max[travelAxis];
+                        roots[1] = rangeToSource.MultiplyPoint3x4(root);
+                        tips[1] = rangeToSource.MultiplyPoint3x4(tip);
+                        var results = new (bool Success, int Pieces, long Faces, long CapFaces, double CapArea)[4];
+                        for (int order = 0; order < 4; order++)
+                        {
+                            int mode = (order + cases) % 4;
+                            long start = Stopwatch.GetTimestamp();
+                            bool success;
+                            List<Mesh> pieces;
+                            using (comparisonMarkers[mode].Auto())
+                                success = RunProcessor(mode, false, out pieces, out _);
+                            double ms = (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
+                            if (cases == 0) first[mode] = ms;
+                            else times[mode].Add(ms);
+                            if (success) successes[mode]++;
+                            results[mode] = DescribePieces(success, pieces, source.subMeshCount);
+                            foreach (var piece in pieces) Object.DestroyImmediate(piece);
+
+                        }
+                        // 診断出力はこのケースの全計測後に実行する。
+                        if (name == "ChargeEnemy" || cases == 0)
+                            for (int mode = 2; mode < 4; mode++)
+                            {
+                                RunProcessor(mode, true, out var pieces, out _);
+                                foreach (var piece in pieces) Object.DestroyImmediate(piece);
+                            }
+                        if (!results[0].Equals(results[2]) || !results[1].Equals(results[3]))
+                        {
+                            fastResultDifferences++;
+                            Debug.LogError($"[MeshCutComparison] {name} case {cases}: cap path changed output for identical connectivity.");
+                        }
+                        if (results[0].Success && !results[1].Success)
+                        {
+                            cacheSuccessRegressions++;
+                            Debug.LogError($"[MeshCutComparison] {name} case {cases}: cached topology failed where the legacy path succeeded.");
+                        }
+                        cases++;
+
+                        bool RunProcessor(int mode, bool diagnostics, out List<Mesh> pieces, out string failure)
+                        {
+                            return processors[mode].TryCut(source, (mode & 1) != 0, singlePiece, tips, roots,
+                                directionSamples, sourceToRange, rangeAxis, rangeMin, rangeMax, uvScale, diagnostics,
+                                out pieces, out failure, diagnostics ? $"{name}/{cases}/{mode}" : null, true,
+                                renderer != null ? original : null,
+                                asset, (mode & 2) != 0);
+                        }
+                    }
+                }
+                for (int mode = 0; mode < 4; mode++)
+                {
+                    times[mode].Sort();
+                    Debug.Log(FormattableString.Invariant($"[MeshCutComparison] Enemy={name}, Cache={(mode & 1) != 0}, Fast={(mode & 2) != 0}, Success={successes[mode]}/{cases}, FirstMs={first[mode]:F3}, WarmMedianMs={times[mode][times[mode].Count / 2]:F3}, FastResultDifferences={fastResultDifferences}, CacheSuccessRegressions={cacheSuccessRegressions}"));
+                }
+                regressions += fastResultDifferences + cacheSuccessRegressions;
+            }
+            if (regressions > 0) throw new InvalidOperationException($"通常切断の比較で {regressions} 件の回帰を検出しました。");
+        }
+        finally
+        {
+            Object.DestroyImmediate(bake);
+            EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+
+    private static void ValidateSyntheticOptimizations()
+    {
+        var assembly = typeof(MeshPlaneSplitter).Assembly;
+        var graphType = assembly.GetType("CutBoundaryPlanarGraph", true);
+        var edgeType = assembly.GetType("CutPieceBoundaryUpdater+BoundaryEdge", true);
+        var listType = typeof(List<>).MakeGenericType(edgeType);
+        var build = graphType.GetMethod("TryBuildSimple", BindingFlags.NonPublic | BindingFlags.Static);
+        var cdt = assembly.GetType("ConstrainedDelaunayTriangulator", true)
+            .GetMethod("TryTriangulate", BindingFlags.NonPublic | BindingFlags.Static);
+        var classify = graphType.GetMethod("TryClassify", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        var square = new[] { new Vector3(0, 0), new Vector3(4, 0), new Vector3(4, 4), new Vector3(0, 4) };
+        CheckPlanar("Convex", true, 2, square);
+        CheckPlanar("Concave", true, 3, new[] { square[0], square[1], square[2], new Vector3(2, 2), square[3] });
+        var hole = new[] { new Vector3(1, 1), new Vector3(1, 3), new Vector3(3, 3), new Vector3(3, 1) };
+        CheckPlanar("Hole", true, 8, square, hole);
+        CheckPlanar("SeparateLoops", true, 4, square, square.Select(v => v + Vector3.right * 6).ToArray());
+        CheckPlanar("SelfIntersection", false, 0, new[] { square[0], square[2], square[1], square[3] });
+        CheckPlanar("ShortEdge", false, 0, new[] { square[0], new Vector3(.00000001f, 0), square[1], square[2], square[3] });
+        CheckPlanar("DegenerateEdge", false, 0, new[] { square[0], square[0], square[1], square[2], square[3] });
+        CheckPlanar("DuplicateEdge", false, 0, square, square);
+        CheckPlanar("Open", false, 0, square);
+        CheckPlanar("Branch", false, 0, square);
+
+        var topology = typeof(ChainsawMeshCutProcessor).GetMethod("BuildSkinnedConnectivity",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        var mesh = new Mesh();
+        try
+        {
+            var vertices = new List<Vector3> { Vector3.zero, Vector3.right, Vector3.up, Vector3.right,
+                Vector3.zero, Vector3.down, Vector3.zero, Vector3.back, Vector3.left };
+            var triangles = new List<List<int>> { new List<int> { 0, 1, 2, 6, 7, 8 }, new List<int> { 3, 4, 5 } };
+            mesh.SetVertices(vertices);
+            mesh.subMeshCount = triangles.Count;
+            for (int sub = 0; sub < triangles.Count; sub++) mesh.SetTriangles(triangles[sub], sub);
+            mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            var weights = Enumerable.Repeat(new BoneWeight { weight0 = 1, boneIndex0 = 0 }, vertices.Count).ToArray();
+            mesh.boneWeights = weights;
+            int[] ids = GetIds();
+            if (ids[0] != ids[4] || ids[1] != ids[3] || ids[0] == ids[6])
+                throw new InvalidOperationException("Skinned seam or point-contact topology differs from expectation.");
+
+            var deltas = new Vector3[vertices.Count];
+            deltas[4] = Vector3.forward;
+            mesh.AddBlendShapeFrame("SplitSeam", 100, deltas, null, null);
+            if (GetIds()[0] == GetIds()[4])
+                throw new InvalidOperationException("BlendShape can open a welded seam.");
+            mesh.ClearBlendShapes();
+            weights[4].boneIndex0 = 1;
+            mesh.boneWeights = weights;
+            ids = GetIds();
+            if (ids[0] == ids[4])
+                throw new InvalidOperationException("Different bone influences were welded.");
+
+            int[] GetIds() => (int[])topology.Invoke(null, new object[] { mesh, vertices, triangles });
+        }
+        finally
+        {
+            Object.DestroyImmediate(mesh);
+        }
+        Debug.Log("[MeshCutSynthetic] 10 planar cases and skinned UV seam, point contact, BlendShape and bone influence checks passed.");
+
+        void CheckPlanar(string name, bool expectedFast, int faces, params Vector3[][] loops)
+        {
+            var edges = (System.Collections.IList)Activator.CreateInstance(listType);
+            int id = 0;
+            foreach (var loop in loops)
+            {
+                int count = name == "Open" ? loop.Length - 1 : loop.Length;
+                for (int i = 0; i < count; i++)
+                    AddEdge(id + i, id + (i + 1) % loop.Length, loop[i], loop[(i + 1) % loop.Length]);
+                id += loop.Length;
+            }
+            if (name == "Branch") AddEdge(0, 2, square[0], square[2]);
+            var parameters = new object[] { edges, Vector3.right, Vector3.up, .00001f, null, null };
+            bool fast = (bool)build.Invoke(null, parameters);
+            if (fast != expectedFast)
+                throw new InvalidOperationException($"{name}: Fast={fast}, Reason={parameters[5]}");
+            if (!fast) return;
+            var triangles = new List<int>();
+            var selected = new List<int>();
+            var cdtArgs = new object[] { parameters[4], triangles, null };
+            var windingArgs = new object[] { triangles, selected, null, null };
+            if (!(bool)cdt.Invoke(null, cdtArgs) || !(bool)classify.Invoke(parameters[4], windingArgs) ||
+                selected.Count != faces * 3)
+                throw new InvalidOperationException($"{name}: CDT={cdtArgs[2]}, Winding={windingArgs[3]}, Faces={selected.Count / 3}");
+
+            void AddEdge(int a, int b, Vector3 start, Vector3 end)
+            {
+                var edge = Activator.CreateInstance(edgeType);
+                edgeType.GetField("FirstId").SetValue(edge, a);
+                edgeType.GetField("SecondId").SetValue(edge, b);
+                edgeType.GetField("First").SetValue(edge, start);
+                edgeType.GetField("Second").SetValue(edge, end);
+                edges.Add(edge);
+            }
+        }
+    }
+
+    private static (bool Success, int Pieces, long Faces, long CapFaces, double CapArea) DescribePieces(
+        bool success, List<Mesh> pieces, int capSubMesh)
+    {
+        long faces = 0, capFaces = 0;
+        double capArea = 0;
+        foreach (Mesh piece in pieces)
+        {
+            for (int sub = 0; sub < piece.subMeshCount; sub++) faces += piece.GetIndexCount(sub) / 3;
+            if (piece.subMeshCount <= capSubMesh) continue;
+            var indices = piece.GetTriangles(capSubMesh);
+            var vertices = piece.vertices;
+            capFaces += indices.Length / 3;
+            for (int i = 0; i < indices.Length; i += 3)
+                capArea += 0.5 * Vector3.Cross(vertices[indices[i + 1]] - vertices[indices[i]],
+                    vertices[indices[i + 2]] - vertices[indices[i]]).magnitude;
+        }
+        return (success, pieces.Count, faces, capFaces, capArea);
+    }
 
     [MenuItem("Tools/Enemy/Mesh Cut Validation/ChargeEnemy")]
     private static void ValidateChargeEnemy()
@@ -94,7 +391,8 @@ internal static class MeshCutValidation
         var arguments = new object[]
         {
             mesh, new Plane(Vector3.up, -height), 1f, null, null, null, null, null,
-            "Validation_Positive", "Validation_Negative", null, false, false, false, null, null
+            "Validation_Positive", "Validation_Negative", null, false, false, false, null, null,
+            null, default((int[], int, bool[])), true
         };
         bool success = (bool)Split.Invoke(splitter, arguments);
         var pieces = (List<Mesh>)arguments[14];

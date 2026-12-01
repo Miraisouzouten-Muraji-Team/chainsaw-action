@@ -16,6 +16,20 @@ using UnityEngine.Rendering;
 /// </remarks>
 public sealed class MeshPlaneSplitter
 {
+    private static readonly ProfilerMarker prepareCutBoundaryProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareCutBoundary");
+    private static readonly ProfilerMarker prepareAndValidateCapProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareAndValidateCap");
+    private static readonly ProfilerMarker generatePieceDataProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.GeneratePieceData");
+    private static readonly ProfilerMarker validateFinalPiecesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.SplitPlane.ValidateFinalPieces");
+
+    private (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
+        bool FinalMeshGenerationStarted, int DeferredSourceTriangles) normalSplitProgress;
+    internal (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
+        bool FinalMeshGenerationStarted, int DeferredSourceTriangles) LastNormalSplitProgress => normalSplitProgress;
+
     private static readonly ProfilerMarker splitTotalProfilerMarker =
             new ProfilerMarker("EnemyMeshCut.SplitPlane.Total");
 
@@ -896,6 +910,8 @@ public sealed class MeshPlaneSplitter
     internal const byte TRIANGLE_CLASSIFICATION_POSITIVE = 1;
     internal const byte TRIANGLE_CLASSIFICATION_NEGATIVE = 2;
     internal const byte TRIANGLE_CLASSIFICATION_INTERSECTING = 3;
+    internal const byte TRIANGLE_CLASSIFICATION_BULK_POSITIVE = 4;
+    internal const byte TRIANGLE_CLASSIFICATION_BULK_NEGATIVE = 5;
 
     private const byte PLANE_TOUCHING_EDGE_POSITIVE_SIDE_MASK = 1;
     private const byte PLANE_TOUCHING_EDGE_NEGATIVE_SIDE_MASK = 2;
@@ -1351,8 +1367,12 @@ public sealed class MeshPlaneSplitter
         bool enablePlaneTouchingVertexFanHandling,
         bool keepCutSidesAsSinglePieces,
         out List<Mesh> pieceMeshes,
-        out string failureReason)
+        out string failureReason,
+        Func<int[][]> getSourceSurfaceComponents = null,
+        (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
+        bool useCapFastPath = true)
     {
+        normalSplitProgress = default;
         bool succeeded =
             TrySplitInternal(
                 sourceMesh,
@@ -1373,7 +1393,10 @@ public sealed class MeshPlaneSplitter
                 out _,
                 out _,
                 out pieceMeshes,
-                out failureReason);
+                out failureReason,
+                getSourceSurfaceComponents,
+                sourcePlaneDistanceCache,
+                useCapFastPath);
 
         if (!succeeded && pieceMeshes == null)
         {
@@ -1402,7 +1425,10 @@ public sealed class MeshPlaneSplitter
         out Mesh firstPieceMesh,
         out Mesh secondPieceMesh,
         out List<Mesh> connectedPieceMeshes,
-        out string failureReason)
+        out string failureReason,
+        Func<int[][]> getSourceSurfaceComponents = null,
+        (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
+        bool useCapFastPath = false)
     {
         using (splitTotalProfilerMarker.Auto())
         {
@@ -1481,7 +1507,10 @@ public sealed class MeshPlaneSplitter
             out connectedPieceMeshes,
             out _,
             out _,
-            out failureReason);
+            out failureReason,
+            getSourceSurfaceComponents,
+            sourcePlaneDistanceCache,
+            useCapFastPath);
 
         }
     }
@@ -1648,7 +1677,10 @@ public sealed class MeshPlaneSplitter
         out List<Mesh> connectedPieceMeshes,
         out PieceMeshBuilder firstWorkingPiece,
         out PieceMeshBuilder secondWorkingPiece,
-        out string failureReason)
+        out string failureReason,
+        Func<int[][]> getSourceSurfaceComponents = null,
+        (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
+        bool useCapFastPath = false)
     {
         using (splitGeometryProfilerMarker.Auto())
         {
@@ -1669,6 +1701,7 @@ public sealed class MeshPlaneSplitter
 
         bool useCachedTriangleValidation =
             cachedSourceVertices != null;
+        bool deferUncutTriangles = splitConnectedComponents && useCachedTriangleValidation && !useWorkingPiece;
 
         IReadOnlyList<Vector3> sourceVertices;
         IReadOnlyList<Vector3> sourceNormals;
@@ -1689,6 +1722,18 @@ public sealed class MeshPlaneSplitter
 
         PieceMeshBuilder firstBuilder = null;
         PieceMeshBuilder secondBuilder = null;
+        // 通常分割の分類結果とSource indexを借用し、遠方のSurfaceは成功するまで展開しない。
+        byte[] deferredTriangleSides = null;
+        int[] deferredTriangleCounts = null;
+        HashSet<int> planeSourceIds = null;
+        List<CutBoundaryPlanarGraph> validatedCapGraphs = null;
+        bool capFastPathSucceeded = false;
+        VertexData[] sourceVertexDataByIndex = null;
+        bool returnSourceVertexDataBufferToPool = false;
+        float[] sourcePlaneDistances = null;
+        int deferredTriangleCursor = 0;
+        int firstEstimatedVertexCapacity = 0;
+        int secondEstimatedVertexCapacity = 0;
 
         try
         {
@@ -1819,15 +1864,26 @@ public sealed class MeshPlaneSplitter
         int degenerateCutSegmentCount = 0;
         int loggedDegenerateCutSegmentCount = 0;
 
-        VertexData[] sourceVertexDataByIndex = null;
-        bool returnSourceVertexDataBufferToPool = false;
-        float[] sourcePlaneDistances = null;
         int positiveSourceVertexCount = 0;
         int negativeSourceVertexCount = 0;
         int onPlaneSourceVertexCount = 0;
 
-        try
+        void DeferTriangle(int index, int subMesh, byte side)
         {
+            deferredTriangleSides[index] = side;
+            int sideIndex = side == TRIANGLE_CLASSIFICATION_POSITIVE ? 0 : 1;
+            deferredTriangleCounts[subMesh * 2 + sideIndex]++;
+            if (enableDiagnostics)
+            {
+                normalSplitProgress.DeferredSourceTriangles++;
+                if (side == TRIANGLE_CLASSIFICATION_POSITIVE) positiveOnlyTriangleCount++;
+                else negativeOnlyTriangleCount++;
+            }
+        }
+
+        {
+                using var prepareBoundaryScope = deferUncutTriangles
+                    ? prepareCutBoundaryProfilerMarker.Auto() : (ProfilerMarker.AutoScope?)null;
                 sourceVertexDataByIndex =
                     AcquireSourceVertexDataBuffer(
                         sourceVertices.Count,
@@ -1856,6 +1912,16 @@ public sealed class MeshPlaneSplitter
                 // Source Mesh由来の頂点属性はTriangle間で共有されるため、
                 // Source Vertexごとに一度だけVertexData化し、TriangleループではIndex参照だけを行う。
                 // Plane交差で生成されるCut VertexはこのBufferへ入れず、従来どおり補間処理で生成する。
+                if (deferUncutTriangles)
+                {
+                    int triangleCount = 0;
+                    foreach (var indices in cachedSourceTrianglesBySubMesh)
+                        triangleCount = checked(triangleCount + indices.Count / 3);
+                    deferredTriangleSides = ArrayPool<byte>.Shared.Rent(triangleCount);
+                    deferredTriangleCounts = ArrayPool<int>.Shared.Rent(checked(originalSubMeshCount * 2));
+                    Array.Clear(deferredTriangleCounts, 0, originalSubMeshCount * 2);
+                }
+
                 using (prepareSourceVerticesProfilerMarker.Auto())
                 {
                 for (int sourceVertexIndex = 0;
@@ -1872,6 +1938,14 @@ public sealed class MeshPlaneSplitter
                             hasUv,
                             hasTangents,
                             sourceConnectivityVertexIds);
+                    // Plane上Edge用の経路では鞍点走査をしないため、ここで近傍IDを収集する。
+                    if (deferUncutTriangles && enablePlaneTouchingVertexFanHandling &&
+                        Mathf.Abs(GetSourcePlaneDistance(sourceVertexIndex, sourceVertices, cutPlane,
+                            cachedSourceVertexPlaneDistances, sourcePlaneDistanceCache, onlyNearPlane: true)) <= geometryEpsilon)
+                    {
+                        planeSourceIds ??= new HashSet<int>();
+                        planeSourceIds.Add(sourceConnectivityVertexIds[sourceVertexIndex]);
+                    }
                     if (sourcePlaneDistances != null)
                     {
                         float signedDistance =
@@ -1900,12 +1974,13 @@ public sealed class MeshPlaneSplitter
             // 通常分割の孤立した該当頂点だけ、最初から実際の符号でClipする。
             var preciseCutVertices = splitConnectedComponents && !enablePlaneTouchingVertexFanHandling
                 ? FindIsolatedCutSaddles(sourceMesh, originalSubMeshCount, effectiveSourceTrianglesBySubMesh,
-                    sourceVertices, sourceConnectivityVertexIds, cutPlane, geometryEpsilon)
+                    sourceVertices, sourceConnectivityVertexIds, cutPlane, geometryEpsilon,
+                    deferUncutTriangles, out planeSourceIds, cachedSourceVertexPlaneDistances, sourcePlaneDistanceCache)
                 : null;
 
-            int firstEstimatedVertexCapacity =
+            firstEstimatedVertexCapacity =
                 CalculateInitialPieceVertexCapacity(sourceVertices.Count);
-            int secondEstimatedVertexCapacity = firstEstimatedVertexCapacity;
+            secondEstimatedVertexCapacity = firstEstimatedVertexCapacity;
             if (sourcePlaneDistances != null)
             {
                 // 固定の半数予約では、偏ったPlaneの大きい側で拡張が発生し、
@@ -1926,6 +2001,8 @@ public sealed class MeshPlaneSplitter
                         cutVertexAllowance);
             }
 
+            if (splitConnectedComponents && !deferUncutTriangles)
+                normalSplitProgress.PieceGenerationStarted = true;
             using (createPieceMeshBuildersProfilerMarker.Auto())
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -1950,7 +2027,8 @@ public sealed class MeshPlaneSplitter
                         firstEstimatedVertexCapacity,
                         splitConnectedComponents,
                         isTargetCountSplit ? this : null,
-                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null);
+                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null,
+                        deferVertexCapacityReservation: deferUncutTriangles);
                     secondBuilder = AcquirePieceMeshBuilder(
                         originalSubMeshCount + 1,
                         hasTangents,
@@ -1958,7 +2036,8 @@ public sealed class MeshPlaneSplitter
                         secondEstimatedVertexCapacity,
                         splitConnectedComponents,
                         isTargetCountSplit ? this : null,
-                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null);
+                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null,
+                        deferVertexCapacityReservation: deferUncutTriangles);
                 }
                 else
                 {
@@ -1969,7 +2048,8 @@ public sealed class MeshPlaneSplitter
                         secondEstimatedVertexCapacity,
                         splitConnectedComponents,
                         isTargetCountSplit ? this : null,
-                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null);
+                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null,
+                        deferVertexCapacityReservation: deferUncutTriangles);
                     firstBuilder = AcquirePieceMeshBuilder(
                         originalSubMeshCount + 1,
                         hasTangents,
@@ -1977,7 +2057,8 @@ public sealed class MeshPlaneSplitter
                         firstEstimatedVertexCapacity,
                         splitConnectedComponents,
                         isTargetCountSplit ? this : null,
-                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null);
+                        useWorkingPiece ? sourceWorkingPiece.TrianglesBySubMesh : null,
+                        deferVertexCapacityReservation: deferUncutTriangles);
                 }
 
                 if (collectTargetPieceSurfaceAreas)
@@ -2058,6 +2139,7 @@ public sealed class MeshPlaneSplitter
                     CalculateInitialPieceTriangleIndexCapacity(
                         sourceTriangleIndices.Count);
 
+                if (!deferUncutTriangles)
                 using (triangleIndexReservationProfilerMarker.Auto())
                 {
                 firstBuilder.SetInitialSubMeshIndexCapacity(
@@ -2073,6 +2155,25 @@ public sealed class MeshPlaneSplitter
                      triangleIndex < sourceTriangleIndices.Count;
                      triangleIndex += 3)
                 {
+                    // Rent直後の配列に残っている値は読まない。全Triangleの使用範囲を上書きする。
+                    int deferredIndex = deferUncutTriangles ? deferredTriangleCursor++ : -1;
+                    if (deferUncutTriangles) deferredTriangleSides[deferredIndex] = 0;
+                    byte cachedClassification = useCachedTriangleValidation
+                        ? cachedTriangleClassificationsBySubMesh[subMeshIndex][triangleIndex / 3] : (byte)0;
+                    bool bulkClassified = cachedClassification == TRIANGLE_CLASSIFICATION_BULK_POSITIVE ||
+                        cachedClassification == TRIANGLE_CLASSIFICATION_BULK_NEGATIVE;
+                    if (bulkClassified)
+                    {
+                        cachedClassification = cachedClassification == TRIANGLE_CLASSIFICATION_BULK_POSITIVE
+                            ? TRIANGLE_CLASSIFICATION_POSITIVE : TRIANGLE_CLASSIFICATION_NEGATIVE;
+                        // Plane近傍の溶接IDがある場合だけ、離れた面も境界fanへ入るか既存規則で調べる。
+                        if (deferUncutTriangles && planeSourceIds == null)
+                        {
+                            DeferTriangle(deferredIndex, subMeshIndex, cachedClassification);
+                            continue;
+                        }
+                    }
+
                     int indexA;
                     int indexB;
                     int indexC;
@@ -2103,7 +2204,13 @@ public sealed class MeshPlaneSplitter
                     byte triangleClassification;
                     float clippingEpsilon = geometryEpsilon;
 
-                        if (useCachedTriangleValidation)
+                        if (bulkClassified)
+                        {
+                            // AABBで片側と分かっている。候補検証はこの面の距離を計算していない。
+                            distanceA = distanceB = distanceC = 0f;
+                            triangleClassification = cachedClassification;
+                        }
+                        else if (useCachedTriangleValidation)
                         {
                             // Cut Plane検証時と同じ距離・分類を使う。
                             // ここではGetDistanceToPointとPositive/Negative判定を再実行しない。
@@ -2116,10 +2223,7 @@ public sealed class MeshPlaneSplitter
                             distanceC =
                                 cachedSourceVertexPlaneDistances[indexC];
 
-                            triangleClassification =
-                                cachedTriangleClassificationsBySubMesh
-                                    [subMeshIndex]
-                                    [triangleIndex / 3];
+                            triangleClassification = cachedClassification;
                         }
                         else
                         {
@@ -2150,11 +2254,26 @@ public sealed class MeshPlaneSplitter
                             return false;
                         }
 
-                    if (preciseCutVertices != null &&
+                    // 一括分類済みなら全頂点が同じ符号。鞍点用にepsilonを縮めても分類は変化しない。
+                    if (!bulkClassified && preciseCutVertices != null &&
                         (preciseCutVertices[indexA] || preciseCutVertices[indexB] || preciseCutVertices[indexC]))
                     {
                         clippingEpsilon = Mathf.Min(Mathf.Abs(distanceA), Mathf.Abs(distanceB), Mathf.Abs(distanceC)) * 0.5f;
                         triangleClassification = ClassifyTriangle(distanceA, distanceB, distanceC, clippingEpsilon);
+                    }
+
+                    // Plane近傍IDに接続する全Triangleは残す。元頂点の接触fanを修復するとき、
+                    // 交差TriangleだけではUV seamを含む全入射面が揃わないため。
+                    if (deferUncutTriangles &&
+                        (triangleClassification == TRIANGLE_CLASSIFICATION_POSITIVE ||
+                         triangleClassification == TRIANGLE_CLASSIFICATION_NEGATIVE) &&
+                        (planeSourceIds == null ||
+                         (!planeSourceIds.Contains(vertexA.ConnectivityVertexId) &&
+                          !planeSourceIds.Contains(vertexB.ConnectivityVertexId) &&
+                          !planeSourceIds.Contains(vertexC.ConnectivityVertexId))))
+                    {
+                        DeferTriangle(deferredIndex, subMeshIndex, triangleClassification);
+                        continue;
                     }
 
                     if (triangleClassification ==
@@ -2411,15 +2530,16 @@ public sealed class MeshPlaneSplitter
 #endif
             }
         }
-        finally
+
+        if (!deferUncutTriangles)
         {
             if (sourcePlaneDistances != null)
             {
                 ArrayPool<float>.Shared.Return(sourcePlaneDistances);
+                sourcePlaneDistances = null;
             }
-            ReleaseSourceVertexDataBuffer(
-                sourceVertexDataByIndex,
-                returnSourceVertexDataBufferToPool);
+            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
+            sourceVertexDataByIndex = null;
         }
 
         // Plane上頂点を含むfanでは、Plane上Edgeが正負両側のTriangleを隔てる場合がある。
@@ -2440,7 +2560,7 @@ public sealed class MeshPlaneSplitter
             }
         }
 
-        if (enableDiagnostics)
+        if (enableDiagnostics && !deferUncutTriangles)
         {
             LogSplitDiagnostic(
                 geometryEpsilon,
@@ -2506,19 +2626,26 @@ public sealed class MeshPlaneSplitter
             // 通常分割は最初のPlane候補からCDTを使用する。事前分割は旧経路を維持する。
             using (addCutSurfaceCapsProfilerMarker.Auto())
             {
-                int[][] sourceComponents = BuildSourceSurfaceComponents(
-                    sourceMesh, originalSubMeshCount, effectiveSourceTrianglesBySubMesh,
-                    sourceConnectivityVertexIds);
+                normalSplitProgress.CapAttempted = true;
+                // SourceのSurface所属は同じ姿勢・TopologyならPlane候補に依存しない。
+                // 固定Meshでは初期化済み情報を、Bakeでは同じ切断要求内の情報を利用する。
+                int[][] sourceComponents = getSourceSurfaceComponents != null
+                    ? getSourceSurfaceComponents()
+                    : BuildSourceSurfaceComponents(sourceMesh, originalSubMeshCount,
+                        effectiveSourceTrianglesBySubMesh, sourceConnectivityVertexIds);
                 CreatePlaneBasis(cutPlane.normal, out Vector3 axisU, out Vector3 axisV);
                 firstBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
                 secondBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
+                using var prepareCapScope = prepareAndValidateCapProfilerMarker.Auto();
                 if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
                         firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                         geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
-                        cutBoundaryValidator, enableDiagnostics, out failureReason))
+                        cutBoundaryValidator, enableDiagnostics, useCapFastPath, deferUncutTriangles,
+                        out capFastPathSucceeded, out failureReason, out validatedCapGraphs))
                 {
                     return false;
                 }
+                normalSplitProgress.CapSucceeded = true;
             }
         }
         else
@@ -2599,6 +2726,64 @@ public sealed class MeshPlaneSplitter
 
         }
 
+        if (deferUncutTriangles)
+        {
+            normalSplitProgress.PieceGenerationStarted = true;
+            using (generatePieceDataProfilerMarker.Auto())
+            {
+                firstBuilder.ReserveVertexAttributeCapacity(firstEstimatedVertexCapacity);
+                secondBuilder.ReserveVertexAttributeCapacity(secondEstimatedVertexCapacity);
+                using (triangleIndexReservationProfilerMarker.Auto())
+                {
+                    for (int sub = 0; sub < originalSubMeshCount; sub++)
+                    {
+                        firstBuilder.ReserveAdditionalSurfaceIndices(sub, checked(deferredTriangleCounts[sub * 2] * 3));
+                        secondBuilder.ReserveAdditionalSurfaceIndices(sub, checked(deferredTriangleCounts[sub * 2 + 1] * 3));
+                    }
+                }
+                using var triangleLoopScope = processTriangleLoopProfilerMarker.Auto();
+                // 局所Builderに適用済みのCDT/境界修復をそのまま最終Pieceへ引き継ぐ。
+                // 保留Triangleは元Indexと確定した側だけを参照し、交差点・分類・属性補間は再計算しない。
+                int cursor = 0;
+                for (int sub = 0; sub < originalSubMeshCount; sub++)
+                {
+                    var indices = cachedSourceTrianglesBySubMesh[sub];
+                    for (int offset = 0; offset < indices.Count; offset += 3)
+                    {
+                        byte side = deferredTriangleSides[cursor++];
+                        if (side == 0) continue;
+                        PieceMeshBuilder builder = side == TRIANGLE_CLASSIFICATION_POSITIVE ? firstBuilder : secondBuilder;
+                        builder.AddTriangle(sourceVertexDataByIndex[indices[offset]],
+                            sourceVertexDataByIndex[indices[offset + 1]], sourceVertexDataByIndex[indices[offset + 2]], sub, false);
+                    }
+                }
+            }
+            // 以後はBuilderのみで完結する。成功候補のSource作業領域もここで返却する。
+            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
+            sourceVertexDataByIndex = null;
+            if (!capFastPathSucceeded)
+            {
+                using var validation = validateFinalPiecesProfilerMarker.Auto();
+                if (!CutPieceBoundaryUpdater.ValidateFinalPieces(firstBuilder, secondBuilder,
+                        validatedCapGraphs, cutSurfaceSubMeshIndex))
+                {
+                    failureReason = "最終PieceのSurfaceとCDT断面の境界が一致しません。";
+                    return false;
+                }
+                if (enableDiagnostics) Debug.Log("[MeshCutBoundaryDiagnostic][FinalValidation] Runs=1");
+            }
+            if (enableDiagnostics)
+            {
+                LogSplitDiagnostic(geometryEpsilon, positiveOnlyTriangleCount, negativeOnlyTriangleCount,
+                    intersectingTriangleCount, cutSegments.Count, degenerateCutSegmentCount,
+                    firstBuilder.OriginalTriangleCount, secondBuilder.OriginalTriangleCount);
+            }
+        }
+
+        if (splitConnectedComponents)
+        {
+            normalSplitProgress.FinalMeshGenerationStarted = true;
+        }
         if (splitConnectedComponents && keepCutSidesAsSinglePieces)
         {
             using var buildSingleSideMeshesScope = buildSingleSideMeshesProfilerMarker.Auto();
@@ -2737,6 +2922,13 @@ public sealed class MeshPlaneSplitter
         }
         finally
         {
+            if (deferredTriangleSides != null)
+                ArrayPool<byte>.Shared.Return(deferredTriangleSides);
+            if (deferredTriangleCounts != null)
+                ArrayPool<int>.Shared.Return(deferredTriangleCounts);
+            if (sourcePlaneDistances != null)
+                ArrayPool<float>.Shared.Return(sourcePlaneDistances);
+            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
             // 通常攻撃・食い込み攻撃の双方がここでBuilderの所有権を返す。
             // 途中returnや例外でも保持済みの作業領域を解放する。
             ReleasePieceMeshBuilder(secondBuilder);
@@ -3009,8 +3201,15 @@ public sealed class MeshPlaneSplitter
         bool storeConnectivityVertexIds,
         MeshPlaneSplitter diagnosticOwner = null,
         IReadOnlyList<List<int>> sourceTrianglesBySubMesh = null,
-        Mesh sourceMeshForIndexSelection = null)
+        Mesh sourceMeshForIndexSelection = null,
+        bool deferVertexCapacityReservation = false)
     {
+        // Pool選択は従来の最終容量推定を使う。新規確保・拡張だけを局所処理用の初期容量に抑える。
+        // Warmup済みの大容量Builderは縮小せず再利用し、断面成功後に不足分を予約する。
+        const int LOCAL_BOUNDARY_INITIAL_VERTEX_CAPACITY = 1024;
+        int initialVertexCapacity = deferVertexCapacityReservation
+            ? Math.Min(estimatedVertexCapacity, LOCAL_BOUNDARY_INITIAL_VERTEX_CAPACITY)
+            : estimatedVertexCapacity;
         if (pieceMeshBuilderPool.Count == 0)
         {
             // 同時使用中のBuilderは再利用しない。Poolを使い切った場合だけ追加生成する。
@@ -3020,7 +3219,7 @@ public sealed class MeshPlaneSplitter
                     subMeshCount,
                     hasTangents,
                     sourceVertexCount,
-                    estimatedVertexCapacity,
+                    initialVertexCapacity,
                     true,
                     storeConnectivityVertexIds);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -3120,7 +3319,7 @@ public sealed class MeshPlaneSplitter
                     subMeshCount,
                     hasTangents,
                     sourceVertexCount,
-                    estimatedVertexCapacity,
+                    initialVertexCapacity,
                     storeConnectivityVertexIds);
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -6903,6 +7102,22 @@ public sealed class MeshPlaneSplitter
 #endif
     }
 
+    private static float GetSourcePlaneDistance(
+        int index, IReadOnlyList<Vector3> positions, Plane plane, float[] distances,
+        (int[] Generations, int Generation, bool[] Referenced) cache, bool onlyNearPlane = false)
+    {
+        if (cache.Generations != null)
+        {
+            if (cache.Generations[index] == cache.Generation)
+                return distances[index];
+            // 採用候補で未計算の参照頂点は、BVHでepsilon帯の外と証明済み。
+            // 未参照頂点は溶接IDを介してfan判定に影響し得るため、実距離を使用する。
+            if (onlyNearPlane && cache.Referenced[index])
+                return float.PositiveInfinity;
+        }
+        return plane.GetDistanceToPoint(positions[index]);
+    }
+
     private static bool[] FindIsolatedCutSaddles(
         Mesh mesh,
         int subMeshCount,
@@ -6910,12 +7125,24 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<Vector3> positions,
         IReadOnlyList<int> ids,
         Plane plane,
-        float epsilon)
+        float epsilon,
+        bool collectPlaneSourceIds,
+        out HashSet<int> planeSourceIds,
+        float[] cachedDistances,
+        (int[] Generations, int Generation, bool[] Referenced) distanceCache)
     {
+        planeSourceIds = null;
         Dictionary<int, (Vector3 Position, int Crossings, bool Blocked)> candidates = null;
         for (int i = 0; i < positions.Count; i++)
         {
-            float distance = Mathf.Abs(plane.GetDistanceToPoint(positions[i]));
+            float distance = Mathf.Abs(GetSourcePlaneDistance(i, positions, plane,
+                cachedDistances, distanceCache, onlyNearPlane: true));
+            // 鞍点の既存走査を使い、接触Fanに必要な元IDを全て確保する。
+            if (collectPlaneSourceIds && distance <= epsilon)
+            {
+                planeSourceIds ??= new HashSet<int>();
+                planeSourceIds.Add(ids[i]);
+            }
             if (!(distance > 0f && distance <= epsilon)) continue;
             candidates ??= new Dictionary<int, (Vector3, int, bool)>();
             candidates.TryAdd(ids[i], (positions[i], 0, false));
@@ -6954,8 +7181,8 @@ public sealed class MeshPlaneSplitter
         {
             int id = ids[vertex];
             if (!candidates.TryGetValue(id, out var candidate) || candidate.Blocked) return;
-            float a = plane.GetDistanceToPoint(positions[first]);
-            float b = plane.GetDistanceToPoint(positions[second]);
+            float a = GetSourcePlaneDistance(first, positions, plane, cachedDistances, distanceCache);
+            float b = GetSourcePlaneDistance(second, positions, plane, cachedDistances, distanceCache);
             if (!candidate.Position.Equals(positions[vertex]) || Mathf.Abs(a) <= epsilon || Mathf.Abs(b) <= epsilon)
                 candidate.Blocked = true;
             else if ((a < 0f) != (b < 0f))
@@ -6968,7 +7195,7 @@ public sealed class MeshPlaneSplitter
     /// 通常分割のCap用に、共有辺で接続するSource Triangleの成分を求める。
     /// 頂点だけを共有する別Surfaceを同一領域としてWinding集計しない。
     /// </summary>
-    private static int[][] BuildSourceSurfaceComponents(
+    internal static int[][] BuildSourceSurfaceComponents(
         Mesh sourceMesh,
         int sourceSubMeshCount,
         IReadOnlyList<List<int>> cachedSourceTrianglesBySubMesh,
@@ -11097,6 +11324,24 @@ public sealed class MeshPlaneSplitter
                 triangles.Clear();
                 trianglesBySubMesh.Add(triangles);
             }
+        }
+
+        internal void ReserveVertexAttributeCapacity(int estimatedVertexCapacity)
+        {
+            if (vertices.Capacity < estimatedVertexCapacity) vertices.Capacity = estimatedVertexCapacity;
+            if (normals.Capacity < estimatedVertexCapacity) normals.Capacity = estimatedVertexCapacity;
+            if (uv.Capacity < estimatedVertexCapacity) uv.Capacity = estimatedVertexCapacity;
+            if (hasTangents && tangents.Capacity < estimatedVertexCapacity) tangents.Capacity = estimatedVertexCapacity;
+            if (storeConnectivityVertexIds && connectivityVertexIds.Capacity < estimatedVertexCapacity)
+                connectivityVertexIds.Capacity = estimatedVertexCapacity;
+        }
+
+        internal void ReserveAdditionalSurfaceIndices(int subMeshIndex, int additionalIndexCount)
+        {
+            // 境界修復済みIndexを維持したまま、保留分を含む必要容量だけ予約する。
+            var indices = trianglesBySubMesh[subMeshIndex];
+            int required = checked(indices.Count + additionalIndexCount);
+            if (indices.Capacity < required) indices.Capacity = required;
         }
 
         public void SetInitialSubMeshIndexCapacity(

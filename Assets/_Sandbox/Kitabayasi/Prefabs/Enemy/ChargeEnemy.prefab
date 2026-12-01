@@ -280,6 +280,8 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.4
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
+  skinnedConnectivityAsset: {fileID: 4900000, guid: 4c8b19edd84f4f46a51f3992b9b121e5, type: 3}
+  skinnedConnectivitySource: {fileID: 3418341358127110565, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &1733720320225840598

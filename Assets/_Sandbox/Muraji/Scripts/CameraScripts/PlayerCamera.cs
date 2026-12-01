@@ -45,6 +45,7 @@ public class PlayerCamera : MonoBehaviour
     [SerializeField] private bool debugAreaLimited;
 
     private Camera targetCamera;
+    private Rigidbody playerBody;
     private float normalOrthographicSize;
     private float diggingZoomVelocity;
     private bool wasDiggingForZoom;
@@ -130,6 +131,7 @@ public class PlayerCamera : MonoBehaviour
             chainsawAccelerator = playerController.GetComponentInChildren<ChainsawAccelerator>(true);
         }
 
+        playerBody = playerController.GetComponent<Rigidbody>();
         normalOrthographicSize = targetCamera.orthographicSize;
         smoothedFacingDirection =
             playerController.FacingDirection;
@@ -351,6 +353,32 @@ public class PlayerCamera : MonoBehaviour
     public bool UsesPlayer(SensorPlayerController controller)
     {
         return playerController == controller;
+    }
+
+    // 地形の面に沿って実際に移動している間だけ、連続する揺れの位置差分を返す。
+    internal bool TryGetDiggingShakeOffset(out Vector3 offset)
+    {
+        offset = Vector3.zero;
+        if (!isActiveAndEnabled || Time.timeScale <= 0f || cameraData == null ||
+            playerController == null || !playerController.isActiveAndEnabled ||
+            playerBody == null || playerBody.isKinematic || chainsawDigging == null ||
+            !chainsawDigging.IsMovementDigging || cameraData.diggingShakeMagnitude <= 0f ||
+            cameraData.diggingShakeFrequency <= 0f)
+        {
+            return false;
+        }
+
+        Vector3 normal = chainsawDigging.SurfaceNormal;
+        Vector3 tangent = new Vector3(normal.y, -normal.x, 0f).normalized;
+        // 地形へ押し付ける速度は除外し、壁に止められている間も揺れを出さない。
+        float travelSpeed = Mathf.Abs(Vector3.Dot(playerBody.linearVelocity, tangent));
+        if (travelSpeed <= Mathf.Max(0f, cameraData.diggingShakeMinSpeed)) return false;
+
+        float phase = Time.time * cameraData.diggingShakeFrequency;
+        float x = Mathf.Clamp01(Mathf.PerlinNoise(phase, 0.37f)) * 2f - 1f;
+        float y = Mathf.Clamp01(Mathf.PerlinNoise(0.73f, phase)) * 2f - 1f;
+        offset = new Vector3(x, y, 0f) * cameraData.diggingShakeMagnitude;
+        return true;
     }
 
     // 食い込み状態を優先し、それ以外は接地状態からSOの設定を選ぶ。

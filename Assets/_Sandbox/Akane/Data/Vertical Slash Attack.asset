@@ -16,7 +16,7 @@ MonoBehaviour:
   range: 8
   targetDistanceRatio: 0.3
   recoveryTime: 1
-  animatorState: 
+  animatorState: VerticalSlash
   noShieldAnimatorState: VerticalSlash_NoShield
   parameters:
     rid: 6889452243276005461

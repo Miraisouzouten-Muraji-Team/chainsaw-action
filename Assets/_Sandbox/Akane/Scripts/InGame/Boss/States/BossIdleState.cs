@@ -7,6 +7,7 @@ namespace Project.InGame.Boss
     {
         private readonly BossContext context;
         private float elapsedTime;
+        private bool hasShield;
 
         public BossStateType Type => BossStateType.Idle;
 
@@ -20,7 +21,8 @@ namespace Project.InGame.Boss
             elapsedTime = 0f;
 
             // 待機モーションを再生する。
-            context.Animation?.PlayIdle();
+            hasShield = context.Shield.IsActive;
+            context.Animation?.PlayIdle(hasShield);
 
             context.Shield.TryRestore();
         }
@@ -28,6 +30,12 @@ namespace Project.InGame.Boss
         public void Tick(float deltaTime)
         {
             context.Boss.FacePlayer(deltaTime);
+
+            if (hasShield != context.Shield.IsActive)
+            {
+                hasShield = context.Shield.IsActive;
+                context.Animation?.PlayIdle(hasShield);
+            }
 
             // 盾の再生成が完了するまで新しい行動を開始しない。
             if (context.Shield.IsRestoring)

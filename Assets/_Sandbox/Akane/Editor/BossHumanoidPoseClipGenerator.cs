@@ -13,7 +13,7 @@ namespace Project.InGame.Boss
     {
         private const float POSE_CLIP_DURATION = 1f;
 
-        private enum InterpolationMode
+        internal enum InterpolationMode
         {
             Linear,
             Smooth,
@@ -261,7 +261,8 @@ namespace Project.InGame.Boss
                     humanPoses,
                     times,
                     interpolation,
-                    loopTime);
+                    loopTime,
+                    frameRate);
 
                 path = AssetDatabase.GenerateUniqueAssetPath(path);
 
@@ -318,7 +319,8 @@ namespace Project.InGame.Boss
                         new[] { humanPoses[i], humanPoses[i] },
                         new[] { 0f, POSE_CLIP_DURATION },
                         InterpolationMode.Constant,
-                        false);
+                        false,
+                        frameRate);
 
                     string path =
                         $"{relativeFolder}/Pose_{poses[i].model.name}.anim";
@@ -455,11 +457,12 @@ namespace Project.InGame.Boss
         /// <summary>
         /// Humanoidの姿勢情報からAnimation Clipを生成する。
         /// </summary>
-        private AnimationClip BuildClip(
+        internal static AnimationClip BuildClip(
             HumanPose[] humanPoses,
             float[] times,
             InterpolationMode mode,
-            bool loop)
+            bool loop,
+            int frameRate)
         {
             var clip = new AnimationClip
             {
@@ -577,6 +580,19 @@ namespace Project.InGame.Boss
                     valueSelector(humanPoses[i]));
             }
 
+            if (mode == InterpolationMode.Linear && keys.Length > 2)
+            {
+                var distinctKeys = new List<Keyframe> { keys[0] };
+                for (int i = 1; i < keys.Length - 1; i++)
+                {
+                    // Endpoints preserve linear interpolation over constant spans.
+                    if (keys[i].value != keys[i - 1].value || keys[i].value != keys[i + 1].value)
+                        distinctKeys.Add(keys[i]);
+                }
+                distinctKeys.Add(keys[^1]);
+                keys = distinctKeys.ToArray();
+            }
+
             var curve = new AnimationCurve(keys);
 
             AnimationUtility.TangentMode tangentMode = mode switch
@@ -632,7 +648,7 @@ namespace Project.InGame.Boss
             string hand = $"{parts[0]}Hand.{parts[1]}";
 
             return parts.Length == 3
-                ? $"{hand} {parts[2]}"
+                ? $"{hand}.{parts[2]}"
                 : $"{hand}.{parts[2]} {parts[3]}";
         }
 

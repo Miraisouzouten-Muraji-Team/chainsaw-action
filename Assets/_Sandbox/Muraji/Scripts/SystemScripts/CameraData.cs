@@ -67,6 +67,19 @@ public class CameraData : ScriptableObject
     [Min(0f)]
     public float diggingZoomSmoothTime = 0.18f;
 
+    [Header("食い込み時のカメラシェイク")]
+    [Tooltip("食い込み中のカメラシェイク")]
+    [Min(0f)]
+    public float diggingShakeMagnitude = 0.1f;
+
+    [Tooltip("食い込み中のカメラシェイクの速度です。0なら揺れません。")]
+    [Min(0f)]
+    public float diggingShakeMinSpeed = 0.1f;
+
+    [Tooltip("食い込み中のカメラシェイクの周波数です。")]
+    [Min(0f)]
+    public float diggingShakeFrequency = 10f;
+
     [Header("旧カメラとの互換用")]
 
     [Tooltip("旧カメラ用の追加先読み距離です。今回の状態別カメラでは使いません。各オフセットのXで調整してください。")]

@@ -7,6 +7,7 @@ public class CameraShake_System : MonoBehaviour
     [Tooltip("揺らすカメラ、または揺れ専用の親・子オブジェクトです。未設定なら自身を使用します。複数カメラを重ねる場合は、それらが同じ揺れを共有できる構成で指定してください。")]
     [SerializeField] private Transform shakeTarget;
 
+    private PlayerCamera playerCamera;
     private float shakeEndTime;
     private float shakeMagnitude;
     private bool isShaking;
@@ -22,6 +23,11 @@ public class CameraShake_System : MonoBehaviour
         if (shakeTarget == null)
         {
             shakeTarget = transform;
+        }
+        playerCamera = GetComponent<PlayerCamera>();
+        if (playerCamera == null && shakeTarget != transform)
+        {
+            playerCamera = shakeTarget.GetComponentInParent<PlayerCamera>();
         }
     }
 
@@ -66,23 +72,32 @@ public class CameraShake_System : MonoBehaviour
     {
         RemoveAppliedOffset();
 
-        if (!isShaking || shakeTarget == null)
+        if (shakeTarget == null)
         {
             return;
         }
 
-        if (Time.unscaledTime >= shakeEndTime)
+        // 命中や衝突の揺れを優先し、終了後は食い込み移動の揺れへ戻る。
+        if (isShaking && Time.unscaledTime >= shakeEndTime)
         {
             isShaking = false;
+        }
+
+        Vector3 offset;
+        if (isShaking)
+        {
+            offset = new Vector3(
+                Random.Range(-1f, 1f) * shakeMagnitude,
+                Random.Range(-1f, 1f) * shakeMagnitude,
+                0f);
+        }
+        else if (playerCamera == null || !playerCamera.TryGetDiggingShakeOffset(out offset))
+        {
             return;
         }
 
         appliedTarget = shakeTarget;
-        appliedOffset = new Vector3(
-            Random.Range(-1f, 1f) * shakeMagnitude,
-            Random.Range(-1f, 1f) * shakeMagnitude,
-            0f);
-
+        appliedOffset = offset;
         lastWrittenLocalPosition = appliedTarget.localPosition + appliedOffset;
         appliedTarget.localPosition = lastWrittenLocalPosition;
     }

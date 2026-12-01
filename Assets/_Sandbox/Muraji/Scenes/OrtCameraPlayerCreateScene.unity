@@ -3377,7 +3377,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathEffect
   enemyHealth: {fileID: 895239201}
-  deathEffectPrefab: {fileID: 8542020770122436281, guid: c9648be6114d7b04bbea7d7eabc338c0, type: 3}
+  deathEffectPrefab: {fileID: 7891545978497103647, guid: 2dc259b4466e17244b429253aca00430, type: 3}
   effectLifetime: 5
 --- !u!114 &895239201 stripped
 MonoBehaviour:

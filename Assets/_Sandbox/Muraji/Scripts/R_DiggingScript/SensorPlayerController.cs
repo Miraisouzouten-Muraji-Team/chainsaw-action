@@ -3875,6 +3875,8 @@ public class SensorPlayerController : MonoBehaviour
 
         playerAnimator.EndSlash(false);
         ClearSlashState();
+        // 弱攻撃の出口を抜けた時点から、通常の食い込みが再開できるまで待つ。
+        chainsawDigging.BeginPreparationCooldown();
         if (!resumeDigging) return false;
 
         if (move != 0f)
@@ -3889,10 +3891,11 @@ public class SensorPlayerController : MonoBehaviour
         return started;
     }
 
-    // 予約した押下と長押しを確認し、通常食い込みへ移れるときだけ開始を許可する。
+    // 弱攻撃から食い込みへ直接遷移できるかを、Animatorにも共通で返す。
     private bool CanResumeDiggingAfterSlash()
     {
-        return (postAttackDiggingPressed || input.WedgieHeld) && chainsawDigging.CanResumeHeldDigging &&
+        return !chainsawDigging.IsPreparationCooldownEnabled &&
+            (postAttackDiggingPressed || input.WedgieHeld) && chainsawDigging.CanResumeHeldDigging &&
             wallTopTimeRemaining <= 0f && !ceilingJumpLaunchPending && ceilingJumpReleaseRemaining <= 0f;
     }
 

@@ -17,7 +17,7 @@ MonoBehaviour:
   fadeSeconds: 0.5
   pages:
   - illustration: {fileID: 21300000, guid: e2d646dd4bafdcf40af63e9b5809f21f, type: 3}
-    imageScale: 1
+    imageScale: 1.5
     animatorController: {fileID: 9100000, guid: a90d3f8dd72981f45b48d22a200cd712, type: 2}
     animatorArtworkPrefab: {fileID: 0}
     zoneExitAnimationSeconds: 0.5

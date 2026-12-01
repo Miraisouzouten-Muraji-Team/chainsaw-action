@@ -1480,6 +1480,10 @@ PrefabInstance:
       propertyPath: m_Layer
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: 'extraSubjects.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2088050162}
     - target: {fileID: 8401115230034182340, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_IsActive
       value: 1
@@ -1978,6 +1982,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: Impact_Frame
       objectReference: {fileID: 0}
+    - target: {fileID: 5685013346889036262, guid: 271240e9b4374164da9349346c0d44a5, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -2444,6 +2452,17 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 440873533}
   m_CullTransparentMesh: 1
+--- !u!114 &461044797 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 169322074}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d98f721eada442bdb5b597fea240150c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactDisplay
 --- !u!1001 &490561508
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -4389,17 +4408,6 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0, y: 0}
---- !u!114 &1941909908 stripped
-MonoBehaviour:
-  m_CorrespondingSourceObject: {fileID: 2447026377351586719, guid: 271240e9b4374164da9349346c0d44a5, type: 3}
-  m_PrefabInstance: {fileID: 277612941}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 0}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d98f721eada442bdb5b597fea240150c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactDisplay
 --- !u!1001 &1946453708
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -4600,7 +4608,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
   area: {fileID: 2088050163}
-  display: {fileID: 1941909908}
+  display: {fileID: 461044797}
   requiredKills: 0
 --- !u!4 &2144596524 stripped
 Transform:

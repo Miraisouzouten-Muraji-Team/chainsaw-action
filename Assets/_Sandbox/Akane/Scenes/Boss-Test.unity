@@ -109265,9 +109265,21 @@ PrefabInstance:
       propertyPath: m_IsActive
       value: 1
       objectReference: {fileID: 0}
+    - target: {fileID: 3034253172668978970, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 0.49999994
+      objectReference: {fileID: 0}
+    - target: {fileID: 3034253172668978970, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: -0.86602545
+      objectReference: {fileID: 0}
+    - target: {fileID: 3034253172668978970, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: -120
+      objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 18.14854
+      value: 10.97
       objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.y
@@ -109303,6 +109315,18 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6782087816728029505, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6782087816728029505, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6782087816728029505, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 7515041312882503335, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
@@ -206731,13 +206755,15 @@ PlayableDirector:
   m_GameObject: {fileID: 1726324513}
   m_Enabled: 1
   serializedVersion: 3
-  m_PlayableAsset: {fileID: 11400000, guid: 0f4c9d558eda6304f86e666373d8e88e, type: 2}
+  m_PlayableAsset: {fileID: 11400000, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
   m_InitialState: 1
   m_WrapMode: 0
   m_DirectorUpdateMode: 1
   m_InitialTime: 0
   m_SceneBindings:
   - key: {fileID: 3278523437806553366, guid: 0f4c9d558eda6304f86e666373d8e88e, type: 2}
+    value: {fileID: 991414195}
+  - key: {fileID: 2448224172008693883, guid: a0873a89befe16c4c8382f54ead4b9c9, type: 2}
     value: {fileID: 991414195}
   m_ExposedReferences:
     m_References: []

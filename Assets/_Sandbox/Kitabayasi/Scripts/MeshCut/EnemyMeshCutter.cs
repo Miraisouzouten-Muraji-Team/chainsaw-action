@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 
 /// <summary>
@@ -16,27 +15,6 @@ using UnityEngine;
 /// </remarks>
 public sealed class EnemyMeshCutter : MonoBehaviour
 {
-    private static readonly ProfilerMarker tryCutProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Normal.Cutter.Total");
-
-
-
-
-
-
-
-    private static readonly ProfilerMarker acquireSourceMeshProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.AcquireSourceMesh");
-    private static readonly ProfilerMarker convertTrajectoryProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConvertTrajectory");
-    private static readonly ProfilerMarker configurePieceObjectsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConfigurePieceObjects");
-    private static readonly ProfilerMarker acquirePieceObjectProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.AcquirePieceObject");
-    private static readonly ProfilerMarker configurePieceObjectProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConfigurePieceObject");
-    private static readonly ProfilerMarker releaseSourceMeshProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ReleaseSourceMesh");
 
     [Header("切断対象")]
 
@@ -279,7 +257,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     public bool TryCut(ChainsawAttackTrajectory trajectory, bool forceSinglePiecePerSide)
     {
         bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
-        using (tryCutProfilerMarker.Auto())
         {
         if (ShouldRunDiagnostics)
         {
@@ -369,7 +346,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             List<Vector3> localTipPositions;
             List<Vector3> localRootPositions;
-            using (convertTrajectoryProfilerMarker.Auto())
             {
             ConvertTrajectoryToSourceMeshLocalSpace(
                 trajectory,
@@ -477,7 +453,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             int pieceCount =
                 finalPieceMeshes.Count;
 
-            using (configurePieceObjectsProfilerMarker.Auto())
             {
             for (int pieceIndex = 0;
                  pieceIndex < pieceCount;
@@ -528,7 +503,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         {
             if (destroySourceMeshAfterCut)
             {
-                using (releaseSourceMeshProfilerMarker.Auto())
                 {
                     DestroyRuntimeMesh(sourceMesh);
                 }
@@ -728,7 +702,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         out bool destroySourceMeshAfterCut,
         out string failureReason)
     {
-        using var acquireSourceMeshScope = acquireSourceMeshProfilerMarker.Auto();
         sourceMesh = null;
         sourceRenderer = null;
         sourceMeshLocalToWorldMatrix = Matrix4x4.identity;
@@ -974,7 +947,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private GameObject GetOrCreatePieceObject(
         int pieceIndex)
     {
-        using var acquirePieceObjectScope = acquirePieceObjectProfilerMarker.Auto();
         if (pieceIndex < preGeneratedPieceObjects.Count)
         {
             GameObject preGeneratedPieceObject =
@@ -1048,7 +1020,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Material[] materials,
         Renderer sourceRenderer)
     {
-        using var configurePieceObjectScope = configurePieceObjectProfilerMarker.Auto();
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
 

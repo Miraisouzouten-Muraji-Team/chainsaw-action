@@ -3,7 +3,6 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
-using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -16,146 +15,11 @@ using UnityEngine.Rendering;
 /// </remarks>
 public sealed class MeshPlaneSplitter
 {
-    private static readonly ProfilerMarker prepareCutBoundaryProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareCutBoundary");
-    private static readonly ProfilerMarker prepareAndValidateCapProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareAndValidateCap");
-    private static readonly ProfilerMarker generatePieceDataProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.GeneratePieceData");
-    private static readonly ProfilerMarker validateFinalPiecesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.ValidateFinalPieces");
 
     private (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
         bool FinalMeshGenerationStarted, int DeferredSourceTriangles) normalSplitProgress;
     internal (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
         bool FinalMeshGenerationStarted, int DeferredSourceTriangles) LastNormalSplitProgress => normalSplitProgress;
-
-    private static readonly ProfilerMarker splitTotalProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.Total");
-
-        private static readonly ProfilerMarker splitGeometryProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.ProcessTriangles");
-
-        private static readonly ProfilerMarker buildBoundaryLoopsProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildBoundaryLoops");
-
-        private static readonly ProfilerMarker addCutSurfaceCapsProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildCutSurfaceCaps");
-
-
-        private static readonly ProfilerMarker buildFinalMeshProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildFinalMesh");
-
-        private static readonly ProfilerMarker createPieceMeshBuildersProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.SplitPlane.CreatePieceMeshBuilders");
-
-    // CreatePieceMeshBuildersの内訳。Acquisitionの子にCtor/Prepareの区間を配置する。
-    private static readonly ProfilerMarker acquireNewBuilderProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Acquire.New");
-    private static readonly ProfilerMarker acquireReuseBuilderProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Acquire.Reuse");
-    private static readonly ProfilerMarker createPositionsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.Positions");
-    private static readonly ProfilerMarker createNormalsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.Normals");
-    private static readonly ProfilerMarker createUvProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.UV");
-    private static readonly ProfilerMarker createTangentsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.Tangents");
-    private static readonly ProfilerMarker createConnectivityProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.Connectivity");
-    private static readonly ProfilerMarker createSourceIndexMapProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.SourceIndexMap");
-    private static readonly ProfilerMarker createSubMeshBuffersProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Create.SubMeshBuffers");
-    private static readonly ProfilerMarker growPositionsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowPositions");
-    private static readonly ProfilerMarker growNormalsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowNormals");
-    private static readonly ProfilerMarker growUvProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowUV");
-    private static readonly ProfilerMarker growTangentsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowTangents");
-    private static readonly ProfilerMarker growConnectivityProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowConnectivity");
-    private static readonly ProfilerMarker growSourceIndexMapProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.GrowSourceIndexMap");
-    private static readonly ProfilerMarker resetSubMeshesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.Prepare.ResetSubMeshes");
-    private static readonly ProfilerMarker createTriangleAreaListsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.CacheTriangleAreas.CreateLists");
-
-
-
-
-
-
-
-
-
-
-
-
-
-    // 各マーカーは1つの分割試行またはまとまった工程を計測する。
-    // Triangle/Edgeごとにサンプルを作ると計測負荷が大きいため、ホットループ内部には置かない。
-    private static readonly ProfilerMarker acquireTargetSourceProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.Source.AcquireMeshData");
-    private static readonly ProfilerMarker readSourceAttributesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.ReadSourceAttributes");
-    private static readonly ProfilerMarker fanBoundarySegmentsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildPlaneTouchingFanBoundary");
-    private static readonly ProfilerMarker validateCutBoundaryProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.ValidateCutBoundary");
-    private static readonly ProfilerMarker buildSingleSideMeshesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.BuildSingleSideMeshes");
-
-    private static readonly ProfilerMarker prepareSourceVerticesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.PrepareSourceVertices");
-    private static readonly ProfilerMarker processTriangleLoopProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.TriangleLoop");
-    private static readonly ProfilerMarker triangleIndexReservationProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.TriangleLoop.ReserveOutputIndices");
-    private static readonly ProfilerMarker outputVertexGrowthProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.GrowVertexAttributes");
-    private static readonly ProfilerMarker outputIndexGrowthProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.GrowTriangleIndices");
-    private static readonly ProfilerMarker triangleAreaGrowthProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.GrowTriangleAreas");
-    private static readonly ProfilerMarker cutSegmentGrowthProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.TriangleLoop.GrowCutSegments");
-    private static readonly ProfilerMarker warmupTriangleBuffersProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.WarmupTriangleBuffers");
-    private static readonly ProfilerMarker buildBoundaryGraphProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Boundary.BuildGraph");
-    private static readonly ProfilerMarker traceBoundaryComponentsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Boundary.TraceComponents");
-    private static readonly ProfilerMarker prepareCapLoopProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.PrepareLoop");
-    private static readonly ProfilerMarker validateCapPolygonProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ValidatePolygon");
-    private static readonly ProfilerMarker repairBoundaryFoldProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.RepairBoundaryFold");
-    private static readonly ProfilerMarker validateBoundaryFoldProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ValidateBoundaryFold");
-    private static readonly ProfilerMarker assignCapHierarchyProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.AssignLoopHierarchy");
-    private static readonly ProfilerMarker sourceComponentsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.BuildSourceComponents");
-    private static readonly ProfilerMarker boundarySheetsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.BuildLocalSheets");
-    private static readonly ProfilerMarker mergeCapHoleProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.MergeHole");
-    private static readonly ProfilerMarker searchCapBridgeProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.MergeHole.SearchBridge");
-    private static readonly ProfilerMarker rebuildCapPolygonProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.MergeHole.RebuildPolygon");
-    private static readonly ProfilerMarker triangulateCapProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.EarClipping");
-    private static readonly ProfilerMarker findCapEarProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.EarClipping.FindEar");
-    private static readonly ProfilerMarker removeCapEarVertexProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.EarClipping.RemoveVertex");
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
     // Profiling Coreパッケージへの依存を避け、同一Cap生成試行内の回数を集計する。
@@ -426,7 +290,6 @@ public sealed class MeshPlaneSplitter
 
     internal static void FlushTargetCountBuilderDiagnostics()
     {
-        // 8分割全体のProfilerMarkerを抜けてからログを構築する。
         // Count/Capacityの合計はBuilder取得1回ごとの値。同じBuilderの再取得は別件として数える。
         targetCountBuilderDiagnosticsEnabled = false;
         captureCreatePieceBuilders = false;
@@ -887,18 +750,6 @@ public sealed class MeshPlaneSplitter
     }
 #endif
 
-    private static readonly ProfilerMarker emitCapTrianglesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.EmitTriangles");
-    private static readonly ProfilerMarker overlapCapBoundaryProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.CheckOpenBoundaryOverlap");
-    private static readonly ProfilerMarker simplifyCapLoopProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.RemoveRedundantPoints");
-    private static readonly ProfilerMarker cacheTriangleAreasProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.CacheTriangleAreas");
-    private static readonly ProfilerMarker calculateSurfaceAreasProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.SplitPlane.Builder.CalculateSurfaceArea");
-
-
     private const float GEOMETRY_EPSILON_RATIO = 0.00001f;
     private const float MIN_GEOMETRY_EPSILON = 0.000001f;
     private const int MAX_BOUNDARY_FOLD_REPAIRS = 8;
@@ -1081,7 +932,6 @@ public sealed class MeshPlaneSplitter
         out PieceMeshBuilder sourcePiece,
         out string failureReason)
     {
-        using var tryAcquireTargetCountSourceProfileScope = acquireTargetSourceProfilerMarker.Auto();
         sourcePiece = null;
         if (sourceMesh == null || sourceMesh.vertexCount == 0 ||
             sourceMesh.subMeshCount == 0)
@@ -1193,7 +1043,6 @@ public sealed class MeshPlaneSplitter
         try
         {
             bool succeeded;
-            using (splitTotalProfilerMarker.Auto())
             {
                 succeeded = TrySplitMesh(
                     null,
@@ -1430,7 +1279,6 @@ public sealed class MeshPlaneSplitter
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false)
     {
-        using (splitTotalProfilerMarker.Auto())
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
@@ -1682,7 +1530,6 @@ public sealed class MeshPlaneSplitter
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false)
     {
-        using (splitGeometryProfilerMarker.Auto())
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
@@ -1767,7 +1614,6 @@ public sealed class MeshPlaneSplitter
                     sourceTangentListPool, sourceVertices.Count);
 
                 // 通常攻撃の取得経路は変更しない。
-                using (readSourceAttributesProfilerMarker.Auto())
                 {
                     sourceMesh.GetNormals(sourceNormalBuffer);
                     sourceMesh.GetUVs(0, sourceUvBuffer);
@@ -1882,8 +1728,6 @@ public sealed class MeshPlaneSplitter
         }
 
         {
-                using var prepareBoundaryScope = deferUncutTriangles
-                    ? prepareCutBoundaryProfilerMarker.Auto() : (ProfilerMarker.AutoScope?)null;
                 sourceVertexDataByIndex =
                     AcquireSourceVertexDataBuffer(
                         sourceVertices.Count,
@@ -1922,7 +1766,6 @@ public sealed class MeshPlaneSplitter
                     Array.Clear(deferredTriangleCounts, 0, originalSubMeshCount * 2);
                 }
 
-                using (prepareSourceVerticesProfilerMarker.Auto())
                 {
                 for (int sourceVertexIndex = 0;
                      sourceVertexIndex < sourceVertices.Count;
@@ -2003,7 +1846,6 @@ public sealed class MeshPlaneSplitter
 
             if (splitConnectedComponents && !deferUncutTriangles)
                 normalSplitProgress.PieceGenerationStarted = true;
-            using (createPieceMeshBuildersProfilerMarker.Auto())
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 // 通常分割やTargetCountのSource取得を集計から除外する。
@@ -2078,7 +1920,6 @@ public sealed class MeshPlaneSplitter
 #endif
             }
 
-            using (processTriangleLoopProfilerMarker.Auto())
             {
             // 通常分割ではCutSegmentが保持する短い境界辺をSurface側にも残す。
             float clippedVertexMergeEpsilon = splitConnectedComponents ? 0f : geometryEpsilon;
@@ -2140,7 +1981,6 @@ public sealed class MeshPlaneSplitter
                         sourceTriangleIndices.Count);
 
                 if (!deferUncutTriangles)
-                using (triangleIndexReservationProfilerMarker.Auto())
                 {
                 firstBuilder.SetInitialSubMeshIndexCapacity(
                     subMeshIndex,
@@ -2509,7 +2349,7 @@ public sealed class MeshPlaneSplitter
                                     indexB,
                                     indexC);
 
-                            AddWithGrowthMarker(cutSegments, cutSegment, cutSegmentGrowthProfilerMarker
+                            AddWithGrowthTracking(cutSegments, cutSegment
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                                 , recordThisTriangleLoop ? this : null, LOOP_SEGMENT
 #endif
@@ -2546,7 +2386,6 @@ public sealed class MeshPlaneSplitter
         // この追加Topology走査は、平面上の辺を境界候補として扱う場合だけ実行する。
         if (enablePlaneTouchingVertexFanHandling)
         {
-            using var fanBoundaryScope = fanBoundarySegmentsProfilerMarker.Auto();
             if (!TryAddPlaneTouchingVertexFanBoundarySegments(
                     sourceMesh,
                     sourceVertices,
@@ -2595,7 +2434,6 @@ public sealed class MeshPlaneSplitter
         // 通常攻撃ではCut Range検証をここで差し込み、従来と同じくCap生成前に失敗させる。
         if (cutBoundaryValidator != null)
         {
-            using var validateCutBoundaryScope = validateCutBoundaryProfilerMarker.Auto();
             var cutBoundaryPoints =
                 new List<Vector3>(cutSegments.Count * 2);
 
@@ -2624,7 +2462,6 @@ public sealed class MeshPlaneSplitter
         if (splitConnectedComponents)
         {
             // 通常分割は最初のPlane候補からCDTを使用する。事前分割は旧経路を維持する。
-            using (addCutSurfaceCapsProfilerMarker.Auto())
             {
                 normalSplitProgress.CapAttempted = true;
                 // SourceのSurface所属は同じ姿勢・TopologyならPlane候補に依存しない。
@@ -2636,7 +2473,6 @@ public sealed class MeshPlaneSplitter
                 CreatePlaneBasis(cutPlane.normal, out Vector3 axisU, out Vector3 axisV);
                 firstBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
                 secondBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
-                using var prepareCapScope = prepareAndValidateCapProfilerMarker.Auto();
                 if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
                         firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                         geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
@@ -2729,11 +2565,9 @@ public sealed class MeshPlaneSplitter
         if (deferUncutTriangles)
         {
             normalSplitProgress.PieceGenerationStarted = true;
-            using (generatePieceDataProfilerMarker.Auto())
             {
                 firstBuilder.ReserveVertexAttributeCapacity(firstEstimatedVertexCapacity);
                 secondBuilder.ReserveVertexAttributeCapacity(secondEstimatedVertexCapacity);
-                using (triangleIndexReservationProfilerMarker.Auto())
                 {
                     for (int sub = 0; sub < originalSubMeshCount; sub++)
                     {
@@ -2741,7 +2575,6 @@ public sealed class MeshPlaneSplitter
                         secondBuilder.ReserveAdditionalSurfaceIndices(sub, checked(deferredTriangleCounts[sub * 2 + 1] * 3));
                     }
                 }
-                using var triangleLoopScope = processTriangleLoopProfilerMarker.Auto();
                 // 局所Builderに適用済みのCDT/境界修復をそのまま最終Pieceへ引き継ぐ。
                 // 保留Triangleは元Indexと確定した側だけを参照し、交差点・分類・属性補間は再計算しない。
                 int cursor = 0;
@@ -2763,7 +2596,6 @@ public sealed class MeshPlaneSplitter
             sourceVertexDataByIndex = null;
             if (!capFastPathSucceeded)
             {
-                using var validation = validateFinalPiecesProfilerMarker.Auto();
                 if (!CutPieceBoundaryUpdater.ValidateFinalPieces(firstBuilder, secondBuilder,
                         validatedCapGraphs, cutSurfaceSubMeshIndex))
                 {
@@ -2786,7 +2618,6 @@ public sealed class MeshPlaneSplitter
         }
         if (splitConnectedComponents && keepCutSidesAsSinglePieces)
         {
-            using var buildSingleSideMeshesScope = buildSingleSideMeshesProfilerMarker.Auto();
             // 既存の切断境界・Cap生成・Builder Poolを維持したまま、
             // 非連結部分だけは独立Piece化せず同じ側のMeshへ含める。
             Mesh positiveSideMesh =
@@ -3131,9 +2962,9 @@ public sealed class MeshPlaneSplitter
         return list;
     }
 
-    // サンプルは容量拡張時だけ作る。List.Add自体の挙動と容量拡張方式は変えない。
-    private static bool AddWithGrowthMarker<T>(
-        List<T> list, T value, ProfilerMarker marker
+    // 容量拡張の有無を返し、診断用の拡張回数集計に利用する。
+    private static bool AddWithGrowthTracking<T>(
+        List<T> list, T value
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         , MeshPlaneSplitter diagnosticOwner = null, int bufferKind = 0,
         int diagnosticBuilderId = 0
@@ -3145,10 +2976,7 @@ public sealed class MeshPlaneSplitter
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             int capacityBefore = list.Capacity;
 #endif
-            using (marker.Auto())
-            {
-                list.Add(value);
-            }
+            list.Add(value);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (diagnosticOwner != null)
             {
@@ -3178,7 +3006,6 @@ public sealed class MeshPlaneSplitter
 
     private static void WarmupPieceMeshBuilderPool()
     {
-        using var warmupSample = warmupTriangleBuffersProfilerMarker.Auto();
         // 通常のPlane分割に必要な正側・負側のBuilderと三角形Index領域を用意する。
         // Editorの反復分割では同じPoolから借り、不足する分を必要時に追加する。
         const int warmupSubMeshCount = 2;
@@ -3213,7 +3040,6 @@ public sealed class MeshPlaneSplitter
         if (pieceMeshBuilderPool.Count == 0)
         {
             // 同時使用中のBuilderは再利用しない。Poolを使い切った場合だけ追加生成する。
-            using (acquireNewBuilderProfilerMarker.Auto())
             {
                 PieceMeshBuilder newBuilder = new PieceMeshBuilder(
                     subMeshCount,
@@ -3313,7 +3139,6 @@ public sealed class MeshPlaneSplitter
             int tangentCapacityBefore = builder.Tangents.Capacity;
             int indexMapLengthBefore = builder.SourceIndexMapLength;
 #endif
-            using (acquireReuseBuilderProfilerMarker.Auto())
             {
                 builder.PrepareForUse(
                     subMeshCount,
@@ -4711,7 +4536,6 @@ public sealed class MeshPlaneSplitter
         out int ambiguousBoundaryComponentCount,
         out string failureReason)
     {
-        using (buildBoundaryLoopsProfilerMarker.Auto())
         {
         float sourceSplitVertexMatchEpsilon =
             geometryEpsilon *
@@ -4750,7 +4574,6 @@ public sealed class MeshPlaneSplitter
         Dictionary<Vector3Int, int> spatialNodeHeads = null;
         Vector3 spatialLookupOrigin = Vector3.zero;
 
-        using (buildBoundaryGraphProfilerMarker.Auto())
         {
         try
         {
@@ -4914,7 +4737,6 @@ public sealed class MeshPlaneSplitter
         var componentNodes = new List<int>();
         var visitedLoopEdges = new HashSet<long>();
 
-        using (traceBoundaryComponentsProfilerMarker.Auto())
         {
         for (int startNodeIndex = 0;
              startNodeIndex < nodes.Count;
@@ -6545,7 +6367,6 @@ public sealed class MeshPlaneSplitter
         try
         {
 #endif
-        using (addCutSurfaceCapsProfilerMarker.Auto())
         {
         generatedCapRegionCount = 0;
         skippedCapRegionCount = 0;
@@ -6979,7 +6800,6 @@ public sealed class MeshPlaneSplitter
 
             int generatedTriangleCount = 0;
             int omittedTriangleCount = 0;
-            using (emitCapTrianglesProfilerMarker.Auto())
             {
             for (int triangleIndex = 0;
                  triangleIndex < triangleIndices.Count;
@@ -7201,7 +7021,6 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<List<int>> cachedSourceTrianglesBySubMesh,
         IReadOnlyList<int> sourceConnectivityVertexIds)
     {
-        using var profileScope = sourceComponentsProfilerMarker.Auto();
         var components = new int[sourceSubMeshCount][];
         int triangleCount = 0;
         for (int sub = 0; sub < sourceSubMeshCount; sub++)
@@ -7280,7 +7099,6 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<CutSegment> cutSegments,
         out Dictionary<long, int> originalEdgeIncidenceCounts)
     {
-        using var buildSourceVertexComponentsProfileScope = sourceComponentsProfilerMarker.Auto();
         int vertexCount = sourceVertices.Count;
         var parents = new int[vertexCount];
         var componentSizes = new int[vertexCount];
@@ -7538,7 +7356,6 @@ public sealed class MeshPlaneSplitter
         float sourceVertexMatchEpsilon,
         out int ambiguousCrossingEdgeCount)
     {
-        using var buildCutBoundaryLocalSheetIdsProfileScope = boundarySheetsProfilerMarker.Auto();
         int[] parents = new int[cutSegments.Count];
         int[] componentSizes = new int[cutSegments.Count];
         bool[] ambiguousSegments = new bool[cutSegments.Count];
@@ -7762,7 +7579,6 @@ public sealed class MeshPlaneSplitter
     {
         if (projectedUncappedBoundaryEdges.Count == 0)
         {
-        using var boundaryOverlapSample = overlapCapBoundaryProfilerMarker.Auto();
             return false;
         }
 
@@ -7919,7 +7735,6 @@ public sealed class MeshPlaneSplitter
         out string failureReason,
         out (int First, int Second) crossing)
     {
-        using var tryPrepareBoundaryLoopProfileScope = prepareCapLoopProfilerMarker.Auto();
         preparedLoop = null;
         failureReason = null;
         crossing = (-1, -1);
@@ -8017,7 +7832,6 @@ public sealed class MeshPlaneSplitter
         out PreparedBoundaryLoop preparedLoop,
         out string failureReason)
     {
-        using var repairScope = repairBoundaryFoldProfilerMarker.Auto();
         var positions = new List<Vector3>(sourcePositions);
         var ids = new List<int>(sourceIdsByLoop[loopIndex]);
         var projected = new List<Vector2>(positions.Count);
@@ -8503,7 +8317,6 @@ public sealed class MeshPlaneSplitter
         bool enableDiagnostics,
         out string failureReason)
     {
-        using var validateScope = validateBoundaryFoldProfilerMarker.Auto();
         var edges = new Dictionary<long, (Vector3 Low, Vector3 High)>();
         int repairedOuters = 0, repairedHoles = 0;
         foreach (PreparedBoundaryLoop loop in loops)
@@ -8552,7 +8365,6 @@ public sealed class MeshPlaneSplitter
         out string failureReason,
         out (int First, int Second) crossing)
     {
-        using var isSimpleClosedBoundaryPolygonProfileScope = validateCapPolygonProfilerMarker.Auto();
         failureReason = null;
         crossing = (-1, -1);
         if (polygon.Count < 3)
@@ -8660,7 +8472,6 @@ public sealed class MeshPlaneSplitter
         List<int> connectivityVertexIds,
         float geometryEpsilon)
     {
-        using var removeRedundantLoopPointsSample = simplifyCapLoopProfilerMarker.Auto();
         if (positions.Count < 3)
         {
             return;
@@ -8767,7 +8578,6 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> sourceComponentByLoop,
         out string failureReason)
     {
-        using var tryAssignLoopHierarchyProfileScope = assignCapHierarchyProfilerMarker.Auto();
         float areaEpsilon =
             geometryEpsilon * geometryEpsilon;
 
@@ -8969,7 +8779,6 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<PreparedBoundaryLoop> siblingHoles,
         out string failureReason)
     {
-        using var tryMergeHoleIntoPolygonProfileScope = mergeCapHoleProfilerMarker.Auto();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         int inputPolygonVertexCount = polygonProjectedPoints.Count;
         int visibilityCheckCount = 0;
@@ -8988,7 +8797,6 @@ public sealed class MeshPlaneSplitter
         float bestSqrDistance =
             float.PositiveInfinity;
 
-        using (searchCapBridgeProfilerMarker.Auto())
         {
             for (int candidateIndex = 0;
                  candidateIndex < polygonProjectedPoints.Count;
@@ -9050,7 +8858,6 @@ public sealed class MeshPlaneSplitter
             return false;
         }
 
-        using (rebuildCapPolygonProfilerMarker.Auto())
         {
             var mergedPositions =
                 new List<Vector3>(
@@ -9505,7 +9312,6 @@ public sealed class MeshPlaneSplitter
         bool enableDiagnostics,
         out List<int> triangleIndices)
     {
-        using var tryTriangulateEarClippingProfileScope = triangulateCapProfilerMarker.Auto();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         int testedEarCandidateCount = 0;
         int pointInsideTriangleTestCount = 0;
@@ -9549,7 +9355,6 @@ public sealed class MeshPlaneSplitter
         int maximumIterations =
             polygon.Count * polygon.Count;
 
-        using (findCapEarProfilerMarker.Auto())
         {
             while (remainingIndices.Count > 3)
             {
@@ -9738,7 +9543,6 @@ public sealed class MeshPlaneSplitter
                     triangleIndices.Add(
                         nextIndex);
 
-                    using (removeCapEarVertexProfilerMarker.Auto())
                     {
                         remainingIndices.RemoveAt(i);
                     }
@@ -10230,7 +10034,6 @@ public sealed class MeshPlaneSplitter
 
     private static void FlushCapDiagnostics()
     {
-        // ログ生成はBuildCutSurfaceCapsマーカー外で行い、CPU測定への影響を抑える。
         if (mergeHoleVisibilityChecksCounter != 0 ||
             earClippingCandidatesCounter != 0 ||
             mergeHoleInputVerticesCounter != 0 ||
@@ -11024,28 +10827,22 @@ public sealed class MeshPlaneSplitter
             DiagnosticBuilderId = ++nextDiagnosticBuilderId;
 #endif
 
-            using (createPositionsProfilerMarker.Auto())
             {
                 vertices = new List<Vector3>(estimatedVertexCapacity);
             }
-            using (createNormalsProfilerMarker.Auto())
             {
                 normals = new List<Vector3>(estimatedVertexCapacity);
             }
-            using (createUvProfilerMarker.Auto())
             {
                 uv = new List<Vector2>(estimatedVertexCapacity);
             }
-            using (createTangentsProfilerMarker.Auto())
             {
                 tangents = new List<Vector4>(hasTangents ? estimatedVertexCapacity : 0);
             }
-            using (createConnectivityProfilerMarker.Auto())
             {
                 connectivityVertexIds = new List<int>(
                     storeConnectivityVertexIds ? estimatedVertexCapacity : 0);
             }
-            using (createSourceIndexMapProfilerMarker.Auto())
             {
                 outputVertexIndexBySourceVertexIndex = new int[sourceVertexCount];
             }
@@ -11055,7 +10852,6 @@ public sealed class MeshPlaneSplitter
                 newSourceIndexMapCount++;
             }
 #endif
-            using (createSubMeshBuffersProfilerMarker.Auto())
             {
                 trianglesBySubMesh = new List<List<int>>(subMeshCount);
                 spareTrianglesBySubMesh =
@@ -11096,7 +10892,6 @@ public sealed class MeshPlaneSplitter
 
             if (vertices.Capacity < estimatedVertexCapacity)
             {
-                using (growPositionsProfilerMarker.Auto())
                 {
                     vertices.Capacity = estimatedVertexCapacity;
                 }
@@ -11110,7 +10905,6 @@ public sealed class MeshPlaneSplitter
 
             if (normals.Capacity < estimatedVertexCapacity)
             {
-                using (growNormalsProfilerMarker.Auto())
                 {
                     normals.Capacity = estimatedVertexCapacity;
                 }
@@ -11124,7 +10918,6 @@ public sealed class MeshPlaneSplitter
 
             if (uv.Capacity < estimatedVertexCapacity)
             {
-                using (growUvProfilerMarker.Auto())
                 {
                     uv.Capacity = estimatedVertexCapacity;
                 }
@@ -11139,7 +10932,6 @@ public sealed class MeshPlaneSplitter
             if (useTangents &&
                 tangents.Capacity < estimatedVertexCapacity)
             {
-                using (growTangentsProfilerMarker.Auto())
                 {
                     tangents.Capacity = estimatedVertexCapacity;
                 }
@@ -11154,7 +10946,6 @@ public sealed class MeshPlaneSplitter
             if (storeConnectivityVertexIds &&
                 connectivityVertexIds.Capacity < estimatedVertexCapacity)
             {
-                using (growConnectivityProfilerMarker.Auto())
                 {
                     connectivityVertexIds.Capacity = estimatedVertexCapacity;
                 }
@@ -11169,7 +10960,6 @@ public sealed class MeshPlaneSplitter
             if (outputVertexIndexBySourceVertexIndex.Length < sourceVertexCount)
             {
                 // 旧内容は引き継ぐ必要がないため、Array.Resizeによるコピーは行わない。
-                using (growSourceIndexMapProfilerMarker.Auto())
                 {
                     outputVertexIndexBySourceVertexIndex =
                         new int[sourceVertexCount];
@@ -11190,7 +10980,6 @@ public sealed class MeshPlaneSplitter
                     sourceVertexCount);
             }
 
-            using (resetSubMeshesProfilerMarker.Auto())
             {
                 ResetSubMeshTriangleLists(subMeshCount);
             }
@@ -11215,10 +11004,8 @@ public sealed class MeshPlaneSplitter
                  subMeshIndex < trianglesBySubMesh.Count;
                  subMeshIndex++)
             {
-            using var cacheTriangleAreasSample = MeshPlaneSplitter.cacheTriangleAreasProfilerMarker.Auto();
                 if (triangleDoubleAreasBySubMesh.Count <= subMeshIndex)
                 {
-                    using (createTriangleAreaListsProfilerMarker.Auto())
                     {
                         triangleDoubleAreasBySubMesh.Add(new List<float>());
                     }
@@ -11769,17 +11556,17 @@ public sealed class MeshPlaneSplitter
                 thirdIndex =
                     AddVertex(third);
 
-                bool firstIndexGrew = AddWithGrowthMarker(trianglesBySubMesh[subMeshIndex], firstIndex, outputIndexGrowthProfilerMarker
+                bool firstIndexGrew = AddWithGrowthTracking(trianglesBySubMesh[subMeshIndex], firstIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_INDEX, DiagnosticBuilderId
 #endif
                     );
-                bool secondIndexGrew = AddWithGrowthMarker(trianglesBySubMesh[subMeshIndex], secondIndex, outputIndexGrowthProfilerMarker
+                bool secondIndexGrew = AddWithGrowthTracking(trianglesBySubMesh[subMeshIndex], secondIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_INDEX, DiagnosticBuilderId
 #endif
                     );
-                bool thirdIndexGrew = AddWithGrowthMarker(trianglesBySubMesh[subMeshIndex], thirdIndex, outputIndexGrowthProfilerMarker
+                bool thirdIndexGrew = AddWithGrowthTracking(trianglesBySubMesh[subMeshIndex], thirdIndex
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_INDEX, DiagnosticBuilderId
 #endif
@@ -11798,10 +11585,10 @@ public sealed class MeshPlaneSplitter
 
             if (cacheTriangleAreas)
             {
-                bool areaGrew = AddWithGrowthMarker(triangleDoubleAreasBySubMesh[subMeshIndex],
+                bool areaGrew = AddWithGrowthTracking(triangleDoubleAreasBySubMesh[subMeshIndex],
                     Vector3.Cross(
                         second.Position - first.Position,
-                        third.Position - first.Position).magnitude, triangleAreaGrowthProfilerMarker
+                        third.Position - first.Position).magnitude
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_AREA, DiagnosticBuilderId
 #endif
@@ -11825,7 +11612,6 @@ public sealed class MeshPlaneSplitter
             float totalArea = 0f;
             for (int subMeshIndex = 0; subMeshIndex < trianglesBySubMesh.Count; subMeshIndex++)
             {
-            using var calculateSurfaceAreaSample = MeshPlaneSplitter.calculateSurfaceAreasProfilerMarker.Auto();
                 if (cacheTriangleAreas)
                 {
                     List<float> doubleAreas = triangleDoubleAreasBySubMesh[subMeshIndex];
@@ -11853,7 +11639,6 @@ public sealed class MeshPlaneSplitter
         public Mesh BuildMesh(
             string meshName)
         {
-            using (MeshPlaneSplitter.buildFinalMeshProfilerMarker.Auto())
             {
             if (vertices.Count == 0)
             {
@@ -11942,17 +11727,17 @@ public sealed class MeshPlaneSplitter
             int index =
                 vertices.Count;
 
-            bool positionGrew = AddWithGrowthMarker(vertices, vertex.Position, outputVertexGrowthProfilerMarker
+            bool positionGrew = AddWithGrowthTracking(vertices, vertex.Position
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 , DiagnosticOwner, LOOP_POSITION, DiagnosticBuilderId
 #endif
                 );
-            bool normalGrew = AddWithGrowthMarker(normals, vertex.Normal, outputVertexGrowthProfilerMarker
+            bool normalGrew = AddWithGrowthTracking(normals, vertex.Normal
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 , DiagnosticOwner, LOOP_NORMAL, DiagnosticBuilderId
 #endif
                 );
-            bool uvGrew = AddWithGrowthMarker(uv, vertex.Uv, outputVertexGrowthProfilerMarker
+            bool uvGrew = AddWithGrowthTracking(uv, vertex.Uv
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 , DiagnosticOwner, LOOP_UV, DiagnosticBuilderId
 #endif
@@ -11960,7 +11745,7 @@ public sealed class MeshPlaneSplitter
             bool tangentGrew = false;
             if (hasTangents)
             {
-                tangentGrew = AddWithGrowthMarker(tangents, vertex.Tangent, outputVertexGrowthProfilerMarker
+                tangentGrew = AddWithGrowthTracking(tangents, vertex.Tangent
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_TANGENT, DiagnosticBuilderId
 #endif
@@ -11978,7 +11763,7 @@ public sealed class MeshPlaneSplitter
 
             if (storeConnectivityVertexIds)
             {
-                AddWithGrowthMarker(connectivityVertexIds, vertex.ConnectivityVertexId, outputVertexGrowthProfilerMarker
+                AddWithGrowthTracking(connectivityVertexIds, vertex.ConnectivityVertexId
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     , DiagnosticOwner, LOOP_CONNECTIVITY, DiagnosticBuilderId
 #endif

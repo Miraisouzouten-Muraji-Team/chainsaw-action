@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
-using Unity.Profiling;
 using VertexData = MeshPlaneSplitter.VertexData;
 using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using CutSegment = MeshPlaneSplitter.CutSegment;
@@ -11,7 +10,6 @@ using CutSegment = MeshPlaneSplitter.CutSegment;
 internal sealed class CutPieceBoundaryUpdater
 {
     private const int MAX_TOUCHING_FANS_TO_SEPARATE = 8;
-    private static readonly ProfilerMarker updateMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.UpdatePieceBoundary");
 
     internal readonly struct SurfaceEdge
     {
@@ -273,7 +271,6 @@ internal sealed class CutPieceBoundaryUpdater
     internal static bool TryApply(PieceMeshBuilder positive, PieceMeshBuilder negative,
         CutBoundaryPlanarGraph graph, out string reason)
     {
-        using var scope = updateMarker.Auto();
         reason = null;
         if (graph.IntersectionCount == 0) return true;
         var usedPositive = new HashSet<(int, int)>();

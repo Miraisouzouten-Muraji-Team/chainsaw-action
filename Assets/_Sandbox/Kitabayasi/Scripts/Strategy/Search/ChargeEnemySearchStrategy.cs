@@ -66,6 +66,14 @@ public sealed class ChargeEnemySearchStrategy :
     [SerializeField]
     private string walkAnimationStateName = "Base Layer.Walk";
 
+    [SerializeField, Min(0f)]
+    [Tooltip("突進からWalkへ切り替えるブレンド時間（秒）。")]
+    private float attackToWalkBlendDuration = 0.20f;
+
+    [SerializeField, Min(0f)]
+    [Tooltip("予備動作が中断され、Walkへ切り替わるときのブレンド時間（秒）。")]
+    private float preparationToWalkBlendDuration = 0.20f;
+
     private ChargeEnemyData enemyData;
 
     private GameObject enemyObject;
@@ -75,6 +83,7 @@ public sealed class ChargeEnemySearchStrategy :
     private Collider enemyCollider;
     private Animator animator;
     private int walkAnimationStateHash;
+    private int lastWalkRequestFrame = -1;
 
     // Walkの再生位置が止まった場合、Animator側の状態を1度だけ記録する。
     private bool hasWalkProgressSample;
@@ -734,6 +743,7 @@ public sealed class ChargeEnemySearchStrategy :
         groundChecker?.ClearDebugRays();
 
         isSearchActive = false;
+        lastWalkRequestFrame = -1;
         isTurning = false;
         patrolMovementRejectionElapsedTime = 0f;
         isReturningToPatrolStart = false;
@@ -1304,6 +1314,12 @@ public sealed class ChargeEnemySearchStrategy :
             ResetWalkProgressSample();
         }
 
+        // Animatorが評価される前に複数回FixedUpdateが走っても同じ指示を出さない。
+        if (lastWalkRequestFrame == Time.frameCount)
+        {
+            return;
+        }
+
         if (animator.IsInTransition(ANIMATION_BASE_LAYER_INDEX))
         {
             AnimatorStateInfo nextState =
@@ -1345,7 +1361,28 @@ public sealed class ChargeEnemySearchStrategy :
 
         TrackWalkReplayCount();
         ResetWalkProgressSample();
-        animator.Play(walkAnimationStateHash, ANIMATION_BASE_LAYER_INDEX, 0f);
+
+        AnimatorStateInfo sourceState = animator.IsInTransition(ANIMATION_BASE_LAYER_INDEX)
+            ? animator.GetNextAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX)
+            : animator.GetCurrentAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX);
+        float blendDuration = sourceState.IsTag(ChargeEnemyAttackStrategy.PREPARATION_ANIMATION_TAG)
+            ? preparationToWalkBlendDuration
+            : attackToWalkBlendDuration;
+
+        // 帰還完了や非ループのWalk終了による明示的な再始動は従来どおり行う。
+        if (lastWalkRequestFrame == Time.frameCount ||
+            sourceState.fullPathHash == walkAnimationStateHash ||
+            blendDuration <= 0f || animator.speed <= 0f)
+        {
+            animator.Play(walkAnimationStateHash, ANIMATION_BASE_LAYER_INDEX, 0f);
+        }
+        else
+        {
+            animator.CrossFadeInFixedTime(
+                walkAnimationStateHash, blendDuration * animator.speed, ANIMATION_BASE_LAYER_INDEX, 0f);
+        }
+
+        lastWalkRequestFrame = Time.frameCount;
     }
 
     private bool CanPlayWalkAnimation()
@@ -1642,7 +1679,8 @@ public sealed class ChargeEnemySearchStrategy :
 
     private void PauseWalkAnimationWhenStopped()
     {
-        if (!isSearchActive || hasPausedWalkAnimation || !CanPlayWalkAnimation())
+        if (!isSearchActive || hasPausedWalkAnimation || !CanPlayWalkAnimation() ||
+            animator.IsInTransition(ANIMATION_BASE_LAYER_INDEX))
         {
             return;
         }

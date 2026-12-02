@@ -2,17 +2,14 @@ using System;
 using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
-using Unity.Profiling;
 using andywiecko.BurstTriangulator;
 
 /// <summary>BurstTriangulatorへのCDT入力変換と出力検証を行う。内部領域判定は行わない。</summary>
 internal sealed class ConstrainedDelaunayTriangulator
 {
-    private static readonly ProfilerMarker triangulateMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ConstrainedTriangulation");
 
     internal static bool TryTriangulate(CutBoundaryPlanarGraph graph, List<int> triangles, out string reason)
     {
-        using var scope = triangulateMarker.Auto();
         reason = null;
         // Nativeコンテナを同期処理のスコープ内で確実に解放する。入力頂点のみを使用し、Steiner点は追加しない。
         using var points = new NativeArray<double2>(graph.Nodes.Count, Allocator.TempJob);

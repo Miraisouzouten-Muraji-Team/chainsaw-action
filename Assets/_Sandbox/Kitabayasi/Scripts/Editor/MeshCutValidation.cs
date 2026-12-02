@@ -8,7 +8,6 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
-using Unity.Profiling;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
@@ -26,13 +25,6 @@ internal static class MeshCutValidation
         "PrepareSourceMesh", BindingFlags.Static | BindingFlags.NonPublic);
     private const string ChargeConnectivityPath =
         "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/ChargeEnemy/ChargeEnemyConnectivity.bytes";
-    private static readonly ProfilerMarker[] comparisonMarkers =
-    {
-        new ProfilerMarker("EnemyMeshCut.Validation.Legacy"),
-        new ProfilerMarker("EnemyMeshCut.Validation.Connectivity"),
-        new ProfilerMarker("EnemyMeshCut.Validation.Cap"),
-        new ProfilerMarker("EnemyMeshCut.Validation.Both")
-    };
 
     [MenuItem("Tools/Enemy/Mesh Cut Validation/Generate Selected Skinned Mesh Connectivity")]
     private static void GenerateSelectedConnectivity()
@@ -140,8 +132,7 @@ internal static class MeshCutValidation
                             long start = Stopwatch.GetTimestamp();
                             bool success;
                             List<Mesh> pieces;
-                            using (comparisonMarkers[mode].Auto())
-                                success = RunProcessor(mode, false, out pieces, out _);
+                            success = RunProcessor(mode, false, out pieces, out _);
                             double ms = (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
                             if (cases == 0) first[mode] = ms;
                             else times[mode].Add(ms);

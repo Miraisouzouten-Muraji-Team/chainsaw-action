@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Buffers;
 using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -16,31 +15,6 @@ using UnityEngine.Rendering;
 /// </remarks>
 public sealed class MeshConnectedComponentSplitter
 {
-    private static readonly ProfilerMarker splitMeshInputProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.ConnectedComponents.MeshInput.Total");
-
-        private static readonly ProfilerMarker splitWorkingDataProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.ConnectedComponents.WorkingData.Total");
-
-        private static readonly ProfilerMarker splitReadDataProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.ConnectedComponents.GroupTriangles");
-
-
-
-
-
-
-
-    private static readonly ProfilerMarker buildConnectedVertexIdsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildConnectedVertexIds");
-    private static readonly ProfilerMarker registerSharedEdgesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.RegisterSharedEdges");
-    private static readonly ProfilerMarker groupRootsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.AssignComponents");
-    private static readonly ProfilerMarker buildComponentMeshesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildComponentMeshes");
-    private static readonly ProfilerMarker buildSingleComponentMeshProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildSingleComponentMesh");
 
     private const float POSITION_EPSILON_RATIO = 0.00001f;
     private const float MIN_POSITION_EPSILON = 0.000001f;
@@ -110,7 +84,6 @@ public sealed class MeshConnectedComponentSplitter
         out List<Mesh> componentMeshes,
         out string failureReason)
     {
-        using (splitMeshInputProfilerMarker.Auto())
         {
         componentMeshes = new List<Mesh>();
 
@@ -170,7 +143,6 @@ public sealed class MeshConnectedComponentSplitter
         out List<Mesh> componentMeshes,
         out string failureReason)
     {
-        using (splitWorkingDataProfilerMarker.Auto())
         {
         componentMeshes = new List<Mesh>();
 
@@ -224,7 +196,6 @@ public sealed class MeshConnectedComponentSplitter
         out List<Mesh> componentMeshes,
         out string failureReason)
     {
-        using (splitReadDataProfilerMarker.Auto())
         {
         componentMeshes = new List<Mesh>();
 
@@ -296,7 +267,6 @@ public sealed class MeshConnectedComponentSplitter
             int triangleIndex = 0;
             int edgeTableMask = edgeTableCapacity - 1;
 
-                using (registerSharedEdgesProfilerMarker.Auto())
                 {
                 for (int subMeshIndex = 0;
                      subMeshIndex < trianglesBySubMesh.Count;
@@ -364,7 +334,6 @@ public sealed class MeshConnectedComponentSplitter
 
             int componentCount = 0;
 
-                using (groupRootsProfilerMarker.Auto())
                 {
                 for (triangleIndex = 0;
                      triangleIndex < triangleCount;
@@ -399,7 +368,6 @@ public sealed class MeshConnectedComponentSplitter
                     tangents is List<Vector4> workingTangents &&
                     trianglesBySubMesh is List<List<int>> workingTrianglesBySubMesh)
                 {
-                    using var singleComponentMeshScope = buildSingleComponentMeshProfilerMarker.Auto();
                     Mesh componentMesh =
                         BuildDirectWorkingDataMesh(
                             meshNamePrefix,
@@ -494,7 +462,6 @@ public sealed class MeshConnectedComponentSplitter
 
             // Source Vertex Indexは0..Count-1の連続整数なのでHash Dictionaryを使わず直接参照する。
             // Generation配列によりComponent切替時の全配列初期化を不要にする。
-            using (buildComponentMeshesProfilerMarker.Auto())
             {
             for (int componentIndex = 0;
                  componentIndex < componentCount;
@@ -767,7 +734,6 @@ public sealed class MeshConnectedComponentSplitter
         IReadOnlyList<Vector3> vertices,
         float positionEpsilon)
     {
-        using var connectedVertexIdsScope = buildConnectedVertexIdsProfilerMarker.Auto();
         int vertexCount = vertices.Count;
         var connectedVertexIds = new int[vertexCount];
 

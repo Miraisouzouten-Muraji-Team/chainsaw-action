@@ -1,5 +1,4 @@
 ﻿using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -12,12 +11,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 {
     public const int BakedPieceCount = 8;
 
-    private static readonly ProfilerMarker useBakedPiecesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.Effect.UseBakedPieces");
-    private static readonly ProfilerMarker createPieceObjectsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.Effect.CreatePieceObjects");
-    private static readonly ProfilerMarker configurePieceProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.Effect.ConfigurePiece");
 
     [Header("分割対象")]
 
@@ -291,7 +284,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     /// </summary>
     public bool TryCreatePieces()
     {
-        using var sample = useBakedPiecesProfilerMarker.Auto();
         if (HasCompletedSplit)
         {
             return false;
@@ -491,7 +483,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
     private bool TryCreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials, out string reason)
     {
-        using var sample = createPieceObjectsProfilerMarker.Auto();
         pieceMaterialsBySubMeshCount.Clear();
         playerReference.TryGetPlayerTransform(out Transform playerRoot);
 
@@ -634,7 +625,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         Renderer sourceRenderer,
         Transform playerRoot)
     {
-        using var configurePieceObjectProfileScope = configurePieceProfilerMarker.Auto();
         pieceObject.name =
             $"{sourceRenderer.name}_DiggingPiece_{pieceIndex:D2}";
 

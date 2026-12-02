@@ -12,19 +12,36 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e3899f69d9f93a14f895ecb2a5b8f7cd, type: 3}
   m_Name: CeilingDig
   m_EditorClassIdentifier: Assembly-CSharp::Project.Tutorial.TutorialDefinition
-  mode: 0
+  mode: 2
+  openImageAndClipWithButton: 0
   fadeSeconds: 0.5
   pages:
-  - title: "\u5929\u4E95\u98DF\u3044\u8FBC\u307F"
+  - illustration: {fileID: 21300000, guid: e2d646dd4bafdcf40af63e9b5809f21f, type: 3}
+    imageScale: 1.5
+    animatorController: {fileID: 9100000, guid: 787a355d7bca3e94799470dbd2e57331, type: 2}
+    animatorArtworkPrefab: {fileID: 0}
+    zoneExitAnimationSeconds: 0.5
+    animationClip: {fileID: 0}
+    animationFrames: []
+    cycleSeconds: 3
+    title: "\u5929\u4E95\u98DF\u3044\u8FBC\u307F"
     description: "\u5929\u4E95\u306B\u8FD1\u3065\u3044\u3066ZL\u30921\u56DE\u62BC\u3059\u3068\u3001\u5929\u4E95\u306B\u98DF\u3044\u8FBC\u307F\u307E\u3059\u3002"
     demo: 7
     buttonLabel: ZL
-    illustration: {fileID: 0}
-    animationFrames: []
+    thirdPress: 0.55
+    demoMaxRPM: 50
+    demoMinRPM: 5
+    demoBonusThreshold: 40
+    demoAfterBonusRPM: 35
+    demoBonusTravelDuration: 0.04
+    demoKnockback: {x: 0.18, y: 0.1}
     alternateAnimationFrames: []
     triggerPressDuration: 0.08
-    cycleSeconds: 3
     firstPress: 0.35
     secondPress: 0.38
     landing: 0.75
     customRelease: 0.7
+  openPromptSprite: {fileID: 0}
+  previousPageSprite: {fileID: 0}
+  nextPageSprite: {fileID: 0}
+  closeSprite: {fileID: 0}

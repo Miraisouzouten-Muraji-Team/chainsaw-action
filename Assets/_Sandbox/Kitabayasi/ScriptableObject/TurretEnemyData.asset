@@ -12,9 +12,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 765398ebc16d3dd49bb118c9fae1187d, type: 3}
   m_Name: TurretEnemyData
   m_EditorClassIdentifier: Assembly-CSharp::TurretEnemyData
-  maxHealth: 100
+  maxHealth: 1
   attackPower: 10
-  detectionRadius: 2
+  detectionRadius: 7
   postAttackSearchFailureWaitDuration: 0.5
   alertDuration: 1
   alertContactDamagePercent: 60

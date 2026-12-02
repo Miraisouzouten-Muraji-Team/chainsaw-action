@@ -31,6 +31,17 @@ public sealed class MeshConnectedComponentSplitter
 
 
 
+    private static readonly ProfilerMarker buildConnectedVertexIdsProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildConnectedVertexIds");
+    private static readonly ProfilerMarker registerSharedEdgesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.RegisterSharedEdges");
+    private static readonly ProfilerMarker groupRootsProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.AssignComponents");
+    private static readonly ProfilerMarker buildComponentMeshesProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildComponentMeshes");
+    private static readonly ProfilerMarker buildSingleComponentMeshProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.ConnectedComponents.BuildSingleComponentMesh");
+
     private const float POSITION_EPSILON_RATIO = 0.00001f;
     private const float MIN_POSITION_EPSILON = 0.000001f;
     private const double POSITION_CELL_SIZE_EPSILON_MULTIPLIER = 2.0;
@@ -285,6 +296,8 @@ public sealed class MeshConnectedComponentSplitter
             int triangleIndex = 0;
             int edgeTableMask = edgeTableCapacity - 1;
 
+                using (registerSharedEdgesProfilerMarker.Auto())
+                {
                 for (int subMeshIndex = 0;
                      subMeshIndex < trianglesBySubMesh.Count;
                      subMeshIndex++)
@@ -347,9 +360,12 @@ public sealed class MeshConnectedComponentSplitter
                         triangleIndex++;
                     }
                 }
+                }
 
             int componentCount = 0;
 
+                using (groupRootsProfilerMarker.Auto())
+                {
                 for (triangleIndex = 0;
                      triangleIndex < triangleCount;
                      triangleIndex++)
@@ -372,6 +388,7 @@ public sealed class MeshConnectedComponentSplitter
                         componentIndex;
                     componentCounts[componentIndex]++;
                 }
+                }
 
                 if (componentCount == 1 &&
                     isTrustedWorkingData &&
@@ -382,6 +399,7 @@ public sealed class MeshConnectedComponentSplitter
                     tangents is List<Vector4> workingTangents &&
                     trianglesBySubMesh is List<List<int>> workingTrianglesBySubMesh)
                 {
+                    using var singleComponentMeshScope = buildSingleComponentMeshProfilerMarker.Auto();
                     Mesh componentMesh =
                         BuildDirectWorkingDataMesh(
                             meshNamePrefix,
@@ -476,6 +494,8 @@ public sealed class MeshConnectedComponentSplitter
 
             // Source Vertex Indexは0..Count-1の連続整数なのでHash Dictionaryを使わず直接参照する。
             // Generation配列によりComponent切替時の全配列初期化を不要にする。
+            using (buildComponentMeshesProfilerMarker.Auto())
+            {
             for (int componentIndex = 0;
                  componentIndex < componentCount;
                  componentIndex++)
@@ -513,6 +533,7 @@ public sealed class MeshConnectedComponentSplitter
                 }
 
                 componentMeshes.Add(componentMesh);
+            }
             }
 
             if (componentMeshes.Count == 0)
@@ -746,6 +767,7 @@ public sealed class MeshConnectedComponentSplitter
         IReadOnlyList<Vector3> vertices,
         float positionEpsilon)
     {
+        using var connectedVertexIdsScope = buildConnectedVertexIdsProfilerMarker.Auto();
         int vertexCount = vertices.Count;
         var connectedVertexIds = new int[vertexCount];
 
@@ -1354,7 +1376,7 @@ public sealed class MeshConnectedComponentSplitter
         return destinationVertexIndex;
     }
 
-    private static float CalculatePositionEpsilon(Bounds bounds)
+    internal static float CalculatePositionEpsilon(Bounds bounds)
     {
         float largestExtent = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
         return Mathf.Max(MIN_POSITION_EPSILON, largestExtent * POSITION_EPSILON_RATIO);

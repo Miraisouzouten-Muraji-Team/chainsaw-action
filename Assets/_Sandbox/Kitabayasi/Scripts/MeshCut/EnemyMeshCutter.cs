@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
 
@@ -24,6 +24,19 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
 
 
+
+    private static readonly ProfilerMarker acquireSourceMeshProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.AcquireSourceMesh");
+    private static readonly ProfilerMarker convertTrajectoryProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConvertTrajectory");
+    private static readonly ProfilerMarker configurePieceObjectsProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConfigurePieceObjects");
+    private static readonly ProfilerMarker acquirePieceObjectProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.AcquirePieceObject");
+    private static readonly ProfilerMarker configurePieceObjectProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ConfigurePieceObject");
+    private static readonly ProfilerMarker releaseSourceMeshProfilerMarker =
+        new ProfilerMarker("EnemyMeshCut.Normal.Cutter.ReleaseSourceMesh");
 
     [Header("切断対象")]
 
@@ -148,6 +161,28 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private float cutSurfaceUvScale = 1.0f;
 
+    [Header("通常メッシュ分割の最適化")]
+
+    [Tooltip("元Meshの頂点接続とSurface所属を初期化時に構築し、同じMeshを使う敵で共有する。")]
+    [SerializeField]
+    private bool usePrebuiltConnectivity = true;
+
+    [Tooltip("Read/Write無効のSkinnedMesh用にEditorで生成した元Meshの接続データ。")]
+    [SerializeField]
+    private TextAsset skinnedConnectivityAsset;
+
+    [Tooltip("接続データを抽出した元Mesh。RendererのsharedMeshと同じ場合にだけ接続データを使う。")]
+    [SerializeField]
+    private Mesh skinnedConnectivitySource;
+
+    [Tooltip("正常な切断境界では修復用データを省略し、複雑な境界は従来の断面生成へ渡す。")]
+    [SerializeField]
+    private bool useCapFastPath = true;
+
+    [Tooltip("通常切断のPlane候補をBVHで探索する。OFFでは従来の全三角形判定を使用する。")]
+    [SerializeField]
+    private bool useTriangleBvh = true;
+
     [Header("Scene表示")]
 
     [Tooltip("選択中のEnemyに、最終的な切断境界を許可するCut Rangeを赤く表示する。")]
@@ -211,6 +246,16 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         PreGeneratePieceObjects();
     }
 
+    private void OnEnable()
+    {
+        Mesh sharedMesh = targetSkinnedMeshRenderer != null
+            ? targetSkinnedMeshRenderer.sharedMesh
+            : targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
+        ChainsawMeshCutProcessor.PrepareSourceMesh(sharedMesh, targetSkinnedMeshRenderer, gameObject.scene,
+            usePrebuiltConnectivity, useTriangleBvh, ShouldRunDiagnostics,
+            sharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null);
+    }
+
     /// <summary>
     /// 確定済みチェンソー軌跡を使ってEnemy Meshの切断を試みる。
     /// </summary>
@@ -222,6 +267,18 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// </returns>
     public bool TryCut(ChainsawAttackTrajectory trajectory)
     {
+        return TryCut(trajectory, false);
+    }
+
+    /// <summary>
+    /// 指定された命中だけ、Inspector設定とは独立して両側を各1Pieceにできる切断処理。
+    /// </summary>
+    /// <param name="forceSinglePiecePerSide">
+    /// trueなら切断Planeの両側をそれぞれ1Pieceとして生成する。
+    /// </param>
+    public bool TryCut(ChainsawAttackTrajectory trajectory, bool forceSinglePiecePerSide)
+    {
+        bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
         using (tryCutProfilerMarker.Auto())
         {
         if (ShouldRunDiagnostics)
@@ -310,11 +367,16 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
+            List<Vector3> localTipPositions;
+            List<Vector3> localRootPositions;
+            using (convertTrajectoryProfilerMarker.Auto())
+            {
             ConvertTrajectoryToSourceMeshLocalSpace(
                 trajectory,
                 sourceMeshLocalToWorldMatrix.inverse,
-                out List<Vector3> localTipPositions,
-                out List<Vector3> localRootPositions);
+                out localTipPositions,
+                out localRootPositions);
+            }
 
             if (ShouldRunDiagnostics)
             {
@@ -341,10 +403,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     $" SourceToCutRangeDeterminant={sourceToCutRangeSpace.determinant:F6}");
             }
 
+            Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
             bool succeeded = cutProcessor.TryCut(
                 sourceMesh,
-                targetMeshFilter != null,
-                keepCutSidesAsSinglePieces,
+                usePrebuiltConnectivity,
+                useSinglePiecePerSide,
                 localTipPositions,
                 localRootPositions,
                 cutDirectionSampleCount,
@@ -355,7 +418,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutSurfaceUvScale,
                 ShouldRunDiagnostics,
                 out List<Mesh> finalPieceMeshes,
-                out failureReason);
+                out failureReason,
+                ShouldRunDiagnostics ? gameObject.name : null,
+                useTriangleBvh,
+                skinnedSharedMesh,
+                skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
+                useCapFastPath);
 
             if (!succeeded)
             {
@@ -398,7 +466,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             {
                 LogDiagnostic(
                     "Cutter-05 FinalPieces",
-                    keepCutSidesAsSinglePieces
+                    useSinglePiecePerSide
                         ? $"切断Planeの両側から各1Piece、合計{finalPieceMeshes.Count}個を取得しました。"
                         : $"中間First / Second Meshを生成せず、Connected Component確定後の最終Pieceを{finalPieceMeshes.Count}個取得しました。");
             }
@@ -409,6 +477,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             int pieceCount =
                 finalPieceMeshes.Count;
 
+            using (configurePieceObjectsProfilerMarker.Auto())
+            {
             for (int pieceIndex = 0;
                  pieceIndex < pieceCount;
                  pieceIndex++)
@@ -429,6 +499,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
                 pieceObjects.Add(
                     pieceObject);
+            }
             }
 
             if (ShouldRunDiagnostics)
@@ -457,7 +528,10 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         {
             if (destroySourceMeshAfterCut)
             {
-                DestroyRuntimeMesh(sourceMesh);
+                using (releaseSourceMeshProfilerMarker.Auto())
+                {
+                    DestroyRuntimeMesh(sourceMesh);
+                }
             }
         }
 
@@ -654,6 +728,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         out bool destroySourceMeshAfterCut,
         out string failureReason)
     {
+        using var acquireSourceMeshScope = acquireSourceMeshProfilerMarker.Auto();
         sourceMesh = null;
         sourceRenderer = null;
         sourceMeshLocalToWorldMatrix = Matrix4x4.identity;
@@ -899,6 +974,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private GameObject GetOrCreatePieceObject(
         int pieceIndex)
     {
+        using var acquirePieceObjectScope = acquirePieceObjectProfilerMarker.Auto();
         if (pieceIndex < preGeneratedPieceObjects.Count)
         {
             GameObject preGeneratedPieceObject =
@@ -972,6 +1048,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Material[] materials,
         Renderer sourceRenderer)
     {
+        using var configurePieceObjectScope = configurePieceObjectProfilerMarker.Auto();
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
 

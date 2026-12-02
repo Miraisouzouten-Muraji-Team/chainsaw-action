@@ -652,25 +652,14 @@ public class SensorPlayerController : MonoBehaviour
     // 衝突イベントから次のFixedUpdateにジャンプを予約する。
     private bool ceilingCornerJumpPending;
 
-    // 接地の微小な誤差と区別し、壁から出した位置にはわずかな余白を残す。
-    private const float MIN_WALL_PENETRATION = 0.02f;
+    // 接触の微小な誤差を無視し、補正先には壁との余白を残す。
     private const float WALL_RECOVERY_CLEARANCE = 0.005f;
+    private const float WALL_RECOVERY_DEEP_OVERLAP = 0.02f;
+    private const int WALL_RECOVERY_MAX_PUSHES = 4;
 
-    private readonly Collider[] wallRecoveryOverlaps = new Collider[32];
-    private Collider wallRecoveryBody;
-    private Collider wallRecoveryTerrain;
-    private float wallRecoveryDepth;
-    private float wallRecoveryNormalX;
-    private bool wallRecoveryHasLeftWall;
-    private bool wallRecoveryHasRightWall;
-    private double wallRecoveryContactStep = double.NegativeInfinity;
-    private double wallRecoveryMotionStep = double.NegativeInfinity;
-    private Vector3 wallRecoveryStepStart;
+    private Collider[] wallRecoveryOverlaps = new Collider[32];
+    private Vector3? wallRecoverySafePosition;
     private float wallRecoveryStepDistance;
-
-    // これより小さい重なりは、床の継ぎ目などの誤差として補正しない。
-
-    // 角から完全に外れるための、わずかな余白。
 
     private RigidbodyConstraints constraintsBeforeImpact;
     private bool impactConstraintsHeld;
@@ -967,6 +956,7 @@ public class SensorPlayerController : MonoBehaviour
     {
         if (IsImpactFrameFrozen)
         {
+            wallRecoverySafePosition = null;
             HoldImpactFramePose();
             return;
         }
@@ -974,8 +964,7 @@ public class SensorPlayerController : MonoBehaviour
 
         if (playerRigidbody == null || playerRigidbody.isKinematic)
         {
-            ClearWallRecoveryContacts();
-            wallRecoveryMotionStep = double.NegativeInfinity;
+            wallRecoverySafePosition = null;
             ClearEnemyReleaseFlight();
             ClearWallTopClimb();
             ResetCeilingFallGrace(true);
@@ -994,7 +983,17 @@ public class SensorPlayerController : MonoBehaviour
         // 前回の本体衝突による接触攻撃は、敵とプレイヤー双方の衝突通知後に確定する。
         // 被弾硬直による早期returnより先に実行する。
         if (chainsawDigging != null) chainsawDigging.FlushMovementCollisionHits();
-        if (IsImpactFrameFrozen) return;
+        if (IsImpactFrameFrozen)
+        {
+            wallRecoverySafePosition = null;
+            return;
+        }
+
+        // 衝突通知や移動状態に依存せず、めり込みを検出した物理更新で本体を戻す。
+        if (TryRecoverFromWallPenetration())
+            return;
+
+        wallRecoveryStepDistance = playerRigidbody.linearVelocity.magnitude * deltaTime;
 
         // 前回指示した上昇速度と、物理更新後の実移動を比較する。
         CheckWallClimbProgress(deltaTime);
@@ -1027,7 +1026,15 @@ public class SensorPlayerController : MonoBehaviour
 
                 weakAttackHoldPosition = followPosition;
             }
+            Vector3 beforeFollow = playerRigidbody.position;
             playerRigidbody.position = weakAttackHoldPosition;
+            // 敵の追従先へ直接移動した場合も、壁に重なったままにしない。
+            if (playerRigidbody.position != beforeFollow && TryRecoverFromWallPenetration())
+            {
+                float correctionX = playerRigidbody.position.x - weakAttackHoldPosition.x;
+                chainsawDigging.ApplyWeakAttackSeparation(correctionX);
+                weakAttackHoldPosition = playerRigidbody.position;
+            }
             chainsawDigging.Tick(deltaTime, facingDirection);
             return;
         }
@@ -1076,7 +1083,6 @@ public class SensorPlayerController : MonoBehaviour
         playerMidCollider.RefreshContacts(ResolvedImpactTerrainLayers);
 
         // 前の物理ステップで検出した頭部の角接触を先に補正する。
-        bool hasCornerCorrection = pendingCornerCorrection != Vector3.zero || ceilingCornerJumpPending;
         ApplyPendingCornerCorrection(deltaTime);
 
         if (TickWallTopClimb(deltaTime))
@@ -1092,11 +1098,6 @@ public class SensorPlayerController : MonoBehaviour
             return;
         }
 
-        // 角補正を適用したステップや、敵に固定されている間は専用処理を優先する。
-        if (!hasCornerCorrection && chainsawDigging.Surface != ChainsawSurface.Enemy &&
-            TryRecoverFromWallPenetration(deltaTime))
-            return;
-
         // センサー更新が天井接続を解除する前に、直前の進行速度を保存する。
         RecordCeilingTravelImpact(lastDiggingPhysicsSurface == ChainsawSurface.Ceiling
             ? lastDiggingPhysicsVelocity : playerRigidbody.linearVelocity);
@@ -1108,6 +1109,7 @@ public class SensorPlayerController : MonoBehaviour
         float contactMoveSpeed = chainsawDigging.IsWaitingForTerrainReattach
             ? playerRigidbody.linearVelocity.x : currentSpeed * DiggingContactSpeedScale;
 
+        Vector3 beforeDiggingTick = playerRigidbody.position;
         chainsawDigging.Tick(
             deltaTime,
             facingDirection,
@@ -1118,6 +1120,10 @@ public class SensorPlayerController : MonoBehaviour
             ResolvedImpactTerrainLayers,
             heldDiggingReady
         );
+        // 食い込み開始時に座標を直接変えた場合は、同じステップで補正先を確認する。
+        if (playerRigidbody.position != beforeDiggingTick && TryRecoverFromWallPenetration())
+            return;
+
         bool lostFloorDiggingSupport = previousSurface == ChainsawSurface.Floor &&
             chainsawDigging.Surface == ChainsawSurface.None;
 
@@ -1476,9 +1482,7 @@ public class SensorPlayerController : MonoBehaviour
                 $"回数={jumpsUsed} 設定初速={pendingJumpPower:F3} 最終速度={velocity}", this);
         }
         playerRigidbody.linearVelocity = velocity;
-        // この速度で移動する直前の位置を、次の衝突からの復帰候補として控える。
-        wallRecoveryMotionStep = Time.fixedTimeAsDouble;
-        wallRecoveryStepStart = playerRigidbody.position;
+        // 高速で移動した次の物理更新でも、直前の位置を復帰候補として使えるようにする。
         wallRecoveryStepDistance = velocity.magnitude * deltaTime;
         RecordWallClimbMotion(velocity);
 
@@ -3139,10 +3143,9 @@ public class SensorPlayerController : MonoBehaviour
             pendingCornerCorrection = Vector3.zero;
     }
 
-    // 壁との重なりを記録し、既存の横方向の停止を適用する。
+    // 壁との接触を記録し、既存の横方向の停止を適用する。
     private void UpdateWallContact(Collision collision)
     {
-        RecordWallPenetration(collision);
         if (playerMidCollider == null)
         {
             return;
@@ -3235,99 +3238,125 @@ public class SensorPlayerController : MonoBehaviour
         }
     }
 
-    // その物理ステップで左右どちらの壁に触れたかと、最も深い本体の重なりを記録する。
-    private void RecordWallPenetration(Collision collision)
+    // 本体の重なりを直接照会し、壁の外か直前に通れた位置へ戻す。
+    private bool TryRecoverFromWallPenetration()
     {
-        Collider terrain = collision.collider;
-        int stageLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
-            chainsawDigging.TerrainLayerMask;
-        if (terrain == null || terrain.isTrigger || (stageLayers & (1 << terrain.gameObject.layer)) == 0)
-            return;
-
-        double step = Time.fixedTimeAsDouble;
-        if (wallRecoveryContactStep != step)
-        {
-            ClearWallRecoveryContacts();
-            wallRecoveryContactStep = step;
-        }
-
-        for (int i = 0; i < collision.contactCount; i++)
-        {
-            ContactPoint contact = collision.GetContact(i);
-            Vector3 normal = contact.normal;
-            float depth = -contact.separation;
-            if (depth < 0f || !IsWallRecoveryBody(contact.thisCollider) ||
-                Mathf.Abs(normal.x) < 0.5f || Mathf.Abs(normal.y) >= GroundNormalThreshold ||
-                Mathf.Abs(normal.z) > 0.5f)
-                continue;
-
-            if (normal.x > 0f) wallRecoveryHasLeftWall = true;
-            else wallRecoveryHasRightWall = true;
-
-            if (depth <= Mathf.Max(WALL_RECOVERY_CLEARANCE, wallRecoveryDepth))
-                continue;
-
-            wallRecoveryBody = contact.thisCollider;
-            wallRecoveryTerrain = terrain;
-            wallRecoveryDepth = depth;
-            wallRecoveryNormalX = normal.x;
-        }
-    }
-
-    // 横面への深い重なりが残っているとき、壁の外か直前の移動開始位置に復帰する。
-    private bool TryRecoverFromWallPenetration(float deltaTime)
-    {
-        if (wallRecoveryDepth <= 0f)
+        if (!isActiveAndEnabled || IsImpactFrameFrozen || playerRigidbody.isKinematic)
             return false;
 
-        Collider body = wallRecoveryBody;
-        Collider terrain = wallRecoveryTerrain;
-        float normalX = wallRecoveryNormalX;
-        double contactStep = wallRecoveryContactStep;
-        bool wedged = wallRecoveryHasLeftWall && wallRecoveryHasRightWall;
-        float minDepth = wedged ? WALL_RECOVERY_CLEARANCE : MIN_WALL_PENETRATION;
-        // 専用移動や硬直で見送った古い衝突は補正に使わない。
-        bool shouldRecover = wallRecoveryDepth > minDepth &&
-            Time.fixedTimeAsDouble - contactStep <= deltaTime * 1.5f;
-        ClearWallRecoveryContacts();
+        // 強衝突の硬直で一時固定している場合も、座標の復帰だけは許可する。
+        RigidbodyConstraints constraints = impactConstraintsHeld ? constraintsBeforeImpact : playerRigidbody.constraints;
+        if ((constraints & RigidbodyConstraints.FreezePositionX) != 0 ||
+            !TryGetPlayerBodyBounds(out Bounds bodyBounds))
+            return false;
 
-        RigidbodyConstraints constraints = playerRigidbody.constraints;
-        if (!shouldRecover || (constraints & RigidbodyConstraints.FreezePositionX) != 0 ||
-            !IsWallRecoveryBody(body) || terrain == null || !terrain.enabled ||
-            !terrain.gameObject.activeInHierarchy || terrain.isTrigger || Physics.GetIgnoreCollision(body, terrain))
+        int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
+            chainsawDigging.TerrainLayerMask;
+        if (terrainLayers == 0)
             return false;
 
         Vector3 position = playerRigidbody.position;
-        Vector3 bodyOffset = position - playerRigidbody.transform.position;
-        if (!Physics.ComputePenetration(
-                body, body.transform.position + bodyOffset, body.transform.rotation,
-                terrain, terrain.transform.position, terrain.transform.rotation,
-                out Vector3 direction, out float depth) || depth <= WALL_RECOVERY_CLEARANCE)
-            return false;
-
-        if (Mathf.Abs(direction.x) >= 0.5f && direction.x * normalX > 0f)
+        if (!TryFindWallPush(position, bodyBounds, terrainLayers, out float pushX, out bool wedged))
         {
-            float pushX = (depth + WALL_RECOVERY_CLEARANCE) / direction.x;
-            if (Mathf.Abs(pushX) <= body.bounds.size.x &&
-                TryApplyWallRecovery(position, position + Vector3.right * pushX, normalX, wedged))
-                return true;
+            wallRecoverySafePosition = position;
+            return false;
         }
 
-        // 補正先が別の壁で塞がれていたら、同じ物理ステップの移動前位置を使う。
-        float maxDistance = wallRecoveryStepDistance + body.bounds.size.magnitude;
-        if (wallRecoveryMotionStep != contactStep ||
-            (wallRecoveryStepStart - position).sqrMagnitude > maxDistance * maxDistance)
+        float normalX = Mathf.Sign(pushX);
+        Vector3 candidate = position;
+        float maxPush = bodyBounds.size.x;
+        // 継ぎ目で複数の面が重なっていても、同じ方向の候補を順に検証する。
+        for (int attempt = 0; attempt < WALL_RECOVERY_MAX_PUSHES && !wedged; attempt++)
+        {
+            candidate.x += pushX;
+            if (Mathf.Abs(candidate.x - position.x) > maxPush)
+                break;
+
+            if (TryApplyWallRecovery(position, candidate, normalX, false))
+                return true;
+
+            if (!TryFindWallPush(candidate, bodyBounds, terrainLayers, out pushX, out wedged) ||
+                pushX * normalX <= 0f)
+                break;
+        }
+
+        // 狭い隙間や逆側の壁で押し出し先が塞がる場合は、直前の位置も照会してから戻す。
+        if (!wallRecoverySafePosition.HasValue)
             return false;
 
-        Vector3 previousX = new Vector3(wallRecoveryStepStart.x, position.y, position.z);
+        Vector3 previous = wallRecoverySafePosition.Value;
+        previous.z = position.z;
+        float maxDistance = wallRecoveryStepDistance + bodyBounds.size.magnitude;
+        if ((previous - position).sqrMagnitude > maxDistance * maxDistance)
+            return false;
+
+        Vector3 previousX = new Vector3(previous.x, position.y, position.z);
         if (TryApplyWallRecovery(position, previousX, normalX, wedged))
             return true;
 
-        if ((constraints & RigidbodyConstraints.FreezePositionY) != 0)
-            return false;
+        return (constraints & RigidbodyConstraints.FreezePositionY) == 0 &&
+            TryApplyWallRecovery(position, previous, normalX, wedged);
+    }
 
-        Vector3 previousXY = new Vector3(previousX.x, wallRecoveryStepStart.y, position.z);
-        return TryApplyWallRecovery(position, previousXY, normalX, wedged);
+    // 本体Colliderと周辺地形の実形状を確認し、左右それぞれに必要な押し出し量を集める。
+    private bool TryFindWallPush(Vector3 position, Bounds bodyBounds, int terrainLayers,
+        out float pushX, out bool wedged)
+    {
+        Vector3 offset = position - playerRigidbody.transform.position;
+        int count = FindWallRecoveryOverlaps(bodyBounds, offset, terrainLayers);
+        float pushLeft = 0f;
+        float pushRight = 0f;
+        foreach (Collider body in wallTopBodyColliders)
+        {
+            if (!IsWallRecoveryBody(body))
+                continue;
+
+            Transform bodyTransform = body.transform;
+            Bounds currentBounds = body.bounds;
+            currentBounds.center += offset;
+            for (int i = 0; i < count; i++)
+            {
+                Collider terrain = wallRecoveryOverlaps[i];
+                if (!IsWallRecoveryPair(body, terrain) ||
+                    !Physics.ComputePenetration(body, bodyTransform.position + offset, bodyTransform.rotation,
+                        terrain, terrain.transform.position, terrain.transform.rotation,
+                        out Vector3 direction, out float depth) ||
+                    depth <= WALL_RECOVERY_CLEARANCE)
+                    continue;
+
+                float amount = GetWallPushX(currentBounds, terrain.bounds, position, direction, depth);
+                pushLeft = Mathf.Min(pushLeft, amount);
+                pushRight = Mathf.Max(pushRight, amount);
+            }
+        }
+
+        wedged = pushLeft < 0f && pushRight > 0f;
+        pushX = pushRight >= -pushLeft ? pushRight : pushLeft;
+        return pushX != 0f;
+    }
+
+    // 横の壁面を優先する。深い重なりで別軸の法線が返った場合は、侵入前の側を確認する。
+    private float GetWallPushX(Bounds body, Bounds wall, Vector3 position, Vector3 direction, float depth)
+    {
+        bool isSideWall = Mathf.Abs(direction.x) >= 0.5f &&
+            Mathf.Abs(direction.y) < GroundNormalThreshold && Mathf.Abs(direction.z) <= 0.5f;
+        if (wallRecoverySafePosition.HasValue &&
+            (isSideWall || (depth > WALL_RECOVERY_DEEP_OVERLAP &&
+                body.center.y > wall.min.y && body.center.y < wall.max.y)))
+        {
+            Vector3 previousOffset = wallRecoverySafePosition.Value - position;
+            bool wasAtWallHeight = body.min.y + previousOffset.y < wall.max.y &&
+                body.max.y + previousOffset.y > wall.min.y;
+            if (wasAtWallHeight)
+            {
+                if ((!isSideWall || direction.x > 0f) && body.max.x + previousOffset.x <= wall.min.x)
+                    return wall.min.x - body.max.x - WALL_RECOVERY_CLEARANCE;
+                if ((!isSideWall || direction.x < 0f) && body.min.x + previousOffset.x >= wall.max.x)
+                    return wall.max.x - body.min.x + WALL_RECOVERY_CLEARANCE;
+            }
+        }
+
+        return isSideWall ? (depth + WALL_RECOVERY_CLEARANCE) / direction.x : 0f;
     }
 
     // 候補位置に本体が入ることを確認し、壁へ戻る成分だけを止めて復帰する。
@@ -3339,6 +3368,9 @@ public class SensorPlayerController : MonoBehaviour
             return false;
 
         playerRigidbody.position = destination;
+        wallRecoverySafePosition = destination;
+        pendingCornerCorrection = Vector3.zero;
+        ceilingCornerJumpPending = false;
         Vector3 velocity = playerRigidbody.linearVelocity;
         debugVelocityBeforeWall = velocity;
         if (wedged || normalX * velocity.x < 0f) velocity.x = 0f;
@@ -3366,39 +3398,22 @@ public class SensorPlayerController : MonoBehaviour
     // 候補位置で頭や胴体が、地形や別の物理Colliderに重ならないことを確認する。
     private bool IsPlayerBodyDestinationClear(Vector3 destination)
     {
-        Vector3 rootPosition = playerRigidbody.transform.position;
-        Vector3 offset = destination - rootPosition;
-        Vector3 interpolationOffset = playerRigidbody.position - rootPosition;
-        Vector3 padding = new Vector3(Mathf.Abs(interpolationOffset.x),
-            Mathf.Abs(interpolationOffset.y), Mathf.Abs(interpolationOffset.z));
+        if (!TryGetPlayerBodyBounds(out Bounds bodyBounds))
+            return false;
 
+        Vector3 offset = destination - playerRigidbody.transform.position;
+        int count = FindWallRecoveryOverlaps(bodyBounds, offset, Physics.AllLayers);
         foreach (Collider body in wallTopBodyColliders)
         {
             if (!IsWallRecoveryBody(body))
                 continue;
 
-            Bounds bounds = body.bounds;
-            Vector3 center = bounds.center + offset;
-            Vector3 extents = bounds.extents + padding;
-            Collider[] candidates = wallRecoveryOverlaps;
-            int count = Physics.OverlapBoxNonAlloc(center, extents, candidates,
-                Quaternion.identity, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            if (count == candidates.Length)
-            {
-                // 密集した場所では固定バッファから漏れたColliderも確認する。
-                candidates = Physics.OverlapBox(center, extents, Quaternion.identity,
-                    Physics.AllLayers, QueryTriggerInteraction.Ignore);
-                count = candidates.Length;
-            }
-
+            Transform bodyTransform = body.transform;
             for (int i = 0; i < count; i++)
             {
-                Collider other = candidates[i];
-                if (other == null || other.attachedRigidbody == playerRigidbody ||
-                    Physics.GetIgnoreCollision(body, other) || !CanCollideForWallRecovery(body, other))
-                    continue;
-
-                if (Physics.ComputePenetration(body, body.transform.position + offset, body.transform.rotation,
+                Collider other = wallRecoveryOverlaps[i];
+                if (IsWallRecoveryPair(body, other) &&
+                    Physics.ComputePenetration(body, bodyTransform.position + offset, bodyTransform.rotation,
                         other, other.transform.position, other.transform.rotation,
                         out _, out float depth) && depth > WALL_RECOVERY_CLEARANCE)
                     return false;
@@ -3408,19 +3423,58 @@ public class SensorPlayerController : MonoBehaviour
         return true;
     }
 
-    // レイヤーの組み合わせと、個別に追加した衝突レイヤーを確認する。
+    // 本体全体の周辺を一度だけ照会する。密集時はバッファを広げて候補の欠落を防ぐ。
+    private int FindWallRecoveryOverlaps(Bounds bodyBounds, Vector3 offset, int layers)
+    {
+        Vector3 interpolationOffset = playerRigidbody.position - playerRigidbody.transform.position;
+        Vector3 padding = new Vector3(Mathf.Abs(interpolationOffset.x),
+            Mathf.Abs(interpolationOffset.y), Mathf.Abs(interpolationOffset.z));
+        while (true)
+        {
+            int count = Physics.OverlapBoxNonAlloc(bodyBounds.center + offset, bodyBounds.extents + padding,
+                wallRecoveryOverlaps, Quaternion.identity, layers, QueryTriggerInteraction.Ignore);
+            if (count < wallRecoveryOverlaps.Length)
+                return count;
+
+            System.Array.Resize(ref wallRecoveryOverlaps, wallRecoveryOverlaps.Length * 2);
+        }
+    }
+
+    // トリガーや衝突無視の相手を補正の対象から外す。
+    private bool IsWallRecoveryPair(Collider body, Collider other)
+    {
+        return other != null && !other.isTrigger && other.attachedRigidbody != playerRigidbody &&
+            !Physics.GetIgnoreCollision(body, other) && CanCollideForWallRecovery(body, other);
+    }
+
+    // レイヤー行列とCollider・Rigidbodyの個別指定から、物理衝突する組み合わせを判定する。
     private bool CanCollideForWallRecovery(Collider body, Collider other)
     {
         int bodyLayer = body.gameObject.layer;
         int otherLayer = other.gameObject.layer;
-        if (!Physics.GetIgnoreLayerCollision(bodyLayer, otherLayer))
-            return true;
+        int bodyLayerBit = 1 << bodyLayer;
+        int otherLayerBit = 1 << otherLayer;
+        bool layerCollision = !Physics.GetIgnoreLayerCollision(bodyLayer, otherLayer);
 
-        Rigidbody otherRigidbody = other.attachedRigidbody;
+        Rigidbody otherBody = other.attachedRigidbody;
         int bodyIncludes = body.includeLayers.value | playerRigidbody.includeLayers.value;
-        return (bodyIncludes & (1 << otherLayer)) != 0 ||
-               (other.includeLayers.value & (1 << bodyLayer)) != 0 ||
-               (otherRigidbody != null && (otherRigidbody.includeLayers.value & (1 << bodyLayer)) != 0);
+        int bodyExcludes = body.excludeLayers.value | playerRigidbody.excludeLayers.value;
+        int otherIncludes = other.includeLayers.value | (otherBody != null ? otherBody.includeLayers.value : 0);
+        int otherExcludes = other.excludeLayers.value | (otherBody != null ? otherBody.excludeLayers.value : 0);
+
+        bool bodyDecision = (bodyExcludes & otherLayerBit) == 0 &&
+            (layerCollision || (bodyIncludes & otherLayerBit) != 0);
+        bool otherDecision = (otherExcludes & bodyLayerBit) == 0 &&
+            (layerCollision || (otherIncludes & bodyLayerBit) != 0);
+        if (bodyDecision == otherDecision)
+            return bodyDecision;
+
+        bool bodyOverride = ((bodyIncludes | bodyExcludes) & otherLayerBit) != 0;
+        bool otherOverride = ((otherIncludes | otherExcludes) & bodyLayerBit) != 0;
+        if (!bodyOverride) return otherDecision;
+        if (!otherOverride) return bodyDecision;
+        if (body.layerOverridePriority == other.layerOverridePriority) return false;
+        return body.layerOverridePriority > other.layerOverridePriority ? bodyDecision : otherDecision;
     }
 
     // プレイヤーのRigidbodyに属する、有効な物理Colliderを判定する。
@@ -3428,18 +3482,6 @@ public class SensorPlayerController : MonoBehaviour
     {
         return body != null && body.enabled && body.gameObject.activeInHierarchy &&
             !body.isTrigger && body.attachedRigidbody == playerRigidbody;
-    }
-
-    // 以前の物理ステップの壁や法線を、次の補正へ持ち越さない。
-    private void ClearWallRecoveryContacts()
-    {
-        wallRecoveryBody = null;
-        wallRecoveryTerrain = null;
-        wallRecoveryDepth = 0f;
-        wallRecoveryNormalX = 0f;
-        wallRecoveryHasLeftWall = false;
-        wallRecoveryHasRightWall = false;
-        wallRecoveryContactStep = double.NegativeInfinity;
     }
 
     // アニメーション更新後のポーズに、床食い込み中の坂の角度を重ねる。
@@ -4453,8 +4495,8 @@ public class SensorPlayerController : MonoBehaviour
     void OnDisable()
     {
         if (IsImpactFrameFrozen) impactFrameOwner.CancelForPlayer(this);
-        ClearWallRecoveryContacts();
-        wallRecoveryMotionStep = double.NegativeInfinity;
+        wallRecoverySafePosition = null;
+        wallRecoveryStepDistance = 0f;
         diggingContactSlowStart = float.NegativeInfinity;
         keepBufferedDiggingFacingUntilTick = false;
         impactBufferedDiggingMove = 0f;

@@ -316437,6 +316437,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 1903869215}
     m_Modifications:
+    - target: {fileID: 351091611510739325, guid: 8b6c165a24a7021498124562437e381e, type: 3}
+      propertyPath: enemyData
+      value: 
+      objectReference: {fileID: 11400000, guid: 86ad54ff33553e142bd88cdfae4866cd, type: 2}
     - target: {fileID: 2238127388378639822, guid: 8b6c165a24a7021498124562437e381e, type: 3}
       propertyPath: m_LocalPosition.x
       value: 48

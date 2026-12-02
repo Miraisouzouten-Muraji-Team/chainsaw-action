@@ -12,10 +12,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e3899f69d9f93a14f895ecb2a5b8f7cd, type: 3}
   m_Name: EnemyDig
   m_EditorClassIdentifier: Assembly-CSharp::Project.Tutorial.TutorialDefinition
-  mode: 1
+  mode: 2
+  openImageAndClipWithButton: 0
   fadeSeconds: 0.5
   pages:
-  - title: "\u6575\u98DF\u3044\u8FBC\u307F"
+  - illustration: {fileID: 21300000, guid: e2d646dd4bafdcf40af63e9b5809f21f, type: 3}
+    imageScale: 1.5
+    animatorController: {fileID: 9100000, guid: a4a982f930a02be42a00d50edb613e1f, type: 2}
+    animatorArtworkPrefab: {fileID: 0}
+    zoneExitAnimationSeconds: 0.5
+    animationClip: {fileID: 0}
+    animationFrames: []
+    cycleSeconds: 4
+    title: "\u6575\u98DF\u3044\u8FBC\u307F"
     description: "\u6575\u306B\u98DF\u3044\u8FBC\u307E\u305B\u308B\u3053\u3068\u3082\u53EF\u80FD\u3067\u3059\u3002\u56DE\u8EE2\u6570\u306B\u5FDC\u3058\u3066\u30C0\u30E1\u30FC\u30B8\u3082\u5909\u52D5\u3059\u308B\u3002"
     demo: 11
     buttonLabel: ZL
@@ -26,16 +35,21 @@ MonoBehaviour:
     demoAfterBonusRPM: 35
     demoBonusTravelDuration: 0.04
     demoKnockback: {x: 0.18, y: 0.1}
-    illustration: {fileID: 0}
-    animationFrames: []
     alternateAnimationFrames: []
     triggerPressDuration: 0.08
-    cycleSeconds: 4
     firstPress: 0.2
     secondPress: 0.38
     landing: 0.85
     customRelease: 0.7
-  - title: "\u7A7A\u4E2D\u306E\u6575\u3078\u306E\u98DF\u3044\u8FBC\u307F"
+  - illustration: {fileID: 0}
+    imageScale: 1
+    animatorController: {fileID: 0}
+    animatorArtworkPrefab: {fileID: 0}
+    zoneExitAnimationSeconds: 0.5
+    animationClip: {fileID: 0}
+    animationFrames: []
+    cycleSeconds: 4
+    title: "\u7A7A\u4E2D\u306E\u6575\u3078\u306E\u98DF\u3044\u8FBC\u307F"
     description: "\u7A7A\u4E2D\u306E\u6575\u306B\u3082\u98DF\u3044\u8FBC\u307F\u306F\u6709\u52B9\u3067\u3059\u3002\u30CE\u30C3\u30AF\u30D0\u30C3\u30AF\u306E\u65B9\u5411\u306B\u6CE8\u610F\u3057\u307E\u3057\u3087\u3046\u3002"
     demo: 12
     buttonLabel: ZL
@@ -46,12 +60,13 @@ MonoBehaviour:
     demoAfterBonusRPM: 35
     demoBonusTravelDuration: 0.04
     demoKnockback: {x: 0.18, y: 0.1}
-    illustration: {fileID: 0}
-    animationFrames: []
     alternateAnimationFrames: []
     triggerPressDuration: 0.08
-    cycleSeconds: 4
     firstPress: 0.2
     secondPress: 0.38
     landing: 0.85
     customRelease: 0.7
+  openPromptSprite: {fileID: 0}
+  previousPageSprite: {fileID: 0}
+  nextPageSprite: {fileID: 0}
+  closeSprite: {fileID: 0}

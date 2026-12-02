@@ -44,6 +44,23 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     [Tooltip("敵の出現と消滅を検索する間隔（秒）です。矢印の位置と画面内判定は毎フレーム更新します。")]
     [SerializeField, Min(0.05f)] private float scanInterval = 0.2f;
 
+    [Header("距離によるサイズと表示時間")]
+    [Tooltip("この距離以下では矢印を最小倍率で表示します。プレイヤーからのワールド距離です。")]
+    [SerializeField, Min(0f)] private float nearDistance = 5f;
+
+    [Tooltip("この距離以上では矢印を最大倍率で表示します。プレイヤーからのワールド距離です。")]
+    [SerializeField, Min(0f)] private float farDistance = 25f;
+
+    [Tooltip("近い敵の矢印の倍率です。1はPrefabの元の大きさです。")]
+    [SerializeField, Min(0.01f)] private float minScale = 0.7f;
+
+    [Tooltip("遠い敵の矢印の倍率です。最小倍率以上の値を使います。")]
+    [SerializeField, Min(0.01f)] private float maxScale = 1.3f;
+
+    [Tooltip("敵が画面に入ってから矢印を残す時間です。0にすると入った時点で消えます。")]
+    [SerializeField, Min(0f)] private float onScreenHoldSeconds = 0.35f;
+
+    [Header("HUDとの重なり")]
     [Tooltip("自動判定に加えて避けたいUI領域です。ワールド空間のUIや、複数のUIを含む親のRectTransformも指定できます。")]
     [SerializeField] private RectTransform[] extraHudAreas = Array.Empty<RectTransform>();
 
@@ -62,6 +79,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         public Vector2 Target;
         public float DistanceSquared;
         public int EnemyId;
+        public bool IsOnScreen;
     }
 
     private sealed class WarningView
@@ -70,6 +88,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         public CanvasGroup Group;
         public Transform RotationTarget;
         public Quaternion BaseRotation;
+        public double OnScreenSince;
     }
 
     private readonly List<Collider> activeAreas = new();
@@ -204,11 +223,13 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         CollectHudRects(rootCanvas, camera, uiCamera, display);
         foreach (Warning warning in warnings)
         {
-            if (!BattleAreaWarningPlacement.TryPlace(display, origin, warning.Target, warningLayoutSize, blockedRects,
-                Mathf.Max(0f, padding), warningPivotOffset, warningRotatesAtRoot, out Rect footprint, out float angle)) continue;
+            float scale = GetWarningScale(warning.DistanceSquared);
+            // 表示倍率を、画面端やHUDとの重なり判定にも反映する。
+            if (!BattleAreaWarningPlacement.TryPlace(display, origin, warning.Target, warningLayoutSize * scale, blockedRects,
+                Mathf.Max(0f, padding), warningPivotOffset * scale, warningRotatesAtRoot, out Rect footprint, out float angle)) continue;
 
             float alpha = hasPlayerBounds && playerRect.Overlaps(footprint) ? playerOverlapAlpha : 1f;
-            ShowWarning(warning.EnemyId, footprint.center, angle, alpha);
+            ShowWarning(warning.EnemyId, footprint.center, angle, alpha, scale);
             placedEnemies.Add(warning.EnemyId);
             blockedRects.Add(footprint);
         }
@@ -296,16 +317,20 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         return offset;
     }
 
-    // エリア内にいる生存敵のうち、描画範囲が画面外の敵の座標を集める。
+    // エリア内の生存敵から、画面外にいる敵と表示を保持中の敵を集める。
     private void CollectWarnings(Camera camera, Camera uiCamera, Rect cameraPixels, Rect display,
         Vector2 origin, Vector3 playerPosition, Vector3 shakeOffset)
     {
         warnings.Clear();
+        double now = Time.timeAsDouble;
         foreach (EnemyTarget enemy in enemies)
         {
             if (enemy.Root == null || !enemy.Root.gameObject.activeInHierarchy || enemy.Root.gameObject.layer != enemyLayer ||
-                (enemy.Health != null && enemy.Health.IsDead) || !IsInActiveArea(enemy.Root.position) ||
-                IsEnemyOnScreen(enemy, camera, shakeOffset, out Vector3 target)) continue;
+                (enemy.Health != null && enemy.Health.IsDead) || !IsInActiveArea(enemy.Root.position)) continue;
+
+            int enemyId = enemy.Root.GetInstanceID();
+            bool isOnScreen = IsEnemyOnScreen(enemy, camera, shakeOffset, out Vector3 target);
+            if (!ShouldShowWarning(enemyId, isOnScreen, now)) continue;
 
             // ワールド側にも同じ差分を足し、実際のカメラを揺らしたまま揺れる前の投影を得る。
             Vector3 viewPoint = camera.WorldToViewportPoint(target + shakeOffset);
@@ -318,7 +343,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             if (!TryToLocal(ViewportToPixels(viewPoint, cameraPixels), uiCamera, out Vector2 targetPoint)) continue;
             if (display.Contains(targetPoint))
             {
-                // カメラの背後などで投影先が画面内に来る場合も、同じ方向の外側へ向ける。
+                // 保持中などに投影先が画面内に来ても、矢印は敵がいる側の端を向く。
                 Vector2 direction = (targetPoint - origin).normalized;
                 if (direction == Vector2.zero) direction = Vector2.right;
                 targetPoint += direction * display.size.magnitude;
@@ -328,25 +353,47 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             {
                 Target = targetPoint,
                 DistanceSquared = (enemy.Root.position - playerPosition).sqrMagnitude,
-                EnemyId = enemy.Root.GetInstanceID()
+                EnemyId = enemyId,
+                IsOnScreen = isOnScreen
             });
         }
 
-        // 空きが少ないときは近い敵を優先し、同距離なら順番を固定する。
+        // 画面外の敵を先に配置し、同じ表示状態なら近い敵を優先する。
         warnings.Sort(CompareWarnings);
     }
 
-    // モデルが少しでも映る場合は矢印を省き、モデルがなければ敵の原点で確認する。
+    // 表示中の矢印だけ、敵が画面に入ってから指定時間まで維持する。
+    private bool ShouldShowWarning(int enemyId, bool isOnScreen, double now)
+    {
+        if (!visibleWarnings.TryGetValue(enemyId, out WarningView view))
+            return !isOnScreen;
+
+        if (!isOnScreen)
+        {
+            view.OnScreenSince = -1d;
+            return true;
+        }
+
+        if (view.OnScreenSince < 0d)
+            view.OnScreenSince = now;
+
+        return now - view.OnScreenSince < onScreenHoldSeconds;
+    }
+
+    // 向きを計算するため、画面に入った敵についてもモデル全体の中心を取得する。
+    // モデルがない敵はオブジェクトの原点で判定する。
     private bool IsEnemyOnScreen(EnemyTarget enemy, Camera camera, Vector3 shakeOffset, out Vector3 target)
     {
         Bounds combined = default;
         bool hasModel = false;
+        bool isOnScreen = false;
         target = enemy.Root.position;
         foreach (Renderer renderer in enemy.Renderers)
         {
             if (!IsModelRenderer(renderer)) continue;
             Bounds bounds = renderer.bounds;
-            if (GeometryUtility.TestPlanesAABB(viewPlanes, bounds)) return true;
+            if (!isOnScreen)
+                isOnScreen = GeometryUtility.TestPlanesAABB(viewPlanes, bounds);
             if (hasModel) combined.Encapsulate(bounds);
             else combined = bounds;
             hasModel = true;
@@ -355,7 +402,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         if (hasModel)
         {
             target = combined.center;
-            return false;
+            return isOnScreen;
         }
 
         Vector3 point = camera.WorldToViewportPoint(target + shakeOffset);
@@ -468,16 +515,29 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         return false;
     }
 
-    // 表示位置と透明度を外側の親で調整し、Prefab内のPivotを敵の方向に向ける。
-    private void ShowWarning(int enemyId, Vector2 position, float angle, float alpha)
+    // プレイヤーからの距離を、近距離と遠距離の間で倍率へ変換する。
+    private float GetWarningScale(float distanceSquared)
+    {
+        float near = Mathf.Max(0f, nearDistance);
+        float far = Mathf.Max(near + 0.01f, farDistance);
+        float smaller = Mathf.Max(0.01f, minScale);
+        float larger = Mathf.Max(smaller, maxScale);
+        float t = Mathf.InverseLerp(near, far, Mathf.Sqrt(distanceSquared));
+        return Mathf.Lerp(smaller, larger, t);
+    }
+
+    // Prefabの外側で位置、倍率、透明度を調整し、Prefab内のPivotを敵に向ける。
+    private void ShowWarning(int enemyId, Vector2 position, float angle, float alpha, float scale)
     {
         if (!visibleWarnings.TryGetValue(enemyId, out WarningView view))
         {
             view = pooledWarnings.Count > 0 ? pooledWarnings.Pop() : CreateWarningView();
+            view.OnScreenSince = -1d;
             visibleWarnings.Add(enemyId, view);
         }
 
         view.Holder.anchoredPosition = position;
+        view.Holder.localScale = new Vector3(scale, scale, 1f);
         view.RotationTarget.localRotation = Quaternion.Euler(0f, 0f, angle) * view.BaseRotation;
         view.Group.alpha = Mathf.Clamp01(alpha);
         if (!view.Holder.gameObject.activeSelf) view.Holder.gameObject.SetActive(true);
@@ -591,9 +651,12 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         renderer.gameObject.activeInHierarchy &&
         (renderer is SkinnedMeshRenderer || renderer is MeshRenderer || renderer is SpriteRenderer);
 
-    // 並び順を距離と敵のIDで決める。
+    // 並び順を画面内外、距離、敵のIDで決める。
     private static int CompareWarnings(Warning a, Warning b)
     {
+        int screenOrder = a.IsOnScreen.CompareTo(b.IsOnScreen);
+        if (screenOrder != 0) return screenOrder;
+
         int distance = a.DistanceSquared.CompareTo(b.DistanceSquared);
         return distance != 0 ? distance : a.EnemyId.CompareTo(b.EnemyId);
     }

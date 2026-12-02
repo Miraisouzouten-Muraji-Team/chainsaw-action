@@ -208979,6 +208979,10 @@ PrefabInstance:
       propertyPath: m_Layer
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 8801434381536361357, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: chainsawTip
+      value: 
+      objectReference: {fileID: 1211072427}
     - target: {fileID: 8819875367603587682, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Size.x
       value: 48.826294
@@ -409919,6 +409923,11 @@ Transform:
   m_Children: []
   m_Father: {fileID: 2126690385}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!4 &1211072427 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 6278989849660050634, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 703966299}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &1211335139
 GameObject:
   m_ObjectHideFlags: 0

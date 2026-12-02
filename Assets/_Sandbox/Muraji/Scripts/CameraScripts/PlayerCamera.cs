@@ -45,11 +45,16 @@ public class PlayerCamera : MonoBehaviour
     [SerializeField] private bool debugAreaLimited;
 
     private Camera targetCamera;
+    private Rigidbody playerBody;
     private float normalOrthographicSize;
+    private enum DiggingZoomMode { Normal, Accelerator, Enemy }
+
     private float diggingZoomVelocity;
-    private bool wasDiggingForZoom;
+    private DiggingZoomMode diggingZoomMode;
     private float diggingZoomStartSize;
     private float diggingZoomProgress = 1f;
+    private float diggingZoomTransitionTime;
+    private AnimationCurve diggingZoomTransitionCurve;
     private Collider currentArea;
     private float smoothedFacingDirection;
     // 登録されているエリア数を公開する。
@@ -130,6 +135,7 @@ public class PlayerCamera : MonoBehaviour
             chainsawAccelerator = playerController.GetComponentInChildren<ChainsawAccelerator>(true);
         }
 
+        playerBody = playerController.GetComponent<Rigidbody>();
         normalOrthographicSize = targetCamera.orthographicSize;
         smoothedFacingDirection =
             playerController.FacingDirection;
@@ -145,7 +151,7 @@ public class PlayerCamera : MonoBehaviour
         transform.position = initialPosition;
     }
 
-    // ピクセル描画用カメラがLateUpdateで投影設定をコピーする前に、引きの量を反映する。
+    // ピクセル描画用カメラがLateUpdateで投影設定をコピーする前に、画角を更新する。
     private void Update()
     {
         float deltaTime = Time.deltaTime;
@@ -155,74 +161,105 @@ public class PlayerCamera : MonoBehaviour
             return;
         }
 
-        bool isDiggingForZoom = chainsawDigging != null &&
-            chainsawDigging.isActiveAndEnabled && chainsawDigging.IsDigging &&
-            chainsawAccelerator != null && chainsawAccelerator.isActiveAndEnabled;
-
-        if (isDiggingForZoom != wasDiggingForZoom)
+        DiggingZoomMode nextMode = GetDiggingZoomMode();
+        if (nextMode != diggingZoomMode)
         {
-            // 再食い込みでも、その瞬間に映っている画角から同じ時間で補間する。
-            wasDiggingForZoom = isDiggingForZoom;
+            bool enteringEnemy = nextMode == DiggingZoomMode.Enemy;
+            bool leavingEnemy = diggingZoomMode == DiggingZoomMode.Enemy;
+            diggingZoomTransitionTime = enteringEnemy
+                ? cameraData.enemyDiggingZoomInTime
+                : leavingEnemy ? cameraData.enemyDiggingZoomOutTime : cameraData.diggingZoomSmoothTime;
+            diggingZoomTransitionCurve = enteringEnemy || leavingEnemy ? cameraData.enemyDiggingZoomCurve : null;
+
+            // 解除の途中で再び食い込んだ場合も、今映っている画角から補間を始める。
+            diggingZoomMode = nextMode;
             diggingZoomStartSize = targetCamera.orthographicSize;
             diggingZoomProgress = 0f;
             diggingZoomVelocity = 0f;
         }
 
-        float targetSize = normalOrthographicSize;
-        if (isDiggingForZoom)
-        {
-            float ratio = chainsawAccelerator.PowerRatio;
-            AnimationCurve diggingZoomCurve = cameraData.diggingZoomCurve;
-            float zoom = diggingZoomCurve != null && diggingZoomCurve.length > 0
-                ? Mathf.Clamp01(diggingZoomCurve.Evaluate(ratio))
-                : ratio;
-            targetSize *= Mathf.Lerp(1f, Mathf.Max(1f, cameraData.diggingZoomMultiplier), zoom);
-        }
-
-        float diggingZoomSmoothTime = cameraData.diggingZoomSmoothTime;
-        if (diggingZoomSmoothTime <= 0f)
-        {
-            targetCamera.orthographicSize = targetSize;
-            diggingZoomProgress = 1f;
-            diggingZoomVelocity = 0f;
-            return;
-        }
-
+        float targetSize = GetDiggingZoomTargetSize();
         if (diggingZoomProgress < 1f)
         {
-            // アクセル値は引きの大きさに使い、経過時間だけで補間の進み具合を決める。
-            diggingZoomProgress = Mathf.Min(1f, diggingZoomProgress + deltaTime / diggingZoomSmoothTime);
-            targetCamera.orthographicSize = diggingZoomProgress >= 1f
-                ? targetSize
-                : Mathf.SmoothStep(diggingZoomStartSize, targetSize, diggingZoomProgress);
+            diggingZoomProgress = diggingZoomTransitionTime <= 0f
+                ? 1f
+                : Mathf.Min(1f, diggingZoomProgress + deltaTime / diggingZoomTransitionTime);
+
+            if (diggingZoomProgress >= 1f)
+            {
+                targetCamera.orthographicSize = targetSize;
+            }
+            else if (diggingZoomTransitionCurve != null && diggingZoomTransitionCurve.length > 0)
+            {
+                float blend = Mathf.Clamp01(diggingZoomTransitionCurve.Evaluate(diggingZoomProgress));
+                targetCamera.orthographicSize = Mathf.Lerp(diggingZoomStartSize, targetSize, blend);
+            }
+            else
+            {
+                targetCamera.orthographicSize = Mathf.SmoothStep(diggingZoomStartSize, targetSize, diggingZoomProgress);
+            }
             return;
         }
 
-        if (Mathf.Abs(targetCamera.orthographicSize - targetSize) < 0.0001f)
+        float smoothTime = diggingZoomMode == DiggingZoomMode.Enemy
+            ? cameraData.enemyDiggingZoomInTime : cameraData.diggingZoomSmoothTime;
+        if (smoothTime <= 0f || Mathf.Abs(targetCamera.orthographicSize - targetSize) < 0.0001f)
         {
             targetCamera.orthographicSize = targetSize;
             diggingZoomVelocity = 0f;
             return;
         }
 
-        // 切り替え完了後も、食い込みが続いている間の細かなアクセル変化をなめらかに反映する。
+        // 切り替え完了後のアクセル値や、Inspectorから調整した拡大率の変化をなめらかに反映する。
         targetCamera.orthographicSize = Mathf.SmoothDamp(
             targetCamera.orthographicSize, targetSize, ref diggingZoomVelocity,
-            diggingZoomSmoothTime, Mathf.Infinity, deltaTime);
+            smoothTime, Mathf.Infinity, deltaTime);
     }
 
-    // 復活や無効化のときに、通常の画角と補間速度へ戻す。
+    // 食い込み先とSOの設定から、敵用・アクセル連動・通常のいずれかのズームを選ぶ。
+    private DiggingZoomMode GetDiggingZoomMode()
+    {
+        if (chainsawDigging == null || !chainsawDigging.isActiveAndEnabled || !chainsawDigging.IsDigging)
+            return DiggingZoomMode.Normal;
+
+        if (chainsawDigging.Surface == ChainsawSurface.Enemy &&
+            (!chainsawDigging.IsWeakEnemyAttack || cameraData.useEnemyDiggingZoomForWeakAttack))
+            return DiggingZoomMode.Enemy;
+
+        return chainsawAccelerator != null && chainsawAccelerator.isActiveAndEnabled
+            ? DiggingZoomMode.Accelerator : DiggingZoomMode.Normal;
+    }
+
+    // 通常のOrthographic Sizeを基準に、選択中のズームの目標値を求める。
+    private float GetDiggingZoomTargetSize()
+    {
+        if (diggingZoomMode == DiggingZoomMode.Enemy)
+            return normalOrthographicSize / Mathf.Max(1f, cameraData.enemyDiggingZoomMagnification);
+
+        if (diggingZoomMode != DiggingZoomMode.Accelerator)
+            return normalOrthographicSize;
+
+        float ratio = chainsawAccelerator.PowerRatio;
+        AnimationCurve curve = cameraData.diggingZoomCurve;
+        float zoom = curve != null && curve.length > 0 ? Mathf.Clamp01(curve.Evaluate(ratio)) : ratio;
+        return normalOrthographicSize * Mathf.Lerp(1f, Mathf.Max(1f, cameraData.diggingZoomMultiplier), zoom);
+    }
+
+    // 復活や無効化のときに、通常の画角へ戻して補間状態を消す。
     private void ResetDiggingZoom()
     {
         if (targetCamera != null && normalOrthographicSize > 0f)
             targetCamera.orthographicSize = normalOrthographicSize;
 
-        wasDiggingForZoom = false;
+        diggingZoomMode = DiggingZoomMode.Normal;
         diggingZoomStartSize = normalOrthographicSize;
         diggingZoomProgress = 1f;
+        diggingZoomTransitionTime = 0f;
+        diggingZoomTransitionCurve = null;
         diggingZoomVelocity = 0f;
     }
 
+    // カメラを無効にするときに、現在のズームを初期値へ戻す。
     private void OnDisable()
     {
         ResetDiggingZoom();
@@ -351,6 +388,32 @@ public class PlayerCamera : MonoBehaviour
     public bool UsesPlayer(SensorPlayerController controller)
     {
         return playerController == controller;
+    }
+
+    // 地形の面に沿って実際に移動している間だけ、連続する揺れの位置差分を返す。
+    internal bool TryGetDiggingShakeOffset(out Vector3 offset)
+    {
+        offset = Vector3.zero;
+        if (!isActiveAndEnabled || Time.timeScale <= 0f || cameraData == null ||
+            playerController == null || !playerController.isActiveAndEnabled ||
+            playerBody == null || playerBody.isKinematic || chainsawDigging == null ||
+            !chainsawDigging.IsMovementDigging || cameraData.diggingShakeMagnitude <= 0f ||
+            cameraData.diggingShakeFrequency <= 0f)
+        {
+            return false;
+        }
+
+        Vector3 normal = chainsawDigging.SurfaceNormal;
+        Vector3 tangent = new Vector3(normal.y, -normal.x, 0f).normalized;
+        // 地形へ押し付ける速度は除外し、壁に止められている間も揺れを出さない。
+        float travelSpeed = Mathf.Abs(Vector3.Dot(playerBody.linearVelocity, tangent));
+        if (travelSpeed <= Mathf.Max(0f, cameraData.diggingShakeMinSpeed)) return false;
+
+        float phase = Time.time * cameraData.diggingShakeFrequency;
+        float x = Mathf.Clamp01(Mathf.PerlinNoise(phase, 0.37f)) * 2f - 1f;
+        float y = Mathf.Clamp01(Mathf.PerlinNoise(0.73f, phase)) * 2f - 1f;
+        offset = new Vector3(x, y, 0f) * cameraData.diggingShakeMagnitude;
+        return true;
     }
 
     // 食い込み状態を優先し、それ以外は接地状態からSOの設定を選ぶ。

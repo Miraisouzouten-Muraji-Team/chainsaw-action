@@ -67,6 +67,39 @@ public class CameraData : ScriptableObject
     [Min(0f)]
     public float diggingZoomSmoothTime = 0.18f;
 
+    [Header("敵食い込み時のズーム")]
+
+    [Tooltip("敵に食い込んでいる間の拡大率です。1.25なら通常の1.25倍の大きさに見え、1なら通常の画角になります。")]
+    [Min(1f)]
+    public float enemyDiggingZoomMagnification = 1.25f;
+
+    [Tooltip("敵に食い込んでから、指定した拡大率に達するまでの秒数です。0ならすぐに切り替わります。")]
+    [Min(0f)]
+    public float enemyDiggingZoomInTime = 0.4f;
+
+    [Tooltip("敵から食い込みが外れてから、次の状態の画角に戻るまでの秒数です。0ならすぐに切り替わります。")]
+    [Min(0f)]
+    public float enemyDiggingZoomOutTime = 0.25f;
+
+    [Tooltip("敵食い込みの開始と解除で使う補間カーブです。横軸は経過の割合、縦軸はズームの進み具合です。左端を0、右端を1に設定してください。")]
+    public AnimationCurve enemyDiggingZoomCurve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+
+    [Tooltip("オンにすると、弱攻撃からの食い込みにも敵食い込み用のズームを適用します。")]
+    public bool useEnemyDiggingZoomForWeakAttack;
+
+    [Header("食い込み時のカメラシェイク")]
+    [Tooltip("食い込み中のカメラシェイク")]
+    [Min(0f)]
+    public float diggingShakeMagnitude = 0.1f;
+
+    [Tooltip("食い込み中のカメラシェイクの速度です。0なら揺れません。")]
+    [Min(0f)]
+    public float diggingShakeMinSpeed = 0.1f;
+
+    [Tooltip("食い込み中のカメラシェイクの周波数です。")]
+    [Min(0f)]
+    public float diggingShakeFrequency = 10f;
+
     [Header("旧カメラとの互換用")]
 
     [Tooltip("旧カメラ用の追加先読み距離です。今回の状態別カメラでは使いません。各オフセットのXで調整してください。")]

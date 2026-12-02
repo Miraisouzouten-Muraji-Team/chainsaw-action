@@ -168,7 +168,7 @@ public class SensorChainsawDigging : MonoBehaviour
         return SensorChainsawContactDetector.CanReceiveEnemyHit(contact.Enemy);
     }
 
-    // 通常敵食い込みと同じ間隔・消費・攻撃データでダメージを送り、3回成立で振り抜きへ進める。
+    // 通常敵食い込みと同じ間隔で連撃を進め、必要な回数が成立したら次の間隔で振り抜く。
     private void TickWeakEnemyAttack(float deltaTime)
     {
         if (!HasActiveEnemyTarget())
@@ -183,6 +183,8 @@ public class SensorChainsawDigging : MonoBehaviour
         // ヒットストップをまたいだ連続送信を防ぐため、1回の物理更新につき1命中とする。
         if (timer < interval) return;
         timer = 0f;
+        // 設定回数の食い込みが済んでいれば、次の攻撃間隔は振り抜きに使う。
+        if (chainsawAttack.TryFinishWeakEnemyAttack(contact.Point)) return;
         if (TrySendEnemyDiggingDamage()) chainsawAttack.RegisterWeakEnemyDamage();
     }
 
@@ -329,6 +331,28 @@ public class SensorChainsawDigging : MonoBehaviour
     // 同じ食い込み中に押し出しを繰り返し、敵と追従中のプレイヤーを加速させない。
     private bool enemyPushApplied;
 
+    // 弱攻撃で実際に当たった敵の判定と、横方向に空ける距離を返す。
+    public bool TryGetWeakAttackSeparationTarget(out Bounds targetBounds, out float gap)
+    {
+        targetBounds = default;
+        gap = 0f;
+
+        Collider target = contact.Collider;
+        if (!IsWeakEnemyAttack || target == null || !target.enabled ||
+            !target.gameObject.activeInHierarchy)
+            return false;
+
+        targetBounds = target.bounds;
+        gap = Mathf.Max(0f, diggingParameter.weakAttackSeparationGap);
+        return true;
+    }
+
+    // 安全に移動できる分だけ、弱攻撃中のプレイヤーの横方向の追従位置をずらす。
+    public void ApplyWeakAttackSeparation(float offsetX)
+    {
+        if (IsWeakEnemyAttack) enemyFollowOffset.x += offsetX;
+    }
+
     // 継続中の敵に対して、開始時の位置差を保つプレイヤーの追従先を返す。
     public bool TryGetEnemyFollowPosition(out Vector3 position)
     {
@@ -348,6 +372,10 @@ public class SensorChainsawDigging : MonoBehaviour
     private float timer;
     private float evadeUntil;
     private float pendingDash;
+
+    // 次に通常の食い込み準備を許可する時刻と、長押し中の地形再接続を保持する。
+    private double preparationReadyAt = double.NegativeInfinity;
+    private bool resumeAfterTerrainLoss;
 
     private float lastPressTime = float.NegativeInfinity;
 
@@ -423,6 +451,21 @@ public class SensorChainsawDigging : MonoBehaviour
         }
     }
 
+    // 設定が有効なら、弱攻撃から食い込みへの直接遷移を待機経由にする。
+    public bool IsPreparationCooldownEnabled =>
+        diggingParameter != null && diggingParameter.preparationCooldownSeconds > 0f;
+
+    // ゲーム内時刻で、新しい準備を開始できるか判定する。
+    private bool IsPreparationCoolingDown =>
+        IsPreparationCooldownEnabled && Time.timeAsDouble < preparationReadyAt;
+
+    // 通常食い込みの解除または弱攻撃の終了を起点に、次の開始を遅らせる。
+    public void BeginPreparationCooldown()
+    {
+        if (!IsPreparationCooldownEnabled) return;
+        preparationReadyAt = Time.timeAsDouble + diggingParameter.preparationCooldownSeconds;
+    }
+
     // 操作モードと接地状態に応じて、食い込み要求を更新する。
     public void HandleInput(
         bool pressed,
@@ -440,9 +483,14 @@ public class SensorChainsawDigging : MonoBehaviour
 
         if (IsWeakEnemyAttack) return; // 弱攻撃の接続は3回の命中または中断で解除する。
 
+        // 長押しを離したら、地形の再接続待ちを次の入力へ持ち越さない。
+        if (!held) resumeAfterTerrainLoss = false;
+
         // 予約中にボタンを離していても、押下を1回実行してから通常のHold解除へ戻す。
         if (fromImpactBuffer)
         {
+            // クールタイム中の押下予約は、接触判定に引き継がない。
+            if (!IsRequested && IsPreparationCoolingDown) return;
             bufferedRequestAwaitingTick = true;
         }
         else if (bufferedRequestAwaitingTick && !pressed && !attacking)
@@ -502,7 +550,8 @@ public class SensorChainsawDigging : MonoBehaviour
             // 硬直や離脱で開始できなかった場合も、長押し中なら操作可能になった時点で構える。
             if (held && !IsRequested && (allowHeldPreparation || fromImpactBuffer))
             {
-                BeginRequest(facingDirection, waitForContact: true);
+                BeginRequest(facingDirection, waitForContact: true,
+                    reattachAfterTerrainLoss: resumeAfterTerrainLoss);
             }
         }
     }
@@ -510,7 +559,8 @@ public class SensorChainsawDigging : MonoBehaviour
     // ホールド操作から通常の食い込みを開始できる状態かを返す。
     public bool CanResumeHeldDigging =>
         isActiveAndEnabled && !IsWeakEnemyAttack && !IsRequested && !IsDigging &&
-        diggingParameter != null && diggingParameter.inputMode == InputMode.Hold;
+        diggingParameter != null && diggingParameter.inputMode == InputMode.Hold &&
+        !IsPreparationCoolingDown;
 
     // 弱攻撃が正常に終わったときだけ、継続中のホールド入力で通常の食い込みを始める。
     public bool ResumeHeldDiggingAfterAttack(float facingDirection, bool isGrounded)
@@ -547,7 +597,8 @@ public class SensorChainsawDigging : MonoBehaviour
         bool keepWaiting = held && IsMovementDigging && diggingParameter != null &&
             diggingParameter.inputMode == InputMode.Hold;
         Cancel(false);
-        if (!keepWaiting || !CanResumeHeldDigging) return;
+        resumeAfterTerrainLoss = keepWaiting;
+        if (!resumeAfterTerrainLoss || !CanResumeHeldDigging) return;
 
         // 元の面を離れた物理ステップでは再接続せず、離脱慣性を適用してから判定する。
         BeginRequest(facingDirection, waitForContact: true, reattachAfterTerrainLoss: true);
@@ -557,6 +608,10 @@ public class SensorChainsawDigging : MonoBehaviour
     private void BeginRequest(float facingDirection, bool waitForContact, bool waitBrieflyOnGround = false,
         bool blendFromAttack = false, bool adoptAnimatorTransition = false, bool reattachAfterTerrainLoss = false)
     {
+        // 入力経路を問わず、接触判定や準備モーションの開始前に待機時間を確認する。
+        if (IsPreparationCoolingDown) return;
+
+        resumeAfterTerrainLoss = false;
         particleFrameSurface = ChainsawSurface.None;
         DiggingParticleFrameChanged?.Invoke();
         detector.SetFacingDirection(facingDirection);
@@ -1494,6 +1549,11 @@ public class SensorChainsawDigging : MonoBehaviour
     // 弱攻撃へ移るときだけ、解除した食い込みの姿勢をブレンド元に残す。
     public void Cancel(bool immediate, bool keepAnimationPose)
     {
+        // 準備中・実行中の通常食い込みを解除したときだけ、待機時間を開始する。
+        if (!IsWeakEnemyAttack && (IsRequested || IsDigging))
+            BeginPreparationCooldown();
+
+        resumeAfterTerrainLoss = false;
         lowSpeedHitCount = 0;
         pendingEnemyReboundDirection = 0f;
         enemyDefeatJumpPending = false;
@@ -1570,6 +1630,8 @@ public class SensorChainsawDigging : MonoBehaviour
     private void OnDisable()
     {
         Cancel(true);
+        // 無効化前の待機時刻は、次回の有効化に引き継がない。
+        preparationReadyAt = double.NegativeInfinity;
         evadeUntil = 0f;
         movementCollisionWindow = false;
         pendingMovementCollisions.Clear();

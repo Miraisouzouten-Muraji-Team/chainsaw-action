@@ -14,5 +14,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerDiggingRumbleParameter
   lowFrequency: 0.2
   highFrequency: 0.3
-  maximumLowFrequency: 0.7
-  maximumHighFrequency: 0.85
+  maximumLowFrequency: 0.4
+  maximumHighFrequency: 0.6

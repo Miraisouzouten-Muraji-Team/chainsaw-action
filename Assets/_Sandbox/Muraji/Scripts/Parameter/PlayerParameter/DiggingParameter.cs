@@ -11,9 +11,17 @@ public class DiggingParameter : ScriptableObject
     [Tooltip("Toggle：押すたび切替／Hold：長押し")]
     public SensorChainsawDigging.InputMode inputMode = SensorChainsawDigging.InputMode.Toggle;
 
+    [Tooltip("食い込みの準備・実行を解除したとき、または弱攻撃が終わったときから、次の食い込み準備まで待つ秒数です。0にすると待ちません。")]
+    [Min(0f)]
+    public float preparationCooldownSeconds = 0.15f;
+
     [Tooltip("開始ボーナスに必要な回転速度の割合")]
     [Range(0f, 1f)]
     public float bonusThreshold = 0.8f;
+
+    [Tooltip("弱攻撃の初段で本体が重なったとき、敵の当たり判定とプレイヤーの間に空ける横の距離です。")]
+    [Min(0f)]
+    public float weakAttackSeparationGap = 0.05f;
 
     [Header("床")]
     [Tooltip("速度加算＝回転速度÷この値")]

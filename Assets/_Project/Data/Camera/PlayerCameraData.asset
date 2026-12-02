@@ -49,4 +49,7 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   diggingZoomSmoothTime: 1
+  diggingShakeMagnitude: 0.05
+  diggingShakeMinSpeed: 1
+  diggingShakeFrequency: 100
   directionLookAhead: 3.5

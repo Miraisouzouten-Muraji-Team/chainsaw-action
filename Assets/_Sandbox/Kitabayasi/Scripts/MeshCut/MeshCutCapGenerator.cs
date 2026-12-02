@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using Unity.Profiling;
 using CutSegment = MeshPlaneSplitter.CutSegment;
 using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
@@ -9,10 +8,6 @@ using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
 /// <summary>通常分割の制約グラフ、CDT、境界整合性検証とCap追加を統括する。</summary>
 internal sealed class MeshCutCapGenerator
 {
-    private static readonly ProfilerMarker validateMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ValidateResult");
-    private static readonly ProfilerMarker applyBoundaryRepairsMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.ApplyBoundaryRepairs");
-    private static readonly ProfilerMarker repairMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ResolveOverlappingRegions");
-    private static readonly ProfilerMarker simpleMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.FastPath");
 
     internal static bool TryGenerate(IReadOnlyList<CutSegment> segments, int[][] sourceComponents, int sourceVertexCount,
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
@@ -31,7 +26,6 @@ internal sealed class MeshCutCapGenerator
         List<CutBoundaryPlanarGraph> simpleGraphs = null;
         if (useFastPath)
         {
-            using var scope = simpleMarker.Auto();
             if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
                     ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason))
@@ -46,7 +40,6 @@ internal sealed class MeshCutCapGenerator
         }
 
         int idBeforeFans = nextId;
-        using (applyBoundaryRepairsMarker.Auto())
         {
             if (!CutPieceBoundaryUpdater.TrySeparateTouchingFans(positive, negative, edges, ref nextId, out reason))
                 return Fail(diagnostics, reason, out reason);
@@ -85,8 +78,6 @@ internal sealed class MeshCutCapGenerator
             {
                 overlapRepairs++;
                 string repairFailure = null;
-                using var applyScope = applyBoundaryRepairsMarker.Auto();
-                using var repairScope = repairMarker.Auto();
                 if (winding == null ||
                     (!TryResolveOverlappingFold(graph, all, winding, selected, positive, negative, epsilon,
                         firstCutId, boundaryValidator, out repairedId, out interiorNodes, out overlappingFaces, out repairFailure) &&
@@ -111,7 +102,6 @@ internal sealed class MeshCutCapGenerator
                     reason = boundaryValidator(points);
                     if (!string.IsNullOrEmpty(reason)) return Fail(diagnostics, reason, out reason);
                 }
-                using var applyScope = applyBoundaryRepairsMarker.Auto();
                 if (refreshSurfaceOffsets &&
                     !CutPieceBoundaryUpdater.TryRefreshSplitEdges(positive, negative, group, capSubMesh))
                     return Fail(diagnostics, "修復後にSurfaceの更新対象を再取得できません。", out reason);
@@ -316,7 +306,6 @@ internal sealed class MeshCutCapGenerator
     private static bool TryValidateCap(CutBoundaryPlanarGraph graph, List<int> triangles, Vector3 normal,
         HashSet<int> interiorNodes, ref int nextId, out int[] cornerIds, out string reason)
     {
-        using var scope = validateMarker.Auto();
         cornerIds = null; reason = null;
         var required = graph.GetConstraints();
         double expectedArea = 0;

@@ -2,17 +2,12 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 public sealed partial class ChainsawMeshCutProcessor
 {
-    private static readonly ProfilerMarker prepareConnectivityProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.PrepareConnectivity");
-    private static readonly ProfilerMarker checkSkinnedSeamsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.CheckSkinnedSeams");
 
     private static readonly Dictionary<Mesh, PreparedSourceData> preparedSources =
         new Dictionary<Mesh, PreparedSourceData>();
@@ -107,8 +102,7 @@ public sealed partial class ChainsawMeshCutProcessor
             if (vertices == null && sampleMesh.isReadable)
             {
                 vertices = new List<Vector3>(sampleMesh.vertexCount);
-                using (readSourceVerticesProfilerMarker.Auto())
-                    sampleMesh.GetVertices(vertices);
+                sampleMesh.GetVertices(vertices);
                 if (vertices.Count != sampleMesh.vertexCount ||
                     !TryGetSourceTriangleIndices(sampleMesh, vertices.Count, out triangles, out _, usePool: false))
                     return;
@@ -122,14 +116,12 @@ public sealed partial class ChainsawMeshCutProcessor
 
             if (buildFixedConnectivity)
             {
-                using var prepareScope = prepareConnectivityProfilerMarker.Auto();
                 prepared.Connectivity = MeshConnectedComponentSplitter.BuildConnectedVertexIds(vertices, prepared.Bounds);
                 prepared.SurfaceComponents = MeshPlaneSplitter.BuildSourceSurfaceComponents(
                     sourceMesh, triangles.Count, triangles, prepared.Connectivity);
             }
             if (buildSkinnedConnectivity)
             {
-                using var prepareScope = prepareConnectivityProfilerMarker.Auto();
                 prepared.SkinnedConnectivityAsset = skinnedConnectivityAsset;
                 prepared.SkinnedConnectivity = null;
                 prepared.SkinnedSurfaceComponents = null;
@@ -196,7 +188,6 @@ public sealed partial class ChainsawMeshCutProcessor
     private static bool CheckSkinnedSeams(PreparedSourceData prepared, List<Vector3> vertices,
         float tolerance, out int checkedCount)
     {
-        using var scope = checkSkinnedSeamsProfilerMarker.Auto();
         checkedCount = 0;
         float squaredTolerance = tolerance * tolerance;
         foreach (var seam in prepared.SkinnedSeams)

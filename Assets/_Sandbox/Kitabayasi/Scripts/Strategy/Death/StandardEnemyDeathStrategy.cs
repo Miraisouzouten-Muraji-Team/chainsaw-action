@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 
 /// <summary>
@@ -19,20 +18,6 @@ using UnityEngine;
 public sealed class StandardEnemyDeathStrategy :
     IEnemyDeathStrategy
 {
-    private static readonly ProfilerMarker deathMeshEffectProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Death.Total");
-
-        private static readonly ProfilerMarker normalDeathMeshProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Death.Normal.Total");
-
-
-        private static readonly ProfilerMarker diggingDeathMeshProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Death.Digging.Total");
-
-    private static readonly ProfilerMarker rebuildNormalTrajectoryProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Death.Normal.RebuildTrajectory");
-    private static readonly ProfilerMarker startNormalPieceEffectsProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Death.Normal.StartPieceEffects");
 
     private const float COORDINATE_ROUND_TRIP_WARNING_THRESHOLD = 0.001f;
     private const float SCALE_DIFFERENCE_WARNING_THRESHOLD = 0.001f;
@@ -563,7 +548,6 @@ public sealed class StandardEnemyDeathStrategy :
     /// </summary>
     private void TryBeginDeathMeshEffect()
     {
-        using (deathMeshEffectProfilerMarker.Auto())
         {
             PlayerAttackHitData lethalHit = enemyHealth?.LethalPlayerAttackHitData;
             // HPのDied通知はTakeDamage内で同期実行される。受信直前に確定した
@@ -598,7 +582,6 @@ public sealed class StandardEnemyDeathStrategy :
     /// </summary>
     private void TryBeginDiggingDeathMesh()
     {
-        using (diggingDeathMeshProfilerMarker.Auto())
         {
         if (enemyDiggingMeshDeathEffect == null)
         {
@@ -667,7 +650,6 @@ public sealed class StandardEnemyDeathStrategy :
         AttackData overrideAttackData = null,
         bool forceSinglePiecePerSide = false)
     {
-        using (normalDeathMeshProfilerMarker.Auto())
         {
         if (ShouldRunMeshCutDiagnostics)
         {
@@ -969,7 +951,6 @@ public sealed class StandardEnemyDeathStrategy :
         ChainsawAttackTrajectoryProfile trajectoryProfile,
         Transform trajectoryReferenceTransform)
     {
-        using var rebuildTrajectoryScope = rebuildNormalTrajectoryProfilerMarker.Auto();
         var worldSamples =
             new List<ChainsawBladeTrajectorySample>(
                 trajectoryProfile.SampleCount);
@@ -1591,7 +1572,6 @@ public sealed class StandardEnemyDeathStrategy :
         PlayerAttackHitData lethalHit,
         bool useWeakAttackRotationRatio)
     {
-        using var startPieceEffectsScope = startNormalPieceEffectsProfilerMarker.Auto();
         var cutPieceTransforms =
             new List<Transform>();
 

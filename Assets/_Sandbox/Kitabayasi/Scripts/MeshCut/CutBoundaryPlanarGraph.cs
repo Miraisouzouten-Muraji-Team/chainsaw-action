@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using Unity.Mathematics;
-using Unity.Profiling;
 using UnityEngine;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
 
@@ -14,9 +13,6 @@ internal sealed class CutBoundaryPlanarGraph
     private const int MAX_PAIR_TESTS = 2000000;
     private const int MAX_FOLD_FACES = 3;
     private const double MAX_FOLD_AREA_RATIO = 0.005;
-    private static readonly ProfilerMarker graphMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.BuildPlanarGraph");
-    private static readonly ProfilerMarker intersectionMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ResolveIntersections");
-    private static readonly ProfilerMarker regionMarker = new ProfilerMarker("EnemyMeshCut.SplitPlane.Cap.ClassifyRegions");
 
     internal readonly struct Node
     {
@@ -91,7 +87,6 @@ internal sealed class CutBoundaryPlanarGraph
     internal static bool TryBuild(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,
         float epsilon, ref int nextId, out CutBoundaryPlanarGraph graph, out string reason)
     {
-        using var scope = graphMarker.Auto();
         graph = null; reason = null;
         if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
         { reason = "制約辺数が安全範囲外です。"; return false; }
@@ -131,7 +126,6 @@ internal sealed class CutBoundaryPlanarGraph
     internal static bool TryBuildSimple(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,
         float epsilon, out CutBoundaryPlanarGraph graph, out string reason)
     {
-        using var scope = graphMarker.Auto();
         graph = null;
         reason = null;
         if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
@@ -173,7 +167,6 @@ internal sealed class CutBoundaryPlanarGraph
 
     private bool TryResolveIntersections(bool allowRepair, ref int nextId, out string reason)
     {
-        using var scope = intersectionMarker.Auto();
         reason = null;
         int count = SourceEdges.Count;
         var order = ArrayPool<SweepEdge>.Shared.Rent(count);
@@ -282,7 +275,6 @@ internal sealed class CutBoundaryPlanarGraph
     // CDTのFaceを方向付き制約辺から分類する。Bridgeや単純Polygon化は不要。
     internal bool TryClassify(IReadOnlyList<int> triangles, List<int> selected, out int[] repairWinding, out string reason)
     {
-        using var scope = regionMarker.Auto();
         repairWinding = null;
         reason = null;
         var constraints = GetConstraints();

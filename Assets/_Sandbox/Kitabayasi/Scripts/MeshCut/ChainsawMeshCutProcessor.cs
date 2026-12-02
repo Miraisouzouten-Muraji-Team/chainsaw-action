@@ -2,7 +2,6 @@
 using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
-using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -16,30 +15,6 @@ using UnityEngine.SceneManagement;
 /// </remarks>
 public sealed partial class ChainsawMeshCutProcessor
 {
-    private static readonly ProfilerMarker tryCutProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Normal.Processor.Total");
-
-
-
-
-
-
-    private static readonly ProfilerMarker readSourceVerticesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ReadSourceVertices");
-    private static readonly ProfilerMarker readSourceTrianglesProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ReadSourceTriangles");
-    private static readonly ProfilerMarker calculateCutRangeProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.CalculateCutRange");
-    private static readonly ProfilerMarker findPlaneProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.FindCutPlane");
-    private static readonly ProfilerMarker validatePlaneProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.ValidatePlaneCandidate");
-    private static readonly ProfilerMarker fallbackPlaneProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.FallbackPlanes");
-    private static readonly ProfilerMarker connectivityCacheProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.GetConnectivity");
-    private static readonly ProfilerMarker splitCandidateProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Processor.SplitCandidate");
 
     private const float MIN_DIRECTION_SQR_MAGNITUDE = 0.00000001f;
 
@@ -159,7 +134,6 @@ public sealed partial class ChainsawMeshCutProcessor
         TextAsset skinnedConnectivityAsset = null,
         bool useCapFastPath = true)
     {
-        using (tryCutProfilerMarker.Auto())
         {
         pieceMeshes = new List<Mesh>();
         failureReason = null;
@@ -207,7 +181,6 @@ public sealed partial class ChainsawMeshCutProcessor
             // Mesh.GetVerticesはList内容を置換するため、前回要素をコピーせず再利用できる。
             if (!usePreparedGeometry)
             {
-                using var readScope = readSourceVerticesProfilerMarker.Auto();
                 sourceMesh.GetVertices(sourceVertices);
             }
 
@@ -287,7 +260,6 @@ public sealed partial class ChainsawMeshCutProcessor
                 bvh = preparedSource.Bvh;
                 if (isSkinned)
                 {
-                    using var refitScope = refitBvhProfilerMarker.Auto();
                     refitBounds = ArrayPool<BvhBounds>.Shared.Rent(bvh.Nodes.Length);
                     refitReferencedVertices = ArrayPool<bool>.Shared.Rent(sourceVertices.Count);
                     Array.Clear(refitReferencedVertices, 0, sourceVertices.Count);
@@ -354,11 +326,9 @@ public sealed partial class ChainsawMeshCutProcessor
 
             string TrySplitCandidate(Plane plane, bool hasPlaneTouchingEdges)
             {
-                using var splitCandidateScope = splitCandidateProfilerMarker.Auto();
                 if (sourceConnectivityVertexIds == null)
                 {
                     // 姿勢または元Meshの変更に依存する接続情報を同じ死亡要求の中だけで共有する。
-                    using var connectivityScope = connectivityCacheProfilerMarker.Auto();
                     sourceConnectivityVertexIds = MeshConnectedComponentSplitter.BuildConnectedVertexIds(
                         sourceVertices, sourceMesh.bounds);
                 }
@@ -689,7 +659,6 @@ public sealed partial class ChainsawMeshCutProcessor
         Mesh sourceMesh, int sourceVertexCount, out List<List<int>> sourceTrianglesBySubMesh,
         out string failureReason, out bool topologyMatches, List<List<int>> expected, bool usePool = true)
     {
-        using var readSourceTrianglesScope = readSourceTrianglesProfilerMarker.Auto();
         topologyMatches = expected != null && expected.Count == sourceMesh.subMeshCount;
         sourceTrianglesBySubMesh = usePool
             ? AcquireReusableList(sourceTrianglesBySubMeshListPool, sourceMesh.subMeshCount)
@@ -821,7 +790,6 @@ public sealed partial class ChainsawMeshCutProcessor
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
-        using var findPlaneScope = findPlaneProfilerMarker.Auto();
         string lastTrajectoryCandidateFailure = null;
         string lastTrajectorySplitFailure = null;
         int sampleCount = localTipPositions.Count;
@@ -1163,7 +1131,6 @@ public sealed partial class ChainsawMeshCutProcessor
         out float cutRangeGeometryEpsilon,
         out string failureReason)
     {
-        using var cutRangeScope = calculateCutRangeProfilerMarker.Auto();
         cutRangeSpaceBounds = default;
         cutRangeMinimum = 0.0f;
         cutRangeMaximum = 0.0f;
@@ -1317,7 +1284,6 @@ public sealed partial class ChainsawMeshCutProcessor
         out bool hasPlaneTouchingEdges,
         out string failureReason)
     {
-        using var validatePlaneScope = validatePlaneProfilerMarker.Auto();
         intersectionMinimum =
             float.PositiveInfinity;
 
@@ -1923,7 +1889,6 @@ public sealed partial class ChainsawMeshCutProcessor
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
-        using var fallbackPlaneScope = fallbackPlaneProfilerMarker.Auto();
         Matrix4x4 cutRangeSpaceToSource =
             sourceToCutRangeSpace.inverse;
 

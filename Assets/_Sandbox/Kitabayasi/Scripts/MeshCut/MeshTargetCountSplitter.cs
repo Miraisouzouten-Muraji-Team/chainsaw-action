@@ -1,6 +1,5 @@
 ﻿using System.Collections.Generic;
 #if UNITY_EDITOR
-using Unity.Profiling;
 using UnityEngine;
 using WorkingPiece = MeshPlaneSplitter.PieceMeshBuilder;
 
@@ -14,20 +13,6 @@ using WorkingPiece = MeshPlaneSplitter.PieceMeshBuilder;
 /// </remarks>
 public sealed class MeshTargetCountSplitter
 {
-    private static readonly ProfilerMarker targetCountTotalProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Digging.TargetCount.Total");
-    private static readonly ProfilerMarker buildFinalPiecesProfilerMarker =
-            new ProfilerMarker("EnemyMeshCut.Digging.TargetCount.BuildFinalMeshes");
-
-
-
-
-    private static readonly ProfilerMarker splitPieceProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.TargetCount.TrySplitPiece");
-    private static readonly ProfilerMarker chooseLargestPieceProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.TargetCount.ChooseLargestPiece");
-    private static readonly ProfilerMarker balancedPlaneProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Digging.TargetCount.CalculateBalancedPlane");
 
     private const int MIN_TARGET_PIECE_COUNT = 2;
     private const int SPLIT_POSITION_BIN_COUNT = 24;
@@ -73,7 +58,6 @@ public sealed class MeshTargetCountSplitter
 #endif
         try
         {
-        using (targetCountTotalProfilerMarker.Auto())
         {
             pieceMeshes = new List<Mesh>();
             failureReason = null;
@@ -175,7 +159,6 @@ public sealed class MeshTargetCountSplitter
                 }
 
                 // ここまでUnity Meshを生成しない。最終結果のMesh化は総計測内でまとめる。
-                using (buildFinalPiecesProfilerMarker.Auto())
                 {
                     foreach (WorkingPiece piece in workingPieces)
                     {
@@ -236,7 +219,6 @@ public sealed class MeshTargetCountSplitter
         out float secondSurfaceArea,
         out string failureReason)
     {
-        using var trySplitPieceProfileScope = splitPieceProfilerMarker.Auto();
         firstPiece = null;
         secondPiece = null;
         firstSurfaceArea = 0f;
@@ -297,7 +279,6 @@ public sealed class MeshTargetCountSplitter
         IReadOnlyList<float> surfaceAreas,
         HashSet<WorkingPiece> unsplittablePieces)
     {
-        using var findLargestSplittablePieceIndexProfileScope = chooseLargestPieceProfilerMarker.Auto();
         int largestPieceIndex = -1;
         float largestSurfaceArea = float.NegativeInfinity;
         float largestBoundsMagnitude = float.NegativeInfinity;
@@ -346,7 +327,6 @@ public sealed class MeshTargetCountSplitter
 
     private Plane CreateBalancedSplitPlane(WorkingPiece piece, int axisIndex)
     {
-        using var createBalancedSplitPlaneProfileScope = balancedPlaneProfilerMarker.Auto();
         Bounds bounds = piece.BuilderBounds;
         float minPosition = GetAxisValue(bounds.min, axisIndex);
         float extent = GetAxisValue(bounds.size, axisIndex);

@@ -1,18 +1,11 @@
 using System;
 using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 
 public sealed partial class ChainsawMeshCutProcessor
 {
     private const int BVH_LEAF_TRIANGLE_COUNT = 8;
 
-    private static readonly ProfilerMarker buildBvhProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Bvh.Build");
-    private static readonly ProfilerMarker refitBvhProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Bvh.Refit");
-    private static readonly ProfilerMarker traverseBvhProfilerMarker =
-        new ProfilerMarker("EnemyMeshCut.Normal.Bvh.Traverse");
 
     private struct BvhNode
     {
@@ -61,7 +54,6 @@ public sealed partial class ChainsawMeshCutProcessor
     private static TriangleBvh BuildTriangleBvh(
         List<Vector3> vertices, List<List<int>> indices, out string unavailableReason)
     {
-        using var buildScope = buildBvhProfilerMarker.Auto();
         for (int vertex = 0; vertex < vertices.Count; vertex++)
         {
             if (!IsFinite(vertices[vertex]))
@@ -199,7 +191,6 @@ public sealed partial class ChainsawMeshCutProcessor
         TriangleBvh bvh, BvhBounds[] bounds, Plane plane, float epsilon,
         IReadOnlyList<byte[]> classifications)
     {
-        using var traverseScope = traverseBvhProfilerMarker.Auto();
         var counts = new BvhPlaneCounts();
         for (int index = 0; index < bvh.Nodes.Length;)
         {

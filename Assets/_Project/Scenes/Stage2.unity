@@ -25010,7 +25010,10 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 4560265190036683396, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1909407113}
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 3686840398347844164, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2126647910}
   m_SourcePrefab: {fileID: 100100000, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
 --- !u!4 &140281669 stripped
 Transform:
@@ -58234,6 +58237,7 @@ GameObject:
   m_Component:
   - component: {fileID: 351304762}
   - component: {fileID: 351304763}
+  - component: {fileID: 351304764}
   m_Layer: 0
   m_Name: Area2Collider
   m_TagString: Untagged
@@ -58277,6 +58281,21 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 129.93143, y: 32.657772, z: 2}
   m_Center: {x: 63.152405, y: 18.839472, z: 0}
+--- !u!114 &351304764
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 351304761}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 351304763}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!1001 &355282214
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -68579,6 +68598,7 @@ GameObject:
   m_Component:
   - component: {fileID: 527502329}
   - component: {fileID: 527502330}
+  - component: {fileID: 527502331}
   m_Layer: 0
   m_Name: Area6Collider
   m_TagString: Untagged
@@ -68622,6 +68642,21 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 131.4331, y: 32.657772, z: 2}
   m_Center: {x: 60.017822, y: 18.839472, z: 0}
+--- !u!114 &527502331
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 527502328}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 527502330}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!1001 &528656665
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -75273,6 +75308,11 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 576414530}
   m_Mesh: {fileID: 6538859976207059476, guid: 9a2b7153ef775484fa5d8e1cc75e738e, type: 2}
+--- !u!1 &577594404 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 3686840398347844164, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+  m_PrefabInstance: {fileID: 140281668}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &580915850
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -129002,6 +129042,17 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 7747131821075495807, guid: 95e081f63c33eff4488087a6b96cdae6, type: 3}
   m_PrefabInstance: {fileID: 966753962}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &967862471 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 1106900088}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d98f721eada442bdb5b597fea240150c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactDisplay
 --- !u!4 &967876164 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 689110874303158706, guid: 47667b610088c724aa5975807e7d9bf5, type: 3}
@@ -144189,7 +144240,7 @@ PrefabInstance:
     - target: {fileID: 2901746852763121241, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: weakFinisherHitBox
       value: 
-      objectReference: {fileID: 1644885810}
+      objectReference: {fileID: 0}
     - target: {fileID: 4137190646497115990, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
@@ -144222,6 +144273,10 @@ PrefabInstance:
       propertyPath: m_LocalPosition.y
       value: 23.2
       objectReference: {fileID: 0}
+    - target: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: settings
+      value: 
+      objectReference: {fileID: 11400000, guid: 20225426c7594044ba2571f81263dc5d, type: 2}
     m_RemovedComponents: []
     m_RemovedGameObjects:
     - {fileID: 3934945086523608928, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
@@ -145504,6 +145559,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1155214330}
   - component: {fileID: 1155214331}
+  - component: {fileID: 1155214332}
   m_Layer: 0
   m_Name: Area1Collider
   m_TagString: Untagged
@@ -145547,6 +145603,21 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 131.79216, y: 31.884796, z: 2}
   m_Center: {x: 61.94239, y: 24.777359, z: 0}
+--- !u!114 &1155214332
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1155214329}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 1155214331}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!4 &1159426326 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 6128689481594103034, guid: 9b3f0ea821c635345952df1abcd1eec3, type: 3}
@@ -203494,6 +203565,26 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 689110874303158706, guid: 47667b610088c724aa5975807e7d9bf5, type: 3}
   m_PrefabInstance: {fileID: 1589466771}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1590561682 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 3686840398347844164, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+  m_PrefabInstance: {fileID: 1758552875}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1590561683
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1590561682}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 1102866925}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!4 &1592083369 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 7747131821075495807, guid: 95e081f63c33eff4488087a6b96cdae6, type: 3}
@@ -210117,11 +210208,6 @@ PrefabInstance:
 Transform:
   m_CorrespondingSourceObject: {fileID: 3718512679117747509, guid: 9b3f0ea821c635345952df1abcd1eec3, type: 3}
   m_PrefabInstance: {fileID: 1643779367}
-  m_PrefabAsset: {fileID: 0}
---- !u!65 &1644885810 stripped
-BoxCollider:
-  m_CorrespondingSourceObject: {fileID: 2050298239702037385, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
-  m_PrefabInstance: {fileID: 1106900088}
   m_PrefabAsset: {fileID: 0}
 --- !u!1001 &1646905298
 PrefabInstance:
@@ -239759,7 +239845,10 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 4560265190036683396, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1702186723}
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 3686840398347844164, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1590561683}
   m_SourcePrefab: {fileID: 100100000, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
 --- !u!4 &1758552876 stripped
 Transform:
@@ -257513,6 +257602,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1839028542}
   - component: {fileID: 1839028543}
+  - component: {fileID: 1839028544}
   m_Layer: 0
   m_Name: Area4Collider
   m_TagString: Untagged
@@ -257556,6 +257646,21 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 131.14133, y: 31.50864, z: 2}
   m_Center: {x: 59.901535, y: 15.997292, z: 0}
+--- !u!114 &1839028544
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1839028541}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 1839028543}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!1001 &1839404477
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -281023,6 +281128,21 @@ BoxCollider:
   m_CorrespondingSourceObject: {fileID: 7250457790707080511, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
   m_PrefabInstance: {fileID: 140281668}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &2126647910
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 577594404}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 2126647909}
+  display: {fileID: 967862471}
+  requiredKills: 0
 --- !u!1 &2126774312
 GameObject:
   m_ObjectHideFlags: 0

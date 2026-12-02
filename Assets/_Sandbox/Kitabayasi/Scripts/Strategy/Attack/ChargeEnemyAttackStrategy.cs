@@ -30,6 +30,9 @@ public sealed class ChargeEnemyAttackStrategy :
     private const float BLOCKING_NORMAL_THRESHOLD = 0.5f;
     private const float GROUND_NORMAL_TRANSITION_ANGLE = 2f;
     private const int ANIMATION_BASE_LAYER_INDEX = 0;
+    internal const string PREPARATION_ANIMATION_TAG = "ChargeEnemyPreparation";
+    private static readonly int PreparationSpeedParameterHash =
+        Animator.StringToHash("PreparationSpeed");
 
     [Header("攻撃アニメーション")]
     [Tooltip("予備動作開始時に再生するAnimator Stateのフルパス（例: Base Layer.Preparation）。")]
@@ -39,6 +42,18 @@ public sealed class ChargeEnemyAttackStrategy :
     [Tooltip("突進開始時に再生するAnimator Stateのフルパス（例: Base Layer.Attack）。")]
     [SerializeField]
     private string attackAnimationStateName = "Base Layer.Attack";
+
+    [SerializeField, Min(0f)]
+    [Tooltip("Walkから予備動作へ切り替えるブレンド時間（秒）。")]
+    private float walkToPreparationBlendDuration = 0.15f;
+
+    [SerializeField, Min(0f)]
+    [Tooltip("連続攻撃時に突進から予備動作へ切り替えるブレンド時間（秒）。")]
+    private float attackToPreparationBlendDuration = 0.15f;
+
+    [SerializeField, Min(0f)]
+    [Tooltip("予備動作から突進へ切り替えるブレンド時間（秒）。")]
+    private float preparationToAttackBlendDuration = 0.10f;
 
     [Tooltip(
         "1回の突進開始地点から進める最大距離。" +
@@ -91,6 +106,7 @@ public sealed class ChargeEnemyAttackStrategy :
     private AnimatorUpdateMode animatorUpdateModeBeforePreparation;
     private bool hasChangedAnimatorUpdateMode;
     private bool hasAdjustedPreparationAnimationSpeed;
+    private bool hasAdjustedPreparationStateSpeed;
 
     private EnemyPlayerReference playerReference;
     private ChargeEnemyGroundChecker groundChecker;
@@ -215,10 +231,27 @@ public sealed class ChargeEnemyAttackStrategy :
 
         if (preparationAnimationStateHash == 0 ||
             animator == null ||
-            !animator.isActiveAndEnabled ||
-            enemyData.AttackPreparationDuration <= 0f)
+            !animator.isActiveAndEnabled)
         {
-            PlayAnimation(preparationAnimationStateHash);
+            return;
+        }
+
+        float blendDuration = GetAnimationTargetStateInfo().fullPathHash == attackAnimationStateHash
+            ? attackToPreparationBlendDuration
+            : walkToPreparationBlendDuration;
+        // EnemyStateMachineのAwake時点では、Animatorのパラメーターがまだ初期化されていないことがある。
+        bool hasPreparationSpeedParameter = Array.Exists(animator.parameters, parameter =>
+            parameter.nameHash == PreparationSpeedParameterHash &&
+            parameter.type == AnimatorControllerParameterType.Float);
+
+        if (enemyData.AttackPreparationDuration <= 0f)
+        {
+            if (hasPreparationSpeedParameter)
+            {
+                animator.SetFloat(PreparationSpeedParameterHash, 1f);
+            }
+
+            PlayAnimation(preparationAnimationStateHash, blendDuration);
             return;
         }
 
@@ -233,11 +266,22 @@ public sealed class ChargeEnemyAttackStrategy :
             hasChangedAnimatorUpdateMode = true;
         }
 
-        // 予備動作時間からは計算せず、設定されたモーション速度を使用する。
-        // Animator全体へ適用するため、突進開始時とState終了時に元へ戻す。
-        animator.speed = Mathf.Max(0f, enemyData.PreparationAnimationSpeed);
+        float preparationSpeed = Mathf.Max(0f, enemyData.PreparationAnimationSpeed);
+        // Stateの速度だけを変え、予備動作を停止する設定でもブレンドは進める。
+        if (hasPreparationSpeedParameter)
+        {
+            animator.SetFloat(PreparationSpeedParameterHash, preparationSpeed);
+            hasAdjustedPreparationStateSpeed = true;
+            animator.speed = 1f;
+        }
+        else
+        {
+            // 速度パラメーターを持たないControllerでは従来の速度設定を使う。
+            animator.speed = preparationSpeed;
+        }
+
         hasAdjustedPreparationAnimationSpeed = true;
-        PlayAnimation(preparationAnimationStateHash);
+        PlayAnimation(preparationAnimationStateHash, blendDuration);
     }
 
     public bool UpdatePreparation()
@@ -306,7 +350,7 @@ public sealed class ChargeEnemyAttackStrategy :
             enemyObject);
 
         FaceAttackDirection();
-        PlayAnimation(attackAnimationStateHash);
+        PlayAnimation(attackAnimationStateHash, preparationToAttackBlendDuration);
         PlayChargeEffect();
         enemyRigidbody.WakeUp();
     }
@@ -688,24 +732,37 @@ public sealed class ChargeEnemyAttackStrategy :
         return 0;
     }
 
-    private void PlayAnimation(int stateHash)
+    private void PlayAnimation(int stateHash, float blendDuration)
     {
         if (stateHash == 0 || animator == null || !animator.isActiveAndEnabled)
         {
             return;
         }
 
-        // 再突進する場合も、同じStateを必ず先頭から再生する。
-        animator.Play(stateHash, ANIMATION_BASE_LAYER_INDEX, 0f);
+        // 被弾後など、同じStateへ入り直す場合も先頭から再生する。
+        if (blendDuration <= 0f || animator.speed <= 0f ||
+            GetAnimationTargetStateInfo().fullPathHash == stateHash)
+        {
+            animator.Play(stateHash, ANIMATION_BASE_LAYER_INDEX, 0f);
+            return;
+        }
+
+        // 固定時間の遷移もAnimator.speedで進むため、開始時の速度で秒数を換算する。
+        animator.CrossFadeInFixedTime(stateHash, blendDuration * animator.speed, ANIMATION_BASE_LAYER_INDEX, 0f);
+    }
+
+    private AnimatorStateInfo GetAnimationTargetStateInfo()
+    {
+        return animator.IsInTransition(ANIMATION_BASE_LAYER_INDEX)
+            ? animator.GetNextAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX)
+            : animator.GetCurrentAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX);
     }
 
     /// <summary>
     /// 予備動作Stateの再生が1周分終了したかを調べる。
     /// </summary>
     /// <remarks>
-    /// 現在のStateが予備動作以外なら完了扱いにしない。
-    /// Animatorの自動遷移でStateが切り替わると終了を検出できないため、
-    /// 予備動作からの自動遷移はAnimator側で設定しない。
+    /// ブレンド中も遷移先の予備動作の再生位置を使う。
     /// </remarks>
     private bool HasPreparationAnimationFinished()
     {
@@ -716,8 +773,7 @@ public sealed class ChargeEnemyAttackStrategy :
             return false;
         }
 
-        AnimatorStateInfo stateInfo =
-            animator.GetCurrentAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX);
+        AnimatorStateInfo stateInfo = GetAnimationTargetStateInfo();
 
         return stateInfo.fullPathHash == preparationAnimationStateHash &&
                stateInfo.normalizedTime >= 1f;
@@ -736,8 +792,7 @@ public sealed class ChargeEnemyAttackStrategy :
             return;
         }
 
-        AnimatorStateInfo stateInfo =
-            animator.GetCurrentAnimatorStateInfo(ANIMATION_BASE_LAYER_INDEX);
+        AnimatorStateInfo stateInfo = GetAnimationTargetStateInfo();
         bool isPreparationState =
             stateInfo.fullPathHash == preparationAnimationStateHash;
 
@@ -748,6 +803,7 @@ public sealed class ChargeEnemyAttackStrategy :
             $"normalizedTime={stateInfo.normalizedTime:F3}, " +
             $"isPreparationState={isPreparationState}, " +
             $"isTransitioning={animator.IsInTransition(ANIMATION_BASE_LAYER_INDEX)}, " +
+            $"stateSpeedMultiplier={stateInfo.speedMultiplier:F3}, " +
             $"animatorSpeed={animator.speed:F3}",
             enemyObject);
 #endif
@@ -757,6 +813,11 @@ public sealed class ChargeEnemyAttackStrategy :
     {
         if (animator != null)
         {
+            if (hasAdjustedPreparationStateSpeed && animator.isInitialized)
+            {
+                animator.SetFloat(PreparationSpeedParameterHash, 1f);
+            }
+
             if (hasAdjustedPreparationAnimationSpeed)
             {
                 animator.speed = animatorSpeedBeforePreparation;
@@ -769,6 +830,7 @@ public sealed class ChargeEnemyAttackStrategy :
         }
 
         hasAdjustedPreparationAnimationSpeed = false;
+        hasAdjustedPreparationStateSpeed = false;
         hasChangedAnimatorUpdateMode = false;
     }
 

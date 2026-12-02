@@ -229,6 +229,8 @@ MonoBehaviour:
         detectionRadius: 3
         patrolOffset: 2
         walkAnimationStateName: Base Layer.rush_enemy_walk
+        attackToWalkBlendDuration: 0.2
+        preparationToWalkBlendDuration: 0.2
     - rid: 2559746817728970822
       type: {class: StandardEnemyAlertStrategy, ns: , asm: Assembly-CSharp}
       data:
@@ -239,6 +241,9 @@ MonoBehaviour:
       data:
         preparationAnimationStateName: Base Layer.rush_enemy_yobi
         attackAnimationStateName: Base Layer.rush_enemy_attack
+        walkToPreparationBlendDuration: 0.15
+        attackToPreparationBlendDuration: 0.15
+        preparationToAttackBlendDuration: 0.1
         chargeDistance: 5
         hasChargeDistanceBeenInitialized: 1
         collisionEffectPrefab: {fileID: 0}

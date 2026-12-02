@@ -20,17 +20,8 @@ MonoBehaviour:
   maxEffectViewportSpan: 0.5
   delayFrames: 20
   sequence:
-  - kind: 7
-    frames: 10
-    selectSubjects: 0
-    subjects: 15
-    filterLayers: 0
-    visibleLayers:
-      serializedVersion: 2
-      m_Bits: 4294967295
-    zoomIn: 0
-    zoomMultiplier: 1.25
   - kind: 0
+    additionalEffects: 0
     frames: 8
     selectSubjects: 1
     subjects: 15
@@ -41,6 +32,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 4
+    additionalEffects: 0
     frames: 8
     selectSubjects: 1
     subjects: 15
@@ -51,6 +43,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 0
+    additionalEffects: 0
     frames: 8
     selectSubjects: 1
     subjects: 15
@@ -61,6 +54,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 4
+    additionalEffects: 0
     frames: 8
     selectSubjects: 1
     subjects: 15
@@ -71,6 +65,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 1
+    additionalEffects: 0
     frames: 2
     selectSubjects: 0
     subjects: 0
@@ -81,6 +76,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 0
   - kind: 3
+    additionalEffects: 0
     frames: 30
     selectSubjects: 0
     subjects: 0
@@ -91,6 +87,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 0
   - kind: 0
+    additionalEffects: 0
     frames: 12
     selectSubjects: 1
     subjects: 4
@@ -101,6 +98,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1
   - kind: 4
+    additionalEffects: 16
     frames: 12
     selectSubjects: 1
     subjects: 4
@@ -111,6 +109,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1
   - kind: 0
+    additionalEffects: 16
     frames: 12
     selectSubjects: 1
     subjects: 4
@@ -121,6 +120,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1
   - kind: 4
+    additionalEffects: 16
     frames: 12
     selectSubjects: 1
     subjects: 4
@@ -130,7 +130,8 @@ MonoBehaviour:
       m_Bits: 0
     zoomIn: 0
     zoomMultiplier: 1
-  - kind: 5
+  - kind: 0
+    additionalEffects: 18
     frames: 20
     selectSubjects: 1
     subjects: 4
@@ -141,6 +142,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1
   - kind: 7
+    additionalEffects: 0
     frames: 10
     selectSubjects: 0
     subjects: 15

@@ -34,6 +34,27 @@ Shader "Hidden/Muraji/LastEnemyImpactColor"
                 return half4(GammaToLinearSpace(saturate(1 - LinearToGammaSpace(color))), 1);
             #endif
         }
+        float4 _MainTex_TexelSize;
+        float _ChromaticPixels;
+        float _OutlinePixels;
+
+        // 通常画面の色を保ちながら赤と青の位置を左右にずらす。
+        half4 ChromaticColor(v2f_img input) : SV_Target
+        {
+            float2 delta = float2(abs(_MainTex_TexelSize.x) * _ChromaticPixels, 0);
+            return half4(tex2D(_MainTex, saturate(input.uv - delta)).r,
+                tex2D(_MainTex, input.uv).g, tex2D(_MainTex, saturate(input.uv + delta)).b, 1);
+        }
+
+        // 周囲の画素との色差から通常画面の輪郭を白線で強調する。
+        half4 OutlineColor(v2f_img input) : SV_Target
+        {
+            half3 center = tex2D(_MainTex, input.uv).rgb;
+            float2 d = abs(_MainTex_TexelSize.xy) * _OutlinePixels;
+            half3 edge = max(abs(center - tex2D(_MainTex, saturate(input.uv + float2(d.x, 0))).rgb),
+                             abs(center - tex2D(_MainTex, saturate(input.uv + float2(0, d.y))).rgb));
+            return half4(lerp(center, half3(1,1,1), smoothstep(0.05, 0.25, max(edge.r, max(edge.g, edge.b)))), 1);
+        }
         ENDCG
         Pass
         {
@@ -49,6 +70,22 @@ Shader "Hidden/Muraji/LastEnemyImpactColor"
             CGPROGRAM
             #pragma vertex vert_img
             #pragma fragment InvertColor
+            ENDCG
+        }
+        Pass
+        {
+            Name "Outline"
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment OutlineColor
+            ENDCG
+        }
+        Pass
+        {
+            Name "Chromatic"
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment ChromaticColor
             ENDCG
         }
     }

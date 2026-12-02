@@ -29,6 +29,28 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     }
 
     [Flags]
+    public enum ScreenEffects
+    {
+        [InspectorName("なし")] None = 0,
+        [InspectorName("アウトライン")] Outline = 1,
+        [InspectorName("色収差")] Chromatic = 2,
+        [InspectorName("ブラー")] Blur = 4,
+        [InspectorName("色反転")] Invert = 8,
+        [InspectorName("カメラシェイク")] Shake = 16
+    }
+
+    // 旧設定の単独効果を、同じ見た目になる追加効果へ読み替える。
+    public static ScreenEffects LegacyEffect(FrameKind kind) => kind switch
+    {
+        FrameKind.Outline => ScreenEffects.Outline,
+        FrameKind.ChromaticAberration => ScreenEffects.Chromatic,
+        FrameKind.Blur => ScreenEffects.Blur,
+        FrameKind.ColorInvert => ScreenEffects.Invert,
+        FrameKind.CameraShake => ScreenEffects.Shake,
+        _ => ScreenEffects.None
+    };
+
+    [Flags]
     public enum Subjects
     {
         [InspectorName("プレイヤー・チェーンソー")] Player = 1,
@@ -45,6 +67,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     {
         [Tooltip("この区間に映す内容です。通常画面を挟むと演出を途中で一度消せます。")]
         public FrameKind kind;
+        [Tooltip("このコマの映像に同時に重ねる画面効果を選びます。")]
+        public ScreenEffects additionalEffects;
+        internal ScreenEffects Effects => additionalEffects | LegacyEffect(kind);
+        internal bool Has(ScreenEffects effect) => (Effects & effect) != 0;
         [Min(1), Tooltip("この種類を連続して映す描画フレーム数です。")]
         public int frames;
         [Tooltip("オンにすると、このコマに映す対象を個別に選べます。")]
@@ -110,7 +136,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     private Camera captureCamera;
     private Material colorMaterial;
     private RenderTexture colorFrame;
-    private int colorPass = -1;
+    private RenderTexture colorScratch;
+    // 通常画面の加工順と描画先を、カメラ描画前に決めておく。
+    private readonly int[] colorPasses = new int[4];
+    private int colorPassCount;
     private float blurPixels;
     private float shakeDistance;
     private Vector3 shakeOffset;
@@ -178,10 +207,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         }
         chromaticPixels = settings != null ? settings.ChromaticPixels : LastEnemyImpactSettings.DEFAULT_CHROMATIC_PIXELS;
         outlinePixels = settings != null ? settings.OutlinePixels : LastEnemyImpactSettings.DEFAULT_OUTLINE_PIXELS;
-        bool needsColor = Array.Exists(activeSequence, step => step.kind == FrameKind.Blur || step.kind == FrameKind.ColorInvert);
+        bool needsColor = Array.Exists(activeSequence, step => (UsesGameplayView(step.kind) && step.Has(ScreenEffects.Outline | ScreenEffects.Chromatic)) || step.Has(ScreenEffects.Blur | ScreenEffects.Invert) && (UsesGameplayView(step.kind) || UsesSubjects(step.kind)));
         blurPixels = settings != null ? settings.BlurPixels : LastEnemyImpactSettings.DEFAULT_BLUR_PIXELS;
         shakeDistance = settings != null ? settings.ShakeDistance : LastEnemyImpactSettings.DEFAULT_SHAKE_DISTANCE;
-        bool needsCamera = needsColor || Array.Exists(activeSequence, step => step.kind == FrameKind.CameraShake) || needsSnapshot || Array.Exists(activeSequence, step =>
+        bool needsCamera = needsColor || Array.Exists(activeSequence, step => step.Has(ScreenEffects.Shake) && (UsesSubjects(step.kind) || UsesGameplayView(step.kind))) || needsSnapshot || Array.Exists(activeSequence, step =>
             step.kind == FrameKind.Gameplay && (step.Zoom > 1f || step.filterLayers));
         if ((needsCamera && cameraAtHit == null) || (needsSnapshot && maskShader == null))
         {
@@ -204,7 +233,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
             if (controller == null && player != null) controller = player.GetComponentInChildren<SensorPlayerController>();
             if (player == null && controller != null) player = controller.transform;
             // 撮影から表示終了まで同じ位置を維持する。表示までの待ち時間も含める。
-            if (controller != null && Array.Exists(activeSequence, step => step.kind != FrameKind.Gameplay || step.zoomIn))
+            if (controller != null && Array.Exists(activeSequence, step => step.kind != FrameKind.Gameplay || step.Effects != ScreenEffects.None || step.zoomIn))
             {
                 if (!controller.FreezeForImpactFrame(this))
                 {
@@ -375,8 +404,17 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     // 同じカメラに属する対象だけを、フィルター済みのマスクへ描く。
     private void DrawView(Step step, RenderTexture texture, Camera camera, uint groupBits, uint pixelBits)
     {
-        LastEnemyImpactMask.Draw(liveSubjects, victimPose, step, texture, camera, groupBits, pixelBits,
-            maskShader, activeOpacityThreshold, activeMaxEffectViewportSpan, primedEffects);
+        Vector3 position = camera.transform.position;
+        try
+        {
+            if (shakeOffset != Vector3.zero) camera.transform.position = position + shakeOffset;
+            LastEnemyImpactMask.Draw(liveSubjects, victimPose, step, texture, camera, groupBits, pixelBits,
+                maskShader, activeOpacityThreshold, activeMaxEffectViewportSpan, primedEffects);
+        }
+        finally
+        {
+            if (shakeOffset != Vector3.zero) camera.transform.position = position;
+        }
     }
 
     // Playの直後に止まったときだけ、最初の可視粒子を用意して再生を続ける。
@@ -423,18 +461,49 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     private Texture StyleSnapshot(Step step)
     {
         ComposeEffects(step);
-        if (step.kind == FrameKind.Threshold) return composedSnapshot;
-        EnsureSnapshot(ref styledSnapshot, composedSnapshot.width, composedSnapshot.height, 0, "Last Enemy Impact Style");
+        RenderTexture current = composedSnapshot;
+        if (step.kind == FrameKind.Threshold && !step.Has(ScreenEffects.Outline | ScreenEffects.Chromatic | ScreenEffects.Blur | ScreenEffects.Invert))
+            return current;
+        EnsureSnapshot(ref styledSnapshot, current.width, current.height, 0, "Last Enemy Impact Style");
         styleMaterial.SetFloat("_ChromaticPixels", chromaticPixels / step.Zoom);
         styleMaterial.SetFloat("_OutlinePixels", outlinePixels / step.Zoom);
-        string pass = step.kind switch
+        if (step.Has(ScreenEffects.Outline)) Apply(styleMaterial, "Outline");
+        if (step.kind == FrameKind.InvertedThreshold) Apply(styleMaterial, "Invert");
+        if (step.Has(ScreenEffects.Chromatic)) Apply(styleMaterial, "Chromatic");
+        if (step.Has(ScreenEffects.Blur))
         {
-            FrameKind.ChromaticAberration => "Chromatic",
-            FrameKind.Outline => "Outline",
-            _ => "Invert"
-        };
-        BlitPass(composedSnapshot, styledSnapshot, pass);
-        return styledSnapshot;
+            SetColorParameters(current, step.Zoom);
+            Apply(colorMaterial, "Blur");
+        }
+        if (step.Has(ScreenEffects.Invert)) Apply(colorMaterial, "ColorInvert");
+        return current;
+
+        // 直前の結果を入力にし、読み書きが同じテクスチャにならないよう交互に使う。
+        void Apply(Material material, string pass)
+        {
+            RenderTexture target = current == composedSnapshot ? styledSnapshot : composedSnapshot;
+            int index = RequirePass(material, pass);
+            RenderTexture previous = RenderTexture.active;
+            try { Graphics.Blit(current, target, material, index); }
+            finally { RenderTexture.active = previous; }
+            current = target;
+        }
+    }
+
+    // 必要な描画パスの番号を取得する。
+    private static int RequirePass(Material material, string pass)
+    {
+        int index = material.FindPass(pass);
+        if (index < 0) throw new InvalidOperationException($"描画パス {pass} が見つかりません。");
+        return index;
+    }
+
+    // 表示ピクセルで設定した効果幅を、入力画像のUV単位に変換する。
+    private void SetColorParameters(RenderTexture source, float zoom)
+    {
+        colorMaterial.SetVector("_RadiusUV", new Vector4(blurPixels / (zoom * source.width), blurPixels / (zoom * source.height), 0, 0));
+        colorMaterial.SetFloat("_ChromaticPixels", chromaticPixels / zoom);
+        colorMaterial.SetFloat("_OutlinePixels", outlinePixels / zoom);
     }
 
     // ゲーム時間が停止している間も、描画ごとに一コマ進める。
@@ -471,10 +540,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 float span = 1f / step.Zoom;
                 overlay.uvRect = new Rect((1f - span) * 0.5f, (1f - span) * 0.5f, span, span);
                 bool gameplayView = UsesGameplayView(step.kind);
-                bool captureColor = step.kind == FrameKind.Blur || step.kind == FrameKind.ColorInvert;
+                bool captureColor = gameplayView && step.Has(ScreenEffects.Outline | ScreenEffects.Chromatic | ScreenEffects.Blur | ScreenEffects.Invert);
                 SetColorCapture(captureColor ? cameraAtHit : null);
                 // 描画コマに合わせた揺れなので、ゲーム時間停止中も同じ長さで再生する。
-                shakeOffset = step.kind == FrameKind.CameraShake
+                shakeOffset = (gameplayView || UsesSubjects(step.kind)) && step.Has(ScreenEffects.Shake)
                     ? shakeDistance * (cameraAtHit.transform.right * (elapsed % 2 == 0 ? 1f : -1f) +
                         cameraAtHit.transform.up * (elapsed % 4 < 2 ? 0.35f : -0.35f))
                     : Vector3.zero;
@@ -485,13 +554,23 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 {
                     EnsureSnapshot(ref colorFrame, Mathf.Max(1, cameraAtHit.pixelWidth), Mathf.Max(1, cameraAtHit.pixelHeight), 0, "Impact Camera Color");
                     colorFrame.filterMode = FilterMode.Bilinear;
-                    colorPass = colorMaterial.FindPass(step.kind == FrameKind.Blur ? "Blur" : "ColorInvert");
-                    if (colorPass < 0) throw new InvalidOperationException("カラー効果の描画パスが見つかりません。");
-                    colorMaterial.SetVector("_RadiusUV", new Vector4(blurPixels / colorFrame.width, blurPixels / colorFrame.height, 0, 0));
+                    SetColorParameters(colorFrame, 1f);
+                    colorPassCount = 0;
+                    if (step.Has(ScreenEffects.Outline)) colorPasses[colorPassCount++] = RequirePass(colorMaterial, "Outline");
+                    if (step.Has(ScreenEffects.Chromatic)) colorPasses[colorPassCount++] = RequirePass(colorMaterial, "Chromatic");
+                    if (step.Has(ScreenEffects.Blur)) colorPasses[colorPassCount++] = RequirePass(colorMaterial, "Blur");
+                    if (step.Has(ScreenEffects.Invert)) colorPasses[colorPassCount++] = RequirePass(colorMaterial, "ColorInvert");
+                    if (colorPassCount > 1)
+                    {
+                        EnsureSnapshot(ref colorScratch, colorFrame.width, colorFrame.height, 0, "Impact Color Scratch");
+                        colorScratch.filterMode = FilterMode.Bilinear;
+                    }
                     overlay.texture = colorFrame;
                 }
                 else overlay.texture = UsesSubjects(step.kind) ? StyleSnapshot(step) : Texture2D.whiteTexture;
-                overlay.color = step.kind == FrameKind.Black ? Color.black : Color.white;
+                bool black = step.kind == FrameKind.Black;
+                if ((black || step.kind == FrameKind.White) && step.Has(ScreenEffects.Invert)) black = !black;
+                overlay.color = black ? Color.black : Color.white;
                 overlay.enabled = !gameplayView || captureColor;
                 return;
             }
@@ -512,8 +591,13 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     // 同じフレームのカメラ映像を加工し、表示用テクスチャへ書き出す。
     private void CaptureColor(RenderTargetIdentifier source, CommandBuffer commands)
     {
-        if (colorFrame != null && colorMaterial != null && colorPass >= 0)
-            commands.Blit(source, colorFrame, colorMaterial, colorPass);
+        if (colorFrame == null || colorMaterial == null) return;
+        for (int i = 0; i < colorPassCount; i++)
+        {
+            RenderTexture target = (colorPassCount - i) % 2 == 1 ? colorFrame : colorScratch;
+            commands.Blit(source, target, colorMaterial, colorPasses[i]);
+            source = new RenderTargetIdentifier(target);
+        }
     }
 
     // リスポーンや増援で取り消されたエリアの表示だけを終了する。
@@ -613,6 +697,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         StopPlayback();
         for (int i = 0; i < pixelMasks.Length; i++) ReleaseSnapshot(ref pixelMasks[i]);
         ReleaseSnapshot(ref colorFrame);
+        ReleaseSnapshot(ref colorScratch);
         if (colorMaterial != null) Destroy(colorMaterial);
         ReleaseSnapshot(ref snapshot);
         ReleaseSnapshot(ref composedSnapshot);

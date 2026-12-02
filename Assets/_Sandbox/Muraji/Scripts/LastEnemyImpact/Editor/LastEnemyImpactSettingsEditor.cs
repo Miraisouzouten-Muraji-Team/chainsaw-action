@@ -6,6 +6,8 @@ using UnityEngine;
 [CustomEditor(typeof(LastEnemyImpactSettings))]
 public sealed class LastEnemyImpactSettingsEditor : Editor
 {
+    // 基本画面の番号は既存アセットの保存値（0～4）と一致する。
+    private static readonly string[] BASE_NAMES = { "閾値変換", "全面白", "全面黒", "通常画面", "閾値変換（反転）" };
     private ReorderableList steps;
     private SerializedProperty sequence;
     private SerializedProperty delay;
@@ -28,6 +30,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
             int index = sequence.arraySize++;
             SerializedProperty item = sequence.GetArrayElementAtIndex(index);
             item.FindPropertyRelative("kind").enumValueIndex = 0;
+            item.FindPropertyRelative("additionalEffects").intValue = 0;
             item.FindPropertyRelative("frames").intValue = 1;
             item.FindPropertyRelative("selectSubjects").boolValue = false;
             item.FindPropertyRelative("subjects").intValue = (int)LastEnemyImpactDisplay.DEFAULT_SUBJECTS;
@@ -58,7 +61,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
     // 開いている設定に合わせて並べ替えリストの各行に高さを確保する。
     private static int Rows(SerializedProperty item)
     {
-        int rows = 1;
+        int rows = 2;
         bool mask = HasMask(item);
         if (mask)
         {
@@ -88,7 +91,17 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
         EditorGUI.LabelField(field, $"{start}～{start + Mathf.Max(1, duration.intValue) - 1} F");
         field.x += field.width;
         field.width = rect.width * 0.50f;
-        EditorGUI.PropertyField(field, item.FindPropertyRelative("kind"), GUIContent.none);
+        var kindProperty = item.FindPropertyRelative("kind");
+        var effectsProperty = item.FindPropertyRelative("additionalEffects");
+        var kind = (LastEnemyImpactDisplay.FrameKind)kindProperty.intValue;
+        var legacy = LastEnemyImpactDisplay.LegacyEffect(kind);
+        var effects = (LastEnemyImpactDisplay.ScreenEffects)effectsProperty.intValue | legacy;
+        int baseIndex = legacy == LastEnemyImpactDisplay.ScreenEffects.None ? (int)kind :
+            LastEnemyImpactDisplay.UsesSubjects(kind) ? (int)LastEnemyImpactDisplay.FrameKind.Threshold :
+            (int)LastEnemyImpactDisplay.FrameKind.Gameplay;
+        EditorGUI.BeginChangeCheck();
+        baseIndex = EditorGUI.Popup(field, baseIndex, BASE_NAMES);
+        bool baseChanged = EditorGUI.EndChangeCheck();
         field.x += field.width + 3f;
         field.width = rect.width * 0.23f - 3f;
         duration.intValue = Mathf.Max(1, EditorGUI.IntField(field, duration.intValue));
@@ -100,6 +113,17 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
             var property = item.FindPropertyRelative(name);
             EditorGUI.PropertyField(rect, property, new GUIContent(label, hint));
             return property;
+        }
+
+        // 旧コマは編集された時点で、同じ基本画面と効果の組み合わせとして保存する。
+        rect.y += rect.height + EditorGUIUtility.standardVerticalSpacing;
+        EditorGUI.BeginChangeCheck();
+        effects = (LastEnemyImpactDisplay.ScreenEffects)EditorGUI.EnumFlagsField(rect,
+            new GUIContent("重ねる効果", "同じコマで使う画面効果を複数選べます。"), effects);
+        if (EditorGUI.EndChangeCheck() || baseChanged)
+        {
+            kindProperty.intValue = baseIndex;
+            effectsProperty.intValue = (int)effects;
         }
 
         bool mask = HasMask(item);

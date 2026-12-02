@@ -58486,6 +58486,11 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 3345184579500604754, guid: 6f98cea0a4fab8c43a2e1d5effe2fc21, type: 3}
   m_PrefabInstance: {fileID: 356814539}
   m_PrefabAsset: {fileID: 0}
+--- !u!4 &360467492 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 6278989849660050634, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 1106900088}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &364046672
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -144277,6 +144282,10 @@ PrefabInstance:
       propertyPath: settings
       value: 
       objectReference: {fileID: 11400000, guid: 20225426c7594044ba2571f81263dc5d, type: 2}
+    - target: {fileID: 8801434381536361357, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: chainsawTip
+      value: 
+      objectReference: {fileID: 360467492}
     m_RemovedComponents: []
     m_RemovedGameObjects:
     - {fileID: 3934945086523608928, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}

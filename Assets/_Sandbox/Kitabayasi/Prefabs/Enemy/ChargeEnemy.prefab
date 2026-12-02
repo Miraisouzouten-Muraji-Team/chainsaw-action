@@ -63,6 +63,37 @@ Transform:
   m_Children: []
   m_Father: {fileID: 4687296828369897747}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &6749087062618451215
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 7135046998575320227}
+  m_Layer: 0
+  m_Name: TipTarget
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &7135046998575320227
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6749087062618451215}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.792, z: 0.652}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 4687296828369897747}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &6838508827869361679
 GameObject:
   m_ObjectHideFlags: 0
@@ -87,6 +118,7 @@ GameObject:
   - component: {fileID: 4435205662285071390}
   - component: {fileID: 2400979624633459438}
   - component: {fileID: 3509794673822183511}
+  - component: {fileID: 1241365902897339301}
   m_Layer: 6
   m_Name: ChargeEnemy
   m_TagString: Untagged
@@ -109,6 +141,7 @@ Transform:
   m_Children:
   - {fileID: 6351129882097626863}
   - {fileID: 5142552796670060070}
+  - {fileID: 7135046998575320227}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!54 &8720051152875504496
@@ -219,7 +252,6 @@ MonoBehaviour:
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
         - {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
-        enableMeshCutDiagnosticLogs: 0
         enableTrajectoryCoordinateValidation: 0
         drawReconstructedTrajectory: 0
         reconstructedTrajectoryDrawDuration: 10
@@ -240,8 +272,11 @@ MonoBehaviour:
         preparationAnimationStateName: Base Layer.rush_enemy_yobi
         attackAnimationStateName: Base Layer.rush_enemy_attack
         chargeDistance: 5
+        chargeDecelerationDistance: 3
         hasChargeDistanceBeenInitialized: 1
         collisionEffectPrefab: {fileID: 0}
+        chargeEffectPrefab: {fileID: 0}
+        chargeEffectOrigin: {fileID: 0}
 --- !u!114 &4679851848841308727
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -272,6 +307,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.2
   preGeneratedPieceCount: 2
   keepCutSidesAsSinglePieces: 0
@@ -280,8 +322,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.4
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
   skinnedConnectivityAsset: {fileID: 4900000, guid: 4c8b19edd84f4f46a51f3992b9b121e5, type: 3}
   skinnedConnectivitySource: {fileID: 3418341358127110565, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &1733720320225840598
@@ -392,6 +437,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!114 &4435205662285071390
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -450,6 +502,21 @@ MonoBehaviour:
   maximumPushDistance: 0.6
   pushSpeed: 2.5
   returnSpeed: 1.5
+--- !u!114 &1241365902897339301
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 99cdbd694e2f0f24eb50b69fb8de7b59, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathEffect
+  enemyHealth: {fileID: 7311387851396604318}
+  deathEffectPrefab: {fileID: 8477330435731155599, guid: 5c90876764cf7c14ab4a85682c95225b, type: 3}
+  effectLifetime: 5
 --- !u!1001 &302273918742294937
 PrefabInstance:
   m_ObjectHideFlags: 0

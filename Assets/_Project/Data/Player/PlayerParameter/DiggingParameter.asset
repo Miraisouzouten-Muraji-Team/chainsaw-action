@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: DiggingParameter
   m_EditorClassIdentifier: Assembly-CSharp::DiggingParameter
   inputMode: 1
-  preparationCooldownSeconds: 0.5
+  preparationCooldownSeconds: 0.3
   bonusThreshold: 0.8
   weakAttackSeparationGap: 0.1
   floorSpeedDivisor: 3

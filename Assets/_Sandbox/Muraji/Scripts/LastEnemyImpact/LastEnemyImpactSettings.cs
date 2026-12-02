@@ -10,7 +10,16 @@ public sealed class LastEnemyImpactSettings : ScriptableObject
     internal const float DEFAULT_CHROMATIC_PIXELS = 4f;
     internal const float DEFAULT_OUTLINE_PIXELS = 2f;
 
+    internal const float DEFAULT_BLUR_PIXELS = 4f;
+    internal const float DEFAULT_SHAKE_DISTANCE = 0.12f;
+
     [Header("画面効果")]
+    [Range(0f, 16f), Tooltip("ブラーが周囲の色を取り込む半径（画面ピクセル）です。")]
+    [SerializeField] private float blurPixels = DEFAULT_BLUR_PIXELS;
+    [Min(0f), Tooltip("シェイク時にカメラを左右にずらす距離（ワールド単位）です。")]
+    [SerializeField] private float shakeDistance = DEFAULT_SHAKE_DISTANCE;
+    internal float BlurPixels => Mathf.Clamp(blurPixels, 0f, 16f);
+    internal float ShakeDistance => Mathf.Max(0f, shakeDistance);
     [Range(0f, 32f), Tooltip("色収差で赤と青を中央から左右にずらす距離です。画面のピクセル数で指定します。")]
     [SerializeField] private float chromaticPixels = DEFAULT_CHROMATIC_PIXELS;
     [Range(1f, 16f), Tooltip("アウトラインで描く白い輪郭の幅です。画面のピクセル数で指定します。")]

@@ -121,6 +121,7 @@ internal static class LastEnemyImpactMask
         var planes = GeometryUtility.CalculateFrustumPlanes(camera);
         Matrix4x4 vp = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true) * camera.worldToCameraMatrix;
         using var commands = new CommandBuffer { name = "Last Enemy Impact" };
+        List<(Renderer renderer, Material material, int pass)> domes = null;
         RenderTexture previous = RenderTexture.active;
         try
         {
@@ -150,6 +151,14 @@ internal static class LastEnemyImpactMask
                 foreach (Material source in sources)
                     if (MatchesView(CaptureLayers(renderer, source), groupBits, pixelBits)) { inView = true; break; }
                 if (!inView) continue;
+                // ボス爆発は球のUVと追加頂点ストリームで半球を作る。元の描画パスに渡す。
+                if (effect && sources.Length == 1 && renderer is ParticleSystemRenderer &&
+                    TryGetDomePass(sources[0], out int pass))
+                {
+                    domes ??= new();
+                    domes.Add((renderer, sources[0], pass));
+                    continue;
+                }
                 Matrix4x4 model = Matrix4x4.identity;
                 Mesh baked = effectMesh ? BakeEffectMesh(renderer, camera, meshes, out model, out bounds) : null;
                 if (effectMesh && baked == null) continue;
@@ -171,12 +180,70 @@ internal static class LastEnemyImpactMask
                 }
             }
             Graphics.ExecuteCommandBuffer(commands);
+            if (domes != null) CompositeDomes(domes, target, camera, shader, threshold);
         }
         finally
         {
             RenderTexture.active = previous;
             foreach (Mesh mesh in meshes) Object.Destroy(mesh);
             foreach (Material material in materials) Object.Destroy(material);
+        }
+    }
+
+    // 対象のShader Graphから、通常描画で色と透明度を出力するパスを探す。
+    private static bool TryGetDomePass(Material material, out int pass)
+    {
+        pass = -1;
+        if (material == null) return false;
+        Shader graph = material.shader;
+        if (graph.name != "Shader Graphs/SG_ColorDome" && graph.name != "Shader Graphs/SG_ExplosionDome") return false;
+        var lightMode = new ShaderTagId("LightMode");
+        for (int i = 0; i < material.passCount; i++)
+        {
+            string mode = graph.FindPassTagValue(i, lightMode).name;
+            if (mode != "UniversalForward" && mode != "UniversalForwardOnly" && mode != "SRPDefaultUnlit" &&
+                !(string.IsNullOrEmpty(mode) && material.GetPassName(i) == "Pass")) continue;
+            pass = i;
+            return true;
+        }
+        // URP Unlit GraphではフォワードパスにLightModeを付けないバージョンもある。
+        pass = material.FindPass("Universal Forward");
+        if (pass < 0) pass = material.FindPass("Pass");
+        return pass >= 0;
+    }
+
+    // 実際の粒子Rendererを黒地に描き、見えている画素だけを元のマスクへ足す。
+    private static void CompositeDomes(List<(Renderer renderer, Material material, int pass)> domes,
+        RenderTexture target, Camera camera, Shader shader, float threshold)
+    {
+        RenderTexture color = RenderTexture.GetTemporary(target.width, target.height, 24, RenderTextureFormat.ARGB32);
+        RenderTexture combined = RenderTexture.GetTemporary(target.descriptor);
+        var merge = new Material(shader);
+        using var commands = new CommandBuffer { name = "Impact dome coverage" };
+        int cameraPosition = Shader.PropertyToID("_WorldSpaceCameraPos");
+        Vector4 previousPosition = Shader.GetGlobalVector(cameraPosition);
+        GL.PushMatrix();
+        try
+        {
+            commands.SetRenderTarget(color);
+            commands.SetViewport(new Rect(0, 0, target.width, target.height));
+            commands.ClearRenderTarget(true, true, Color.clear);
+            commands.SetViewProjectionMatrices(camera.worldToCameraMatrix, camera.projectionMatrix);
+            commands.SetGlobalVector(cameraPosition, camera.transform.position);
+            foreach (var dome in domes) commands.DrawRenderer(dome.renderer, dome.material, 0, dome.pass);
+            commands.SetGlobalVector(cameraPosition, previousPosition);
+            Graphics.ExecuteCommandBuffer(commands);
+            merge.SetTexture("_DomeColor", color);
+            merge.SetFloat("_ImpactAlphaCutoff", Mathf.Max(1f / 255f, threshold));
+            Graphics.Blit(target, combined, merge, merge.FindPass("DomeCoverage"));
+            Graphics.Blit(combined, target);
+        }
+        finally
+        {
+            GL.PopMatrix();
+            RenderTexture.ReleaseTemporary(combined);
+            RenderTexture.ReleaseTemporary(color);
+            Object.Destroy(merge);
         }
     }
 

@@ -8,6 +8,7 @@ Shader "Hidden/Muraji/LastEnemyImpactMask"
         [HideInInspector] _FarMask ("Far", 2D) = "black" {}
         [HideInInspector] _ChromaticPixels ("Chromatic offset", Float) = 4
         [HideInInspector] _OutlinePixels ("Outline width", Float) = 2
+        [HideInInspector] _DomeColor ("Dome color", 2D) = "black" {}
         _ImpactTex ("Source", 2D) = "white" {}
         _ImpactTintAlpha ("Tint alpha", Float) = 1
         _ImpactAlphaCutoff ("Alpha cutoff", Float) = 0
@@ -186,6 +187,30 @@ Shader "Hidden/Muraji/LastEnemyImpactMask"
                 }
                 half edge = saturate(center - inside);
                 return half4(edge, edge, edge, 1);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DomeCoverage"
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            HLSLPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment Frag
+            #include "UnityCG.cginc"
+            sampler2D _MainTex, _DomeColor;
+            float _ImpactAlphaCutoff;
+
+            // 通常材質が発光させた範囲を二値化し、既に描いた対象の輪郭と合成する。
+            half4 Frag(v2f_img input) : SV_Target
+            {
+                half3 rgb = tex2D(_DomeColor, input.uv).rgb;
+                half visible = step(_ImpactAlphaCutoff, max(rgb.r, max(rgb.g, rgb.b)));
+                half mask = max(tex2D(_MainTex, input.uv).r, visible);
+                return half4(mask, mask, mask, 1);
             }
             ENDHLSL
         }

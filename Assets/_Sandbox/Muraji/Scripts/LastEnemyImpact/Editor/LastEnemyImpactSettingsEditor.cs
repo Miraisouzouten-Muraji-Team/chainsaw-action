@@ -65,7 +65,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
             rows++;
             if (item.FindPropertyRelative("selectSubjects").boolValue) rows++;
         }
-        if (mask || item.FindPropertyRelative("kind").intValue == (int)LastEnemyImpactDisplay.FrameKind.Gameplay)
+        if (mask || LastEnemyImpactDisplay.UsesGameplayView((LastEnemyImpactDisplay.FrameKind)item.FindPropertyRelative("kind").intValue))
         {
             rows += item.FindPropertyRelative("filterLayers").boolValue ? 2 : 1;
             rows += item.FindPropertyRelative("zoomIn").boolValue ? 2 : 1;
@@ -114,7 +114,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
                 Next("subjects", "表示対象", "このコマに映すグループを選びます。");
             }
         }
-        if (mask || item.FindPropertyRelative("kind").intValue == (int)LastEnemyImpactDisplay.FrameKind.Gameplay)
+        if (mask || LastEnemyImpactDisplay.UsesGameplayView((LastEnemyImpactDisplay.FrameKind)item.FindPropertyRelative("kind").intValue))
         {
             bool wasFiltering = item.FindPropertyRelative("filterLayers").boolValue;
             if (Next("filterLayers", "レイヤーで絞る", "描画するオブジェクトのレイヤーを選べます。").boolValue)

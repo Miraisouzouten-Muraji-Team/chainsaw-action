@@ -12,54 +12,26 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9d26c3e95cc648dda877eafb2f4c470d, type: 3}
   m_Name: Boss_ImpactFrame
   m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactSettings
+  blurPixels: 4
+  shakeDistance: 0.12
   chromaticPixels: 8
   outlinePixels: 2
   opacityThreshold: 0.1
   maxEffectViewportSpan: 0.5
-  delayFrames: 5
+  delayFrames: 20
   sequence:
-  - kind: 2
-    frames: 2
+  - kind: 7
+    frames: 10
     selectSubjects: 0
-    subjects: 0
+    subjects: 15
     filterLayers: 0
     visibleLayers:
       serializedVersion: 2
-      m_Bits: 0
+      m_Bits: 4294967295
     zoomIn: 0
-    zoomMultiplier: 0
-  - kind: 1
-    frames: 2
-    selectSubjects: 0
-    subjects: 0
-    filterLayers: 0
-    visibleLayers:
-      serializedVersion: 2
-      m_Bits: 0
-    zoomIn: 0
-    zoomMultiplier: 0
-  - kind: 2
-    frames: 2
-    selectSubjects: 0
-    subjects: 0
-    filterLayers: 0
-    visibleLayers:
-      serializedVersion: 2
-      m_Bits: 0
-    zoomIn: 0
-    zoomMultiplier: 0
-  - kind: 1
-    frames: 2
-    selectSubjects: 0
-    subjects: 0
-    filterLayers: 0
-    visibleLayers:
-      serializedVersion: 2
-      m_Bits: 0
-    zoomIn: 0
-    zoomMultiplier: 0
+    zoomMultiplier: 1.25
   - kind: 0
-    frames: 4
+    frames: 8
     selectSubjects: 1
     subjects: 15
     filterLayers: 0
@@ -69,7 +41,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 4
-    frames: 4
+    frames: 8
     selectSubjects: 1
     subjects: 15
     filterLayers: 0
@@ -79,7 +51,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 0
-    frames: 4
+    frames: 8
     selectSubjects: 1
     subjects: 15
     filterLayers: 0
@@ -89,7 +61,7 @@ MonoBehaviour:
     zoomIn: 0
     zoomMultiplier: 1.25
   - kind: 4
-    frames: 4
+    frames: 8
     selectSubjects: 1
     subjects: 15
     filterLayers: 0
@@ -127,7 +99,7 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 0
     zoomIn: 0
-    zoomMultiplier: 1.5
+    zoomMultiplier: 1
   - kind: 4
     frames: 12
     selectSubjects: 1
@@ -137,7 +109,7 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 0
     zoomIn: 0
-    zoomMultiplier: 1.5
+    zoomMultiplier: 1
   - kind: 0
     frames: 12
     selectSubjects: 1
@@ -147,7 +119,7 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 0
     zoomIn: 0
-    zoomMultiplier: 1.5
+    zoomMultiplier: 1
   - kind: 4
     frames: 12
     selectSubjects: 1
@@ -157,7 +129,7 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 0
     zoomIn: 0
-    zoomMultiplier: 1.5
+    zoomMultiplier: 1
   - kind: 5
     frames: 20
     selectSubjects: 1
@@ -167,8 +139,8 @@ MonoBehaviour:
       serializedVersion: 2
       m_Bits: 4294967295
     zoomIn: 0
-    zoomMultiplier: 1.5
-  - kind: 1
+    zoomMultiplier: 1
+  - kind: 7
     frames: 10
     selectSubjects: 0
     subjects: 15

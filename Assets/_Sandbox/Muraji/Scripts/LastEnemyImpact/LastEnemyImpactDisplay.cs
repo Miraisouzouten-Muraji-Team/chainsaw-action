@@ -22,7 +22,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         [InspectorName("通常画面")] Gameplay = 3,
         [InspectorName("閾値変換（反転）")] InvertedThreshold = 4,
         [InspectorName("色収差")] ChromaticAberration = 5,
-        [InspectorName("アウトライン")] Outline = 6
+        [InspectorName("アウトライン")] Outline = 6,
+        [InspectorName("ブラー")] Blur = 7,
+        [InspectorName("カメラシェイク")] CameraShake = 8,
+        [InspectorName("色反転")] ColorInvert = 9
     }
 
     [Flags]
@@ -104,6 +107,19 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     private Material styleMaterial;
     private Camera cameraAtHit;
     private Scene hitScene;
+    private Camera captureCamera;
+    private Material colorMaterial;
+    private RenderTexture colorFrame;
+    private int colorPass = -1;
+    private float blurPixels;
+    private float shakeDistance;
+    private Vector3 shakeOffset;
+    private readonly Dictionary<Camera, Vector3> positionsBeforeShake = new();
+
+    // 通常カメラの映像を使用するコマを判定する。
+    public static bool UsesGameplayView(FrameKind kind) =>
+        kind == FrameKind.Gameplay || kind == FrameKind.Blur || kind == FrameKind.CameraShake || kind == FrameKind.ColorInvert;
+
     private float gameplayZoom = 1f;
     private int gameplayLayers = ~0;
     private float chromaticPixels;
@@ -162,7 +178,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         }
         chromaticPixels = settings != null ? settings.ChromaticPixels : LastEnemyImpactSettings.DEFAULT_CHROMATIC_PIXELS;
         outlinePixels = settings != null ? settings.OutlinePixels : LastEnemyImpactSettings.DEFAULT_OUTLINE_PIXELS;
-        bool needsCamera = needsSnapshot || Array.Exists(activeSequence, step =>
+        bool needsColor = Array.Exists(activeSequence, step => step.kind == FrameKind.Blur || step.kind == FrameKind.ColorInvert);
+        blurPixels = settings != null ? settings.BlurPixels : LastEnemyImpactSettings.DEFAULT_BLUR_PIXELS;
+        shakeDistance = settings != null ? settings.ShakeDistance : LastEnemyImpactSettings.DEFAULT_SHAKE_DISTANCE;
+        bool needsCamera = needsColor || Array.Exists(activeSequence, step => step.kind == FrameKind.CameraShake) || needsSnapshot || Array.Exists(activeSequence, step =>
             step.kind == FrameKind.Gameplay && (step.Zoom > 1f || step.filterLayers));
         if ((needsCamera && cameraAtHit == null) || (needsSnapshot && maskShader == null))
         {
@@ -172,6 +191,13 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         }
         try
         {
+            if (needsColor && colorMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("LastEnemyImpactColor");
+                if (shader == null || !shader.isSupported)
+                    throw new InvalidOperationException("インパクトフレームのカラー効果シェーダーを読み込めません。");
+                colorMaterial = new Material(shader);
+            }
             SensorPlayerController controller = player != null
                 ? player.GetComponentInParent<SensorPlayerController>()
                 : FindAnyObjectByType<SensorPlayerController>();
@@ -444,16 +470,50 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 overlay.rectTransform.anchorMax = viewport.max;
                 float span = 1f / step.Zoom;
                 overlay.uvRect = new Rect((1f - span) * 0.5f, (1f - span) * 0.5f, span, span);
-                gameplayZoom = step.kind == FrameKind.Gameplay ? step.Zoom : 1f;
-                gameplayLayers = step.kind == FrameKind.Gameplay && step.filterLayers ? step.visibleLayers.value : ~0;
-                overlay.texture = UsesSubjects(step.kind) ? StyleSnapshot(step) : Texture2D.whiteTexture;
+                bool gameplayView = UsesGameplayView(step.kind);
+                bool captureColor = step.kind == FrameKind.Blur || step.kind == FrameKind.ColorInvert;
+                SetColorCapture(captureColor ? cameraAtHit : null);
+                // 描画コマに合わせた揺れなので、ゲーム時間停止中も同じ長さで再生する。
+                shakeOffset = step.kind == FrameKind.CameraShake
+                    ? shakeDistance * (cameraAtHit.transform.right * (elapsed % 2 == 0 ? 1f : -1f) +
+                        cameraAtHit.transform.up * (elapsed % 4 < 2 ? 0.35f : -0.35f))
+                    : Vector3.zero;
+                if (gameplayView) overlay.uvRect = new Rect(0f, 0f, 1f, 1f);
+                gameplayZoom = gameplayView ? step.Zoom : 1f;
+                gameplayLayers = gameplayView && step.filterLayers ? step.visibleLayers.value : ~0;
+                if (captureColor)
+                {
+                    EnsureSnapshot(ref colorFrame, Mathf.Max(1, cameraAtHit.pixelWidth), Mathf.Max(1, cameraAtHit.pixelHeight), 0, "Impact Camera Color");
+                    colorFrame.filterMode = FilterMode.Bilinear;
+                    colorPass = colorMaterial.FindPass(step.kind == FrameKind.Blur ? "Blur" : "ColorInvert");
+                    if (colorPass < 0) throw new InvalidOperationException("カラー効果の描画パスが見つかりません。");
+                    colorMaterial.SetVector("_RadiusUV", new Vector4(blurPixels / colorFrame.width, blurPixels / colorFrame.height, 0, 0));
+                    overlay.texture = colorFrame;
+                }
+                else overlay.texture = UsesSubjects(step.kind) ? StyleSnapshot(step) : Texture2D.whiteTexture;
                 overlay.color = step.kind == FrameKind.Black ? Color.black : Color.white;
-                overlay.enabled = step.kind != FrameKind.Gameplay;
+                overlay.enabled = !gameplayView || captureColor;
                 return;
             }
             elapsed -= count;
         }
         StopPlayback();
+    }
+
+    // カラー効果の区間に限り、ゲームカメラの描画結果を受け取る。
+    private void SetColorCapture(Camera camera)
+    {
+        if (captureCamera == camera) return;
+        if (captureCamera != null) CameraCaptureBridge.RemoveCaptureAction(captureCamera, CaptureColor);
+        captureCamera = camera;
+        if (camera != null) CameraCaptureBridge.AddCaptureAction(camera, CaptureColor);
+    }
+
+    // 同じフレームのカメラ映像を加工し、表示用テクスチャへ書き出す。
+    private void CaptureColor(RenderTargetIdentifier source, CommandBuffer commands)
+    {
+        if (colorFrame != null && colorMaterial != null && colorPass >= 0)
+            commands.Blit(source, colorFrame, colorMaterial, colorPass);
     }
 
     // リスポーンや増援で取り消されたエリアの表示だけを終了する。
@@ -477,6 +537,8 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         subjects.Clear();
         liveSubjects.Clear();
         victimPose.Dispose();
+        SetColorCapture(null);
+        shakeOffset = Vector3.zero;
         gameplayZoom = 1f;
         gameplayLayers = ~0;
         RestoreAllCameras();
@@ -499,9 +561,14 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     // 通常画面のズームを実際の撮影カメラにだけ適用する。
     private void BeginCamera(ScriptableRenderContext context, Camera camera)
     {
-        if (!playing || (gameplayZoom <= 1f && gameplayLayers == ~0) || savedCameraSettings.ContainsKey(camera)) return;
+        if (!playing || (gameplayZoom <= 1f && gameplayLayers == ~0 && shakeOffset == Vector3.zero) || savedCameraSettings.ContainsKey(camera)) return;
         if (camera != cameraAtHit && Array.IndexOf(pixelCameras, camera) < 0) return;
         savedCameraSettings.Add(camera, (camera.orthographicSize, camera.fieldOfView, camera.cullingMask));
+        if (shakeOffset != Vector3.zero)
+        {
+            positionsBeforeShake.Add(camera, camera.transform.position);
+            camera.transform.position += shakeOffset;
+        }
         camera.cullingMask &= gameplayLayers;
         if (gameplayZoom <= 1f) return;
         if (camera.orthographic) camera.orthographicSize /= gameplayZoom;
@@ -521,12 +588,18 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     {
         foreach (var pair in savedCameraSettings) RestoreCamera(pair.Key, pair.Value);
         savedCameraSettings.Clear();
+        positionsBeforeShake.Clear();
     }
 
     // 撮影前の表示レイヤーと拡大率を復元する。
-    private static void RestoreCamera(Camera camera, (float size, float fov, int mask) original)
+    private void RestoreCamera(Camera camera, (float size, float fov, int mask) original)
     {
         if (camera == null) return;
+        if (positionsBeforeShake.TryGetValue(camera, out var position))
+        {
+            camera.transform.position = position;
+            positionsBeforeShake.Remove(camera);
+        }
         camera.cullingMask = original.mask;
         if (camera.orthographic) camera.orthographicSize = original.size;
         else camera.fieldOfView = original.fov;
@@ -539,6 +612,8 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         RenderPipelineManager.endCameraRendering -= EndCamera;
         StopPlayback();
         for (int i = 0; i < pixelMasks.Length; i++) ReleaseSnapshot(ref pixelMasks[i]);
+        ReleaseSnapshot(ref colorFrame);
+        if (colorMaterial != null) Destroy(colorMaterial);
         ReleaseSnapshot(ref snapshot);
         ReleaseSnapshot(ref composedSnapshot);
         ReleaseSnapshot(ref styledSnapshot);

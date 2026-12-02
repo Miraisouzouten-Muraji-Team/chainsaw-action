@@ -5,7 +5,8 @@ using UnityEngine;
 /// 固定射撃EnemyのAttack State中に、照準予告と1回分のProjectile連射を実行する。
 /// </summary>
 /// <remarks>
-/// Preparationでは照準を更新し、Preparation完了後にだけ1回分のBurstを開始する。
+/// Preparationでは照準と砲身を更新し、予備動作時間と砲身の回転完了を満たしてからBurstを開始する。
+/// Burst中は砲身の向きと射撃の基準方向を固定する。
 /// Burst完了後はUpdateAttackからtrueを返し、次の攻撃可否の再索敵をStateMachineへ委譲する。
 /// </remarks>
 [Serializable]
@@ -16,6 +17,7 @@ public sealed class TurretEnemyAttackStrategy :
     private const string SHOOTING_MODEL_NAME = "foundation";
     private const float MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE = 0.000001f;
     private const float MINIMUM_HORIZONTAL_DIRECTION = 0.001f;
+    private const float AIM_ALIGNMENT_TOLERANCE_DEGREES = 0.1f;
 
     [Header("射撃")]
     [Tooltip("このEnemyが使用する共通Projectile Shooter。")]
@@ -27,9 +29,9 @@ public sealed class TurretEnemyAttackStrategy :
     [SerializeField]
     private Transform turretRotationTarget;
 
-    [Tooltip("射撃部分の左右旋回と上下仰角の変化速度（度/秒）。0なら追従しない。")]
+    [Tooltip("射撃部分の左右旋回と上下仰角の変化速度（度/秒）。0なら追従せず、照準と一致している場合だけ射撃する。")]
     [SerializeField, Min(0f)]
-    private float rotationSpeedDegreesPerSecond = 360f;
+    private float rotationSpeedDegreesPerSecond = 90f;
 
     [Tooltip("砲身を水平から上に向けられる最大角度（度）。90度未満に制限して上下反転を防ぐ。")]
     [SerializeField, Range(0f, 89f)]
@@ -44,13 +46,14 @@ public sealed class TurretEnemyAttackStrategy :
 
     private EnemyPlayerReference playerReference;
 
-    private Vector3 lastAimTargetPosition;
+    private Vector3 preparedShotDirection;
     private float fallbackDirectionSign;
     private float preparationElapsedTime;
 
     private bool isPreparationActive;
     private bool isShooting;
-    private bool hasAimTarget;
+    private bool hasPreparedShotDirection;
+    private bool isAttackDirectionLocked;
 
     private float lastHorizontalFacingSign;
     private Quaternion initialTurretWorldRotation;
@@ -104,20 +107,7 @@ public sealed class TurretEnemyAttackStrategy :
                 ? -1f
                 : 1f;
 
-        RefreshAimTarget();
-
-        if (!hasAimTarget)
-        {
-            lastAimTargetPosition =
-                projectileShooter.FirePointPosition +
-                Vector3.right *
-                fallbackDirectionSign;
-
-            hasAimTarget = true;
-        }
-
-        projectileShooter.ShowAim(
-            lastAimTargetPosition);
+        projectileShooter.ShowAim(GetPreparationTargetPosition());
     }
 
     public bool UpdatePreparation()
@@ -127,27 +117,52 @@ public sealed class TurretEnemyAttackStrategy :
             return true;
         }
 
-        RefreshAimTarget();
+        preparationElapsedTime += Time.fixedDeltaTime;
 
-        if (hasAimTarget)
-        {
-            projectileShooter.ShowAim(
-                lastAimTargetPosition);
-        }
-
-        if (enemyData.AttackPreparationDuration <= 0f)
+        // 回転対象が不正な場合は、砲身と無関係な方向への射撃を開始しない。
+        if (!canRotateTurret || turretRotationTarget == null)
         {
             isPreparationActive = false;
             return true;
         }
 
-        preparationElapsedTime +=
-            Time.fixedDeltaTime;
+        Vector3 targetPosition = GetPreparationTargetPosition();
+        Vector3 aimDirection = GetLimitedAimDirection(targetPosition);
+        bool isAligned = RotateTurretTowards(aimDirection);
 
-        if (preparationElapsedTime <
-            enemyData.AttackPreparationDuration)
+        // 発射方向と同じXY平面・仰俯角制限をSceneの照準表示にも適用する。
+        Vector3 firePosition = projectileShooter.FirePointPosition;
+        Vector3 planarOffset = targetPosition - firePosition;
+        planarOffset.z = 0f;
+        float aimDistance = Mathf.Max(1f, planarOffset.magnitude);
+        projectileShooter.ShowAim(firePosition + aimDirection * aimDistance);
+
+        if (preparationElapsedTime < enemyData.AttackPreparationDuration)
         {
             return false;
+        }
+
+        if (!isAligned)
+        {
+            // 速度0は回転停止の設定なので、永久に予備動作で待機せず今回の射撃を見送る。
+            if (rotationSpeedDegreesPerSecond <= 0f)
+            {
+                isPreparationActive = false;
+                return true;
+            }
+
+            return false;
+        }
+
+        // 許容角内に入った実際の砲身の正面を射撃方向として保存する。
+        // BeginAttackでPlayerの現在位置を再取得すると、固定する向きと弾道がずれる。
+        Vector3 barrelForward = turretRotationTarget.rotation *
+            Quaternion.Inverse(initialTurretWorldRotation) * Vector3.forward;
+        barrelForward.z = 0f;
+        if (barrelForward.sqrMagnitude > MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE)
+        {
+            preparedShotDirection = barrelForward.normalized;
+            hasPreparedShotDirection = true;
         }
 
         isPreparationActive = false;
@@ -156,15 +171,24 @@ public sealed class TurretEnemyAttackStrategy :
 
     public void BeginAttack()
     {
-        RefreshAimTarget();
+        // 1発だけのBurstや発射間隔0ではBeginBurst内で全弾を撃ち終わる。
+        // IsBurstActiveではなく攻撃サイクル単位でロックし、再索敵前の追従を防ぐ。
+        isAttackDirectionLocked = true;
 
+        if (!hasPreparedShotDirection)
+        {
+            projectileShooter.HideAim();
+            return;
+        }
+
+        // Shooterは目標座標から基準方向を求めるため、現在のFirePointから
+        // 確定した砲身方向へ1ワールド単位進んだ点を渡す。既存の射撃精度・ブレは維持する。
         projectileShooter.BeginBurst(
-            lastAimTargetPosition,
+            projectileShooter.FirePointPosition + preparedShotDirection,
             enemyData,
             enemyData.AttackPower);
 
-        isShooting =
-            projectileShooter.IsBurstActive;
+        isShooting = projectileShooter.IsBurstActive;
     }
 
     public bool UpdateAttack()
@@ -204,29 +228,34 @@ public sealed class TurretEnemyAttackStrategy :
     }
 
     /// <summary>
-    /// 発見後のAlert/Attack State中に、Prefab上でワールド+Zへ合わせた砲身の正面をPlayerへ向ける。
-    /// 発射方向のロックや連射処理は変更しない。
+    /// Alert中に砲身をPlayerへ向ける。Attackの予備動作中はUpdatePreparationが
+    /// 回転と照準確定を同じ物理更新で行い、連射開始後はEndAttackまで追従しない。
     /// </summary>
     public void UpdateTurretRotation()
     {
-        if (!canRotateTurret ||
+        if (isPreparationActive || isAttackDirectionLocked ||
+            !canRotateTurret || turretRotationTarget == null ||
             !TryGetCurrentPlayerTargetPosition(out Vector3 targetPosition))
         {
             return;
         }
 
-        // Prefabで砲身をワールド+Zへ合わせた姿勢を正面の基準とする。
-        // プレイヤーとの奥行き差は照準に含めず、XYゲームプレイ平面内で方向を求める。
-        Vector3 planarDirection = targetPosition - turretRotationTarget.position;
+        RotateTurretTowards(GetLimitedAimDirection(targetPosition));
+    }
+
+    private Vector3 GetLimitedAimDirection(Vector3 targetPosition)
+    {
+        // 実際の発射元であるFirePointを照準の基準に統一する。
+        // 砲身ピボットとの位置差や奥行き差で見た目と発射方向がずれることを防ぐ。
+        Vector3 planarDirection = targetPosition - projectileShooter.FirePointPosition;
         planarDirection.z = 0f;
 
         if (planarDirection.sqrMagnitude <= MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE)
         {
-            return;
+            return Vector3.right * lastHorizontalFacingSign;
         }
 
-        // プレイヤーが真上・真下に来た場合は直前の左右を保つ。
-        // 左右反転時もモデルの上方向が逆さにならないよう、ワールド上方向を基準とする。
+        // 真上・真下では直前の左右を保ち、上下反転を防ぐ。
         if (Mathf.Abs(planarDirection.x) > MINIMUM_HORIZONTAL_DIRECTION)
         {
             lastHorizontalFacingSign = Mathf.Sign(planarDirection.x);
@@ -243,22 +272,26 @@ public sealed class TurretEnemyAttackStrategy :
             maximumUpwardAngle);
 
         float elevationRadians = elevationAngle * Mathf.Deg2Rad;
-        Vector3 limitedDirection = new Vector3(
+        return new Vector3(
             lastHorizontalFacingSign * Mathf.Cos(elevationRadians),
             Mathf.Sin(elevationRadians),
             0f);
+    }
 
-        // LookRotation単体ではTransformのローカル+Zが正面として扱われ、
-        // Prefabでモデル固有の正面をワールド+Zへ合わせた初期回転が失われる。
-        // その初期回転を後から合成し、実際の砲身を目標方向へ向ける。
+    private bool RotateTurretTowards(Vector3 aimDirection)
+    {
+        // Prefabで砲身の見た目をワールド+Zに合わせた初期姿勢を軸補正として合成する。
         Quaternion targetRotation =
-            Quaternion.LookRotation(limitedDirection, Vector3.up) *
+            Quaternion.LookRotation(aimDirection, Vector3.up) *
             initialTurretWorldRotation;
 
         turretRotationTarget.rotation = Quaternion.RotateTowards(
             turretRotationTarget.rotation,
             targetRotation,
-            rotationSpeedDegreesPerSecond * Time.fixedDeltaTime);
+            Mathf.Max(0f, rotationSpeedDegreesPerSecond) * Time.fixedDeltaTime);
+
+        return Quaternion.Angle(turretRotationTarget.rotation, targetRotation) <=
+            AIM_ALIGNMENT_TOLERANCE_DEGREES;
     }
 
     private void InitializeTurretRotation(Transform visualRoot)
@@ -276,7 +309,7 @@ public sealed class TurretEnemyAttackStrategy :
         {
             Debug.LogWarning(
                 $"{nameof(TurretEnemyAttackStrategy)}: Turret Rotation Targetには射撃部分（このモデルではfoundation）を指定してください。" +
-                "VisualRoot、土台turret、土台を含む親は回転対象にできません。射撃は従来どおり続行します。",
+                "VisualRoot、土台turret、土台を含む親は回転対象にできません。砲身を正しく向けられないため射撃を見送ります。",
                 enemyObject);
             return;
         }
@@ -348,18 +381,15 @@ public sealed class TurretEnemyAttackStrategy :
         return false;
     }
 
-    private void RefreshAimTarget()
+    private Vector3 GetPreparationTargetPosition()
     {
-        if (!TryGetCurrentPlayerTargetPosition(
-                out Vector3 targetWorldPosition))
+        if (TryGetCurrentPlayerTargetPosition(out Vector3 targetWorldPosition))
         {
-            return;
+            return targetWorldPosition;
         }
 
-        lastAimTargetPosition =
-            targetWorldPosition;
-
-        hasAimTarget = true;
+        // AimTarget未取得時は従来の水平射撃を維持するが、砲身もその方向に合わせる。
+        return projectileShooter.FirePointPosition + Vector3.right * fallbackDirectionSign;
     }
 
     /// <summary>
@@ -384,10 +414,11 @@ public sealed class TurretEnemyAttackStrategy :
     {
         isPreparationActive = false;
         isShooting = false;
-        hasAimTarget = false;
+        hasPreparedShotDirection = false;
+        isAttackDirectionLocked = false;
 
         preparationElapsedTime = 0f;
         fallbackDirectionSign = 1f;
-        lastAimTargetPosition = default;
+        preparedShotDirection = default;
     }
 }

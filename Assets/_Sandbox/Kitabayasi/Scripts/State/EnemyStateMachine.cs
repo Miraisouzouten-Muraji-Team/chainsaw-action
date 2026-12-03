@@ -94,6 +94,7 @@ public class EnemyStateMachine : MonoBehaviour
     private IEnemyState suspendedState;
 
     private bool isInitialized;
+    private bool isAppearing;
     private bool isActivitySuspended;
     private bool needsActivitySearch;
     private Vector3 activityInitialPosition;
@@ -120,7 +121,7 @@ public class EnemyStateMachine : MonoBehaviour
         searchStrategy is TurretEnemySearchStrategy ||
         (searchStrategy == null && attackStrategy == null);
 
-    internal bool CanSuspendActivity => isActiveAndEnabled && isInitialized &&
+    internal bool CanSuspendActivity => isActiveAndEnabled && isInitialized && !isAppearing &&
         SupportsActivityGate && !isActivitySuspended && !enemyHealth.IsDead &&
         (searchState != null ? ReferenceEquals(CurrentState, searchState) : CurrentState == null) &&
         !needsActivitySearch &&
@@ -191,7 +192,7 @@ public class EnemyStateMachine : MonoBehaviour
             return;
         }
 
-        if (suspendedState != null)
+        if (!isAppearing && suspendedState != null)
         {
             IEnemyState stateToResume =
                 suspendedState;
@@ -217,12 +218,34 @@ public class EnemyStateMachine : MonoBehaviour
         }
 
         if (isInitialized &&
+            !isAppearing &&
             !enemyHealth.IsDead &&
             CurrentState == null &&
             searchState != null)
         {
             ChangeState(searchState);
         }
+    }
+
+    internal void SetAppearanceInProgress(bool inProgress)
+    {
+        if (!isInitialized || enemyHealth.IsDead || isAppearing == inProgress)
+        {
+            return;
+        }
+
+        isAppearing = inProgress;
+        RestoreActivityComponents();
+        if (inProgress)
+        {
+            ExitCurrentState();
+            suspendedState = null;
+            enemyKnockbackMotor.StopKnockback();
+            enemyTriggerMovementMotor.ClearContacts();
+        }
+
+        // 演出終了後の物理更新で、現在の接地状態からSearchを開始する。
+        needsActivitySearch = !inProgress;
     }
 
     /// <summary>
@@ -232,6 +255,15 @@ public class EnemyStateMachine : MonoBehaviour
     {
         if (isActivitySuspended)
         {
+            return;
+        }
+
+        if (isAppearing && !enemyHealth.IsDead)
+        {
+            if (turretAttackStrategy == null)
+            {
+                enemyTriggerMovementMotor.StepStageOnly();
+            }
             return;
         }
 
@@ -604,6 +636,7 @@ public class EnemyStateMachine : MonoBehaviour
     {
         if (!isActiveAndEnabled ||
             !isInitialized ||
+            isAppearing ||
             enemyHealth.IsDead ||
             damageState == null)
         {

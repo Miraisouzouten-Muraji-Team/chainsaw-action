@@ -35,6 +35,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private Material cutSurfaceMaterial;
 
+    [Header("分割片サイズ")]
+
+    [Tooltip("分割前のサイズを基準とした各分割片の拡大倍率。Colliderにも適用し、Massは変更しない。1で元のサイズ。")]
+    [SerializeField, Min(0.01f)]
+    private float pieceScaleMultiplier = 1.2f;
+
     [Header("分割片物理")]
 
     [Tooltip(
@@ -1185,6 +1191,14 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Bounds meshBounds =
             mesh.bounds;
 
+        // 元Rendererの原点ではなく各分割片のBounds中心を維持して拡大する。
+        // ベイク済みScale補正や親Transformの設定を済ませた後、物理形状の確定前に適用する。
+        float scaleMultiplier = Mathf.Max(0.01f, pieceScaleMultiplier);
+        Vector3 pieceWorldCenter = pieceTransform.TransformPoint(meshBounds.center);
+        pieceTransform.localScale *= scaleMultiplier;
+        pieceTransform.position +=
+            pieceWorldCenter - pieceTransform.TransformPoint(meshBounds.center);
+
         CapsuleCollider capsuleCollider =
             pieceObject.GetComponent<CapsuleCollider>();
 
@@ -1741,6 +1755,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 #if UNITY_EDITOR
     private void OnValidate()
     {
+        pieceScaleMultiplier = Mathf.Max(0.01f, pieceScaleMultiplier);
+
         minimumCapsuleAspectRatio =
             Mathf.Max(
                 1.1f,

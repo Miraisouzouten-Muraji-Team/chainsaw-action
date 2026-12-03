@@ -79,6 +79,12 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     [SerializeField, HideInInspector]
     private int bakedSecondaryPieceCount;
 
+    [Header("分割片サイズ")]
+
+    [Tooltip("分割前のサイズを基準とした各分割片の拡大倍率。Colliderにも適用し、Massは変更しない。1で元のサイズ。")]
+    [SerializeField, Min(0.01f)]
+    private float pieceScaleMultiplier = 1.5f;
+
     [Header("分割片物理")]
 
     [Tooltip(
@@ -829,6 +835,14 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         Bounds meshBounds =
             mesh.bounds;
 
+        // 元Rendererの原点ではなく各分割片のBounds中心を維持して拡大する。
+        // ベイク済みScale補正や親Transformの設定を済ませた後、物理形状の確定前に適用する。
+        float scaleMultiplier = Mathf.Max(0.01f, pieceScaleMultiplier);
+        Vector3 pieceWorldCenter = pieceTransform.TransformPoint(meshBounds.center);
+        pieceTransform.localScale *= scaleMultiplier;
+        pieceTransform.position +=
+            pieceWorldCenter - pieceTransform.TransformPoint(meshBounds.center);
+
         CapsuleCollider pieceCollider =
             pieceObject.GetComponent<CapsuleCollider>();
 
@@ -1049,6 +1063,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 #if UNITY_EDITOR
     private void OnValidate()
     {
+        pieceScaleMultiplier = Mathf.Max(0.01f, pieceScaleMultiplier);
+
         cutSurfaceUvScale =
             Mathf.Max(
                 0.0001f,

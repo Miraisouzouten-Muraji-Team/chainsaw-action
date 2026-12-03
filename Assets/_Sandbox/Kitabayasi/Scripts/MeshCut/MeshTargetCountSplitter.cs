@@ -18,6 +18,21 @@ public sealed class MeshTargetCountSplitter
     private const int SPLIT_POSITION_BIN_COUNT = 24;
     private const float MIN_SPLIT_POSITION_FRACTION = 0.15f;
 
+    // Editor専用の再試行候補。従来の面積均衡Planeと中央Planeを優先する。
+    private static readonly float[] additionalAxisSplitFractions =
+        { 0.4f, 0.6f, 0.3f, 0.7f, 0.2f, 0.8f };
+    private static readonly float[] diagonalSplitFractions =
+        { 0.5f, 0.35f, 0.65f };
+    private static readonly Vector3[] diagonalSplitNormals =
+    {
+        new Vector3(1f, 1f, 0f).normalized,
+        new Vector3(1f, -1f, 0f).normalized,
+        new Vector3(1f, 0f, 1f).normalized,
+        new Vector3(1f, 0f, -1f).normalized,
+        new Vector3(0f, 1f, 1f).normalized,
+        new Vector3(0f, 1f, -1f).normalized
+    };
+
     private readonly MeshPlaneSplitter meshPlaneSplitter =
         new MeshPlaneSplitter();
 
@@ -225,53 +240,97 @@ public sealed class MeshTargetCountSplitter
         secondSurfaceArea = 0f;
         failureReason = null;
 
-        int[] axisOrder = CreateAxisOrderByExtent(sourcePiece.BuilderBounds.size);
+        List<Plane> candidates = CreateSplitPlaneCandidates(sourcePiece);
         string lastFailureReason = null;
-        for (int axisOrderIndex = 0;
-             axisOrderIndex < axisOrder.Length;
-             axisOrderIndex++)
+        for (int candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++)
         {
-            int axisIndex = axisOrder[axisOrderIndex];
-            Plane balancedPlane = CreateBalancedSplitPlane(sourcePiece, axisIndex);
-            Plane centerPlane = CreateCenterSplitPlane(
-                sourcePiece.BuilderBounds, axisIndex);
-
-            // 試行中も入力Builderを変更しないので、軸・位置の再試行では再取得不要。
-            for (int attemptIndex = 0; attemptIndex < 2; attemptIndex++)
+            Plane splitPlane = candidates[candidateIndex];
+            if (meshPlaneSplitter.TrySplitForTargetCount(
+                    sourcePiece,
+                    splitPlane,
+                    cutSurfaceUvScale,
+                    calculateSurfaceAreas,
+                    out WorkingPiece firstHalf,
+                    out WorkingPiece secondHalf,
+                    out float firstHalfArea,
+                    out float secondHalfArea,
+                    out string planeSplitFailureReason))
             {
-                if (attemptIndex == 1 &&
-                    Mathf.Approximately(balancedPlane.distance, centerPlane.distance))
-                {
-                    continue;
-                }
+                firstPiece = firstHalf;
+                secondPiece = secondHalf;
+                firstSurfaceArea = firstHalfArea;
+                secondSurfaceArea = secondHalfArea;
+                return true;
+            }
 
-                Plane splitPlane = attemptIndex == 0 ? balancedPlane : centerPlane;
-                if (meshPlaneSplitter.TrySplitForTargetCount(
-                        sourcePiece,
-                        splitPlane,
-                        cutSurfaceUvScale,
-                        calculateSurfaceAreas,
-                        out WorkingPiece firstHalf,
-                        out WorkingPiece secondHalf,
-                        out float firstHalfArea,
-                        out float secondHalfArea,
-                        out string planeSplitFailureReason))
-                {
-                    firstPiece = firstHalf;
-                    secondPiece = secondHalf;
-                    firstSurfaceArea = firstHalfArea;
-                    secondSurfaceArea = secondHalfArea;
-                    return true;
-                }
+            lastFailureReason =
+                $"Plane {candidateIndex + 1}/{candidates.Count} " +
+                $"(Normal={splitPlane.normal}, Distance={splitPlane.distance:G9}) の分割に失敗。" +
+                $" {planeSplitFailureReason}";
+        }
 
-                lastFailureReason =
-                    $"{GetAxisName(axisIndex)}軸Planeでの分割に失敗しました。" +
-                    $" {planeSplitFailureReason}";
+        failureReason = $"全{candidates.Count}候補で有効な分割結果を取得できませんでした。" +
+            $" {lastFailureReason}";
+        return false;
+    }
+
+    private List<Plane> CreateSplitPlaneCandidates(WorkingPiece sourcePiece)
+    {
+        Bounds bounds = sourcePiece.BuilderBounds;
+        int[] axisOrder = CreateAxisOrderByExtent(bounds.size);
+        var candidates = new List<Plane>(
+            axisOrder.Length * (2 + additionalAxisSplitFractions.Length) +
+            diagonalSplitNormals.Length * diagonalSplitFractions.Length);
+
+        // 既存モデルの正常な分割結果を可能な限り維持するため、従来の順序を先に試す。
+        foreach (int axisIndex in axisOrder)
+        {
+            AddUniquePlane(candidates, CreateBalancedSplitPlane(sourcePiece, axisIndex));
+            AddUniquePlane(candidates, CreateCenterSplitPlane(bounds, axisIndex));
+        }
+
+        foreach (int axisIndex in axisOrder)
+        {
+            Vector3 normal = GetAxisNormal(axisIndex);
+            foreach (float fraction in additionalAxisSplitFractions)
+            {
+                AddUniquePlane(candidates, CreatePlaneAtBoundsFraction(bounds, normal, fraction));
             }
         }
 
-        failureReason = lastFailureReason ?? "追加分割用Planeを決定できませんでした。";
-        return false;
+        // 軸平行のPlaneが開放境界を横切る場合に備え、斜めの候補も有限回だけ試す。
+        foreach (Vector3 normal in diagonalSplitNormals)
+        {
+            foreach (float fraction in diagonalSplitFractions)
+            {
+                AddUniquePlane(candidates, CreatePlaneAtBoundsFraction(bounds, normal, fraction));
+            }
+        }
+        return candidates;
+    }
+
+    private static Plane CreatePlaneAtBoundsFraction(Bounds bounds, Vector3 normal, float fraction)
+    {
+        Vector3 extents = bounds.extents;
+        float projectedExtent =
+            Mathf.Abs(normal.x) * extents.x +
+            Mathf.Abs(normal.y) * extents.y +
+            Mathf.Abs(normal.z) * extents.z;
+        Vector3 point = bounds.center + normal * ((2f * fraction - 1f) * projectedExtent);
+        return new Plane(normal, point);
+    }
+
+    private static void AddUniquePlane(List<Plane> candidates, Plane candidate)
+    {
+        foreach (Plane existing in candidates)
+        {
+            if (existing.normal.Equals(candidate.normal) &&
+                Mathf.Approximately(existing.distance, candidate.distance))
+            {
+                return;
+            }
+        }
+        candidates.Add(candidate);
     }
 
     private int FindLargestSplittablePieceIndex(
@@ -506,25 +565,6 @@ public sealed class MeshTargetCountSplitter
 
             default:
                 return Vector3.right;
-        }
-    }
-
-    private static string GetAxisName(
-        int axisIndex)
-    {
-        switch (axisIndex)
-        {
-            case 0:
-                return "X";
-
-            case 1:
-                return "Y";
-
-            case 2:
-                return "Z";
-
-            default:
-                return "Unknown";
         }
     }
 

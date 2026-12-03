@@ -101,7 +101,7 @@ CapsuleCollider:
   m_Radius: 0.3
   m_Height: 1.5
   m_Direction: 1
-  m_Center: {x: 0, y: 0, z: 0}
+  m_Center: {x: 0, y: 0.15, z: 0}
 --- !u!114 &351091611510739325
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -183,7 +183,6 @@ MonoBehaviour:
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
         - {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
-        enableMeshCutDiagnosticLogs: 0
         enableTrajectoryCoordinateValidation: 0
         drawReconstructedTrajectory: 0
         reconstructedTrajectoryDrawDuration: 10
@@ -232,6 +231,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.2
   preGeneratedPieceCount: 2
   keepCutSidesAsSinglePieces: 0
@@ -240,6 +246,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.432
   cutRangeMaximumNormalized: 0.636
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
+  skinnedConnectivityAsset: {fileID: 0}
+  skinnedConnectivitySource: {fileID: 0}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &1985181436109670491
@@ -377,6 +388,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!114 &3026615246193843720
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -389,12 +407,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ecfa225638ba7754481e634c345171a6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
-  burstOrigin: {fileID: 0}
-  upperBurstForce: 8
-  upperTorqueStrength: 0.3
-  lowerBurstForce: 10
-  lowerDownwardBias: 1
-  directionSpread: 10
+  burstSpeed: 8
 --- !u!1001 &1723863578532521472
 PrefabInstance:
   m_ObjectHideFlags: 0

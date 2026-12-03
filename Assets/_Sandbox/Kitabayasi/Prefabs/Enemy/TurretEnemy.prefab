@@ -693,6 +693,10 @@ MonoBehaviour:
         - {fileID: 11400000, guid: e2dc96d5bbd2d8746a2fe4f25ccf2bae, type: 2}
         - {fileID: 11400000, guid: 61602f79a95b44545aeaaa498e3d0c4b, type: 2}
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
+        useExistingModelsForNormalDeath: 1
+        existingNormalDeathModels:
+        - {fileID: 4329531830655673810}
+        - {fileID: 5174840079365341896}
         additionalDeathPieces: []
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
@@ -775,6 +779,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.5
   preGeneratedPieceCount: 0
   keepCutSidesAsSinglePieces: 0
@@ -783,6 +794,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0
   cutRangeMaximumNormalized: 1
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
+  skinnedConnectivityAsset: {fileID: 0}
+  skinnedConnectivitySource: {fileID: 0}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &8214368338374634774
@@ -866,6 +882,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!114 &7772943691846023869
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1022,6 +1045,11 @@ MeshRenderer:
 --- !u!33 &4329531830655673810 stripped
 MeshFilter:
   m_CorrespondingSourceObject: {fileID: -2106216765477310547, guid: 875a3c81d6d30c641a71ab758bd01582, type: 3}
+  m_PrefabInstance: {fileID: 6832137931109091967}
+  m_PrefabAsset: {fileID: 0}
+--- !u!33 &5174840079365341896 stripped
+MeshFilter:
+  m_CorrespondingSourceObject: {fileID: 1801467211839981751, guid: 875a3c81d6d30c641a71ab758bd01582, type: 3}
   m_PrefabInstance: {fileID: 6832137931109091967}
   m_PrefabAsset: {fileID: 0}
 --- !u!4 &6438485269540220308 stripped

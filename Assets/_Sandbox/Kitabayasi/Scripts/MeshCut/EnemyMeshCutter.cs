@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>
 /// Enemy死亡時に切断対象Meshを取得し、
-/// チェンソー軌跡で分割したMeshを物理切断片として表示する。
+/// チェンソー軌跡で分割したMesh、または指定された既存Meshを物理死亡Pieceとして表示する。
 /// </summary>
 /// <remarks>
 /// SkinnedMeshRendererの場合は死亡時の現在姿勢をBakeしてから切断する。
@@ -513,7 +513,95 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     }
 
     /// <summary>
-    /// Mesh分割によって生成された全切断片を取得する。
+    /// 既存の2モデルを切断せず、通常攻撃死亡用の物理Pieceへ切り替える。
+    /// </summary>
+    /// <remarks>
+    /// 元Meshを共有し、Runtime Meshの所有リストへ登録しない。
+    /// 生存モデルのColliderや照準用Transformは流用せず、通常切断用のPiece殻を使う。
+    /// </remarks>
+    public bool TryCreateExistingModelPieces(IReadOnlyList<MeshFilter> sourceModels)
+    {
+        if (hasCompletedCut)
+        {
+            return false;
+        }
+
+        if (sourceModels == null || sourceModels.Count != 2 ||
+            sourceModels[0] == null || sourceModels[1] == null ||
+            sourceModels[0] == sourceModels[1])
+        {
+            Debug.LogWarning(
+                $"{nameof(EnemyMeshCutter)}: 既存モデル死亡には異なる2つのMeshFilterが必要です。",
+                this);
+            return false;
+        }
+
+        if (LayerMask.NameToLayer("EnemyCutPiece") < 0 ||
+            LayerMask.NameToLayer("EnemyCutPieceSensor") < 0)
+        {
+            Debug.LogWarning(
+                $"{nameof(EnemyMeshCutter)}: 死亡Piece用の既存レイヤーが設定されていません。",
+                this);
+            return false;
+        }
+
+        var sourceRenderers = new MeshRenderer[2];
+        // 片方だけ表示を切り替えないよう、2モデルとも生成前に検証する。
+        for (int i = 0; i < sourceModels.Count; i++)
+        {
+            MeshFilter source = sourceModels[i];
+            MeshRenderer renderer = source.GetComponent<MeshRenderer>();
+            if (source.transform == transform || !source.transform.IsChildOf(transform) ||
+                !source.gameObject.activeInHierarchy || source.sharedMesh == null ||
+                renderer == null || !renderer.enabled)
+            {
+                Debug.LogWarning(
+                    $"{nameof(EnemyMeshCutter)}: '{source.name}' は有効なEnemy配下のMeshFilter / MeshRendererではありません。",
+                    this);
+                return false;
+            }
+
+            Vector3 size = source.sharedMesh.bounds.size;
+            if (!float.IsFinite(size.x) || !float.IsFinite(size.y) || !float.IsFinite(size.z) ||
+                size.x <= 0f || size.y <= 0f || size.z <= 0f)
+            {
+                Debug.LogWarning(
+                    $"{nameof(EnemyMeshCutter)}: '{source.name}' のMesh Boundsが物理Pieceに使用できません。",
+                    this);
+                return false;
+            }
+
+            sourceRenderers[i] = renderer;
+        }
+
+        for (int i = 0; i < sourceModels.Count; i++)
+        {
+            MeshRenderer sourceRenderer = sourceRenderers[i];
+            GameObject pieceObject = GetOrCreatePieceObject(i);
+
+            // sharedMeshをそのまま使うため、切断面Materialの追加もMesh生成も不要。
+            ConfigurePieceObject(
+                pieceObject,
+                $"Existing_{i:D2}",
+                sourceModels[i].sharedMesh,
+                sourceRenderer.sharedMaterials,
+                sourceRenderer,
+                true);
+
+            pieceObjects.Add(pieceObject);
+        }
+
+        foreach (MeshRenderer sourceRenderer in sourceRenderers)
+        {
+            sourceRenderer.enabled = false;
+        }
+
+        hasCompletedCut = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 通常攻撃死亡で生成された全Pieceを取得する。
     /// </summary>
     /// <param name="destination">
     /// 呼び出し側が所有する格納先。呼び出し時に内容をクリアしてから現在有効な切断片を追加する。
@@ -1018,7 +1106,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         string suffix,
         Mesh mesh,
         Material[] materials,
-        Renderer sourceRenderer)
+        Renderer sourceRenderer,
+        bool detachFromSourceHierarchy = false)
     {
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
@@ -1068,6 +1157,13 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             pieceTransform.localScale =
                 Vector3.one;
+        }
+
+        if (detachFromSourceHierarchy)
+        {
+            // 砲台の照準回転やVisualRootの変形に追従させない。
+            // 死亡完了時に本体と一緒に破棄できるようEnemy直下に残す。
+            pieceTransform.SetParent(transform, true);
         }
 
         MeshFilter meshFilter =

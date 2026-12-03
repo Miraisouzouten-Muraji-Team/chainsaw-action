@@ -51,8 +51,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.005, y: 0.02656796, z: 0.027988687}
-  m_Center: {x: 1.7155481e-17, y: 0.005379079, z: 0.007634345}
+  m_Size: {x: 0.005, y: 0.027765164, z: 0.026492216}
+  m_Center: {x: 3.2726005e-17, y: 0.0047804792, z: 0.0151667185}
 --- !u!1 &1366238412560834323
 GameObject:
   m_ObjectHideFlags: 0
@@ -840,7 +840,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 385f652c3658c254baf718c254e02400, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawAttack
-  attackParameter: {fileID: 0}
+  attackParameter: {fileID: 11400000, guid: 1b6b8806928f5ee48891e03214aa3e43, type: 2}
   hitBox: {fileID: 5368958557941454636}
   weakFinisherHitBox: {fileID: 0}
   damagePopupPresenter: {fileID: 1801222058023634693}
@@ -1609,8 +1609,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.005, y: 0.008747426, z: 0.0042009437}
-  m_Center: {x: 1.3423776e-19, y: 0.0049196268, z: -0.0003995267}
+  m_Size: {x: 0.005, y: 0.009944632, z: 0.0070941835}
+  m_Center: {x: 7.328509e-19, y: 0.0055182297, z: 0.00014919031}
 --- !u!1 &9159498512994301271
 GameObject:
   m_ObjectHideFlags: 0

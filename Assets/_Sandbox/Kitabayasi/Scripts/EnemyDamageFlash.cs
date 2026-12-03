@@ -44,6 +44,8 @@ public class EnemyDamageFlash : MonoBehaviour
     // 実行中の点滅処理をキャンセルするために使用する。
     private CancellationTokenSource flashCts;
 
+    internal bool IsFlashing => flashCts != null;
+
     /// <summary>
     /// 元のMaterialを退避済みかを示す。
     /// 点滅中に再度呼ばれた際、白・黒Materialを元Materialとして保存しないために使用する。

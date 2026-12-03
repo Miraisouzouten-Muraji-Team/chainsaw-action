@@ -196,6 +196,13 @@ public sealed class OldDroneEnemySearchStrategy :
             out _);
     }
 
+    internal void ResetDetectionForActivity()
+    {
+        DetectedPlayerPlanarDirection = Vector2.zero;
+        playerTargetCollider = null;
+        playerReference.Clear();
+    }
+
     public void BeginSearch()
     {
         playerDetectionSensor.ClearDebugRay();

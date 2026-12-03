@@ -23,9 +23,11 @@ public class EnemyHealthBarTarget : MonoBehaviour
     private Vector3 defaultPositionOffset;
 
     private EnemyHealth enemyHealth;
+    private EnemyStateMachine enemyStateMachine;
     private bool isInitialized;
 
     public EnemyHealth EnemyHealth => enemyHealth;
+    public bool IsActivitySuspended => enemyStateMachine != null && enemyStateMachine.IsActivitySuspended;
     public Transform HealthBarAnchor => healthBarAnchor;
 
     /// <summary>
@@ -39,6 +41,7 @@ public class EnemyHealthBarTarget : MonoBehaviour
     private void Awake()
     {
         enemyHealth = GetComponent<EnemyHealth>();
+        enemyStateMachine = GetComponent<EnemyStateMachine>();
 
         if (enemyHealth == null)
         {

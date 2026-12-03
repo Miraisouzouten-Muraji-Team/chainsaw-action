@@ -110,8 +110,11 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private readonly Dictionary<int, Material[]> pieceMaterialsBySubMeshCount =
         new Dictionary<int, Material[]>();
 
+    private EnemyStateMachine activityStateMachine;
+
     private void Awake()
     {
+        activityStateMachine = GetComponentInParent<EnemyStateMachine>();
         PreGeneratePieceObjects();
     }
 
@@ -169,6 +172,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     // Playモード中だけの物理検証用。通常の死亡フローやプレイヤー攻撃には介入しない。
     private void Update()
     {
+        if (activityStateMachine != null && activityStateMachine.IsActivitySuspended) return;
 #if ENABLE_INPUT_SYSTEM
         bool isDebugSplitPressed =
             Keyboard.current != null &&

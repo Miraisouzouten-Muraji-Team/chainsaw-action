@@ -279,7 +279,7 @@ public class EnemyHealthBarCanvas : MonoBehaviour
     {
         EnemyHealth enemyHealth = target.EnemyHealth;
 
-        if (enemyHealth == null || enemyHealth.IsDead)
+        if (target.IsActivitySuspended || enemyHealth == null || enemyHealth.IsDead)
         {
             SetHealthBarVisible(healthBar, false);
             return;

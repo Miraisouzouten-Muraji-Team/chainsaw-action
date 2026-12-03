@@ -5,7 +5,7 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class PlayerHealth : MonoBehaviour
 {
-    private const double DIGGING_FLOOR_SECONDS_TO_ZERO = 1d;
+    public DamageFloorData DIGGING_FLOOR_SECONDS_TO_ZERO;
 
     [Tooltip("最大HPと、自動回復の待ち時間・回復量・回復間隔を設定するアセットです。")]
     [SerializeField] private PlayerHealthData healthData;
@@ -195,13 +195,14 @@ public sealed class PlayerHealth : MonoBehaviour
         state.LastFixedTime = fixedTime;
 
         double secondsToZero = data.SecondsToZero;
+
         bool isDigging = chainsawDigging != null &&
             chainsawDigging.isActiveAndEnabled && chainsawDigging.IsDigging;
         double contactSeconds = Math.Max(0d, Time.fixedDeltaTime);
         if (isDigging)
         {
             // 通常秒数を基準に記録し、途中で切り替えてもカーブの現在位置を保つ。
-            contactSeconds *= secondsToZero / DIGGING_FLOOR_SECONDS_TO_ZERO;
+            contactSeconds *= secondsToZero / data.SecondsToZeroDigging;
         }
         double elapsedSeconds = state.ElapsedSeconds + contactSeconds;
         double completedCycles = Math.Floor(elapsedSeconds / secondsToZero);

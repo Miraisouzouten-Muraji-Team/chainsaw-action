@@ -250,7 +250,7 @@ MonoBehaviour:
   m_Version: 0
   m_Tracks:
   - {fileID: -2421540271310131081}
-  m_FixedDuration: 2.75
+  m_FixedDuration: 2.25
   m_EditorSettings:
     m_Framerate: 60
     m_ScenePreview: 1

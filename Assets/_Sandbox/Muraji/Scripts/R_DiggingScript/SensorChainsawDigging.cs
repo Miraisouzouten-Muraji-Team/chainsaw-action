@@ -37,8 +37,7 @@ public class SensorChainsawDigging : MonoBehaviour
     // 通常の敵食い込みの開始時に決めた刺し位置を、目印または当たった部位の座標系で保持する。
     private Transform enemyHitSpace;
     private Vector3 enemyHitSpacePoint;
-    private Vector3 heldTipOffset;
-    private float enemyAlignmentProgress;
+    private bool enemyContactSnapPending;
 
     public float EnemyReboundUpwardSpeed => Mathf.Max(0f, diggingParameter.enemyReboundUpwardSpeed);
     public float EnemyReboundKnockbackSpeed => Mathf.Max(0f, diggingParameter.enemyReboundKnockbackSpeed);
@@ -106,6 +105,7 @@ public class SensorChainsawDigging : MonoBehaviour
             !(enemy is IAttackHitReceiver) ||
             (enemy is EnemyAttackHitReceiver regular && !SensorChainsawContactDetector.CanReceiveEnemyHit(regular))) return false;
         enemyHitSpace = null;
+        enemyContactSnapPending = false;
         weakTarget = enemy;
         activeWeakAttackDiggingData = data;
         IsWeakEnemyAttack = true;
@@ -344,20 +344,53 @@ public class SensorChainsawDigging : MonoBehaviour
     // 同じ食い込み中に押し出しを繰り返し、敵と追従中のプレイヤーを加速させない。
     private bool enemyPushApplied;
 
-    // 停止イベント後の物理更新で刺入姿勢を取り込み、本体位置を補正する割合を進める。
-    private void TickEnemyEntryAlignment(float deltaTime)
+    // 刺入姿勢の刃先を刺し位置へ合わせ、追従用に位置差を記録する。
+    private void SnapToEnemyOnContact()
     {
-        if (particleFrameSurface != ChainsawSurface.Enemy || enemyHitSpace == null ||
-            chainsawTip == null || !chainsawTip.gameObject.activeInHierarchy ||
-            enemyAlignmentProgress >= 1f || deltaTime <= 0f)
+        if (enemyHitSpace == null || movementBody == null || movementBody.isKinematic)
             return;
 
-        // 停止直後に残るアニメーションのブレンドを取り込み、補正完了後は姿勢を固定する。
-        heldTipOffset = chainsawTip.position - transform.position;
-        float seconds = diggingParameter.enemyEntryAlignmentSeconds;
-        enemyAlignmentProgress = seconds > 0f
-            ? Mathf.Min(1f, enemyAlignmentProgress + deltaTime / seconds)
-            : 1f;
+        Vector3 hitPoint = GetEnemyHitPoint();
+        Vector3 tipOffset = chainsawTip.position - transform.position;
+        Vector3 start = movementBody.position;
+        Vector3 delta = hitPoint - tipOffset - start;
+        delta.z = 0f;
+
+        // 瞬間移動で地形を飛び越えないよう、本体が進める距離に制限する。
+        float distance = delta.magnitude;
+        if (distance > 0f)
+        {
+            Vector3 direction = delta / distance;
+            float allowed = distance;
+            foreach (RaycastHit hit in movementBody.SweepTestAll(direction, distance, QueryTriggerInteraction.Ignore))
+            {
+                if ((TerrainLayerMask & (1 << hit.collider.gameObject.layer)) == 0 ||
+                    Vector3.Dot(direction, hit.normal) >= 0f)
+                    continue;
+
+                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - Physics.defaultContactOffset));
+            }
+            movementBody.position = start + direction * allowed;
+        }
+
+        movementBody.linearVelocity = Vector3.zero;
+        enemyFollowOffset = movementBody.position - contact.Enemy.transform.position;
+    }
+
+    // 刺入姿勢をその場で適用し、実際の刃先を使って本体を一度だけ合わせる。
+    private void ApplyEnemyContactSnap()
+    {
+        enemyContactSnapPending = false;
+        bool poseHeld = playerAnimator.TryApplyEnemyDiggingHoldPose();
+        if (chainsawTip != null && chainsawTip.gameObject.activeInHierarchy)
+            SnapToEnemyOnContact();
+
+        // Animatorを直接進めた場合も、停止イベントと同じタイミングで放出を開始する。
+        if (poseHeld)
+        {
+            particleFrameSurface = ChainsawSurface.Enemy;
+            DiggingParticleFrameChanged?.Invoke();
+        }
     }
 
     // 弱攻撃で実際に当たった敵の判定と、横方向に空ける距離を返す。
@@ -382,7 +415,7 @@ public class SensorChainsawDigging : MonoBehaviour
         if (IsWeakEnemyAttack) enemyFollowOffset.x += offsetX;
     }
 
-    // 通常食い込みは刃先を刺し位置に合わせ、弱攻撃は既存の間隔補正済み位置を返す。
+    // 位置合わせ後の相対位置を保って敵の移動に追従する。
     public bool TryGetEnemyFollowPosition(out Vector3 position)
     {
         position = default;
@@ -397,14 +430,6 @@ public class SensorChainsawDigging : MonoBehaviour
 
         Transform target = IsWeakEnemyAttack ? weakTarget.transform : contact.Enemy.transform;
         position = target.position + enemyFollowOffset;
-        if (!IsWeakEnemyAttack && enemyHitSpace != null && enemyAlignmentProgress > 0f)
-        {
-            // 両端を同じ敵の現在位置で評価し、移動する敵にも遅れずに追従する。
-            Vector3 aligned = GetEnemyHitPoint() - heldTipOffset;
-            float blend = Mathf.SmoothStep(0f, 1f, enemyAlignmentProgress);
-            position = Vector3.Lerp(position, aligned, blend);
-            position.z = movementBody != null ? movementBody.position.z : transform.position.z;
-        }
         return true;
     }
     private float timer;
@@ -737,6 +762,10 @@ public class SensorChainsawDigging : MonoBehaviour
     private void HoldSurfaceAnimation(ChainsawSurface surface, AnimationEvent animationEvent)
     {
         if (playerAnimator != null) playerAnimator.SynchronizeAnimatorWeakAttackExit();
+        if (surface == ChainsawSurface.Enemy &&
+            (enemyContactSnapPending || particleFrameSurface == ChainsawSurface.Enemy))
+            return;
+
         if (isActiveAndEnabled && IsRequested && Surface == surface &&
             playerAnimator != null && playerAnimator.TryHoldDiggingAnimationAtEvent(animationEvent))
         {
@@ -1010,7 +1039,9 @@ public class SensorChainsawDigging : MonoBehaviour
         // 敵への食い込み中、指定間隔ごとにリソースを消費して攻撃する。
         if (Surface == ChainsawSurface.Enemy)
         {
-            TickEnemyEntryAlignment(deltaTime);
+            if (enemyContactSnapPending)
+                ApplyEnemyContactSnap();
+
             float interval =
                 Mathf.Max(0.01f, diggingParameter.enemyAttackInterval);
 
@@ -1272,7 +1303,6 @@ public class SensorChainsawDigging : MonoBehaviour
     // 通常の敵食い込みの開始時だけ、進入側の目印か、命中したColliderの表面を記録する。
     private void InitializeEnemyHitPoint(float facingDirection)
     {
-        enemyAlignmentProgress = 0f;
         enemyHitSpace = null;
         Collider target = contact.Collider;
         if (chainsawTip != null && chainsawTip.gameObject.activeInHierarchy && target != null)
@@ -1374,6 +1404,11 @@ public class SensorChainsawDigging : MonoBehaviour
             enemyFollowOffset = transform.position - contact.Enemy.transform.position;
             InitializeEnemyHitPoint(facingDirection);
             enemyPushApplied = false;
+
+            // 弱攻撃の終了通知がAnimator評価中に来た場合だけ、次の物理更新で姿勢を適用する。
+            enemyContactSnapPending = adoptAnimatorTransition && enemyHitSpace != null;
+            if (!adoptAnimatorTransition && enemyHitSpace != null)
+                ApplyEnemyContactSnap();
         }
 
         // 敵以外の移動食い込みでも接触攻撃を送信できるようにする。
@@ -1696,6 +1731,7 @@ public class SensorChainsawDigging : MonoBehaviour
         enemyDefeatJumpPending = false;
         attachedEnemyHealth = null;
         enemyHitSpace = null;
+        enemyContactSnapPending = false;
         ClearWallJumpReleaseBuffer();
         bufferedRequestAwaitingTick = false;
         attackResumeContactWaitUntil = 0f;

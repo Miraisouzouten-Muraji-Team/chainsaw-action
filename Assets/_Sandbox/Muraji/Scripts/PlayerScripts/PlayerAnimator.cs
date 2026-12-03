@@ -410,6 +410,58 @@ public class PlayerAnimator : MonoBehaviour
     }
 
 
+    // 敵食い込みステートの停止イベント位置を即座に評価し、その姿勢で止める。
+    public bool TryApplyEnemyDiggingHoldPose()
+    {
+        if (animator == null || !animator.isActiveAndEnabled || !IsDiggingAnimationActive)
+            return false;
+
+        ClearRequestedActionTransition();
+        blendingFromAttackToDigging = false;
+        bool fireEvents = animator.fireEvents;
+        animator.fireEvents = false;
+        try
+        {
+            // 選択済みのステートから、Animator Overrideも反映されたクリップを取得する。
+            animator.Play(diggingStateHash, 0, 0f);
+            animator.Update(0f);
+            if (animator.GetCurrentAnimatorStateInfo(0).fullPathHash != diggingStateHash)
+                return false;
+
+            AnimationClip clip = null;
+            float weight = -1f;
+            foreach (AnimatorClipInfo info in animator.GetCurrentAnimatorClipInfo(0))
+            {
+                if (info.clip != null && info.weight > weight)
+                {
+                    clip = info.clip;
+                    weight = info.weight;
+                }
+            }
+
+            if (clip == null || clip.length <= 0f)
+                return false;
+
+            foreach (AnimationEvent animationEvent in clip.events)
+            {
+                if (animationEvent.functionName != nameof(SensorChainsawDigging.OnEnemyDiggingFrame))
+                    continue;
+
+                float stopTime = Mathf.Clamp01(animationEvent.time / clip.length);
+                animator.Play(diggingStateHash, 0, stopTime);
+                HoldDiggingAnimationImmediately();
+                animator.Update(0f);
+                return true;
+            }
+
+            return false;
+        }
+        finally
+        {
+            animator.fireEvents = fireEvents;
+        }
+    }
+
     // 止めたい位置のAnimation Eventから呼ぶ。
     public void HoldDiggingAnimation(AnimationEvent animationEvent = null)
     {

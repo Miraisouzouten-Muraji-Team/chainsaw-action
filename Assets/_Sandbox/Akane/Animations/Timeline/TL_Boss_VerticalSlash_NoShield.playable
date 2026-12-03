@@ -34,7 +34,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 030f85c3f73729f4f976f66ffb23b875, type: 3}
   m_Name: Take 001(Clone)
   m_EditorClassIdentifier: Unity.Timeline::UnityEngine.Timeline.AnimationPlayableAsset
-  m_Clip: {fileID: 1827226128182048838, guid: 214a9b2ad08715d45b7efb17123615e4, type: 3}
+  m_Clip: {fileID: 1827226128182048838, guid: 1425e66844c9f9341b61a0b4cb442ed7, type: 3}
   m_Position: {x: 0, y: 0, z: 0}
   m_EulerAngles: {x: 0, y: 0, z: 0}
   m_UseTrackMatchFields: 1
@@ -312,7 +312,7 @@ MonoBehaviour:
     m_PreExtrapolationMode: 1
     m_PostExtrapolationTime: Infinity
     m_PreExtrapolationTime: 0
-    m_DisplayName: boss_noshield_sword_fb_1
+    m_DisplayName: boss_noshield_idle_fb_1
   m_Markers:
     m_Objects: []
   m_InfiniteClipPreExtrapolation: 0

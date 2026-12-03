@@ -80,7 +80,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 030f85c3f73729f4f976f66ffb23b875, type: 3}
   m_Name: Take 001
   m_EditorClassIdentifier: Unity.Timeline::UnityEngine.Timeline.AnimationPlayableAsset
-  m_Clip: {fileID: 1827226128182048838, guid: f4965cc8c1d9c894b93d82b940954dc2, type: 3}
+  m_Clip: {fileID: 1827226128182048838, guid: d1a75f6bff2d9e9438d672992ef7a1b4, type: 3}
   m_Position: {x: 0, y: 0, z: 0}
   m_EulerAngles: {x: 0, y: 0, z: 0}
   m_UseTrackMatchFields: 1
@@ -491,7 +491,7 @@ MonoBehaviour:
     m_PreExtrapolationMode: 1
     m_PostExtrapolationTime: 0
     m_PreExtrapolationTime: 0
-    m_DisplayName: boss_jab_fb_1
+    m_DisplayName: boss_idle_fb_1
   m_Markers:
     m_Objects: []
   m_InfiniteClipPreExtrapolation: 0

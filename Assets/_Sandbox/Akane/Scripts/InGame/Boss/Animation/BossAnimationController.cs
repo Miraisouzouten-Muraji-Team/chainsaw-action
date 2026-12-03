@@ -33,6 +33,7 @@ namespace Project.InGame.Boss
 
         private Animator animator;
         private int activeStateHash;
+        private int requestedTriggerHash;
         private int attackGeneration;
         private bool attackActive;
         private bool requiresHitboxOff;
@@ -75,11 +76,7 @@ namespace Project.InGame.Boss
         public void PlayIdle(bool hasShield = true)
         {
             CancelAttack();
-            string state = !hasShield && UsesAnimator &&
-                animator.HasState(ANIMATION_LAYER, GetStateHash(NO_SHIELD_IDLE_STATE))
-                ? NO_SHIELD_IDLE_STATE
-                : idleState;
-            TryPlayState(state);
+            TryPlayState(GetIdleState(hasShield));
         }
 
         /// <summary>
@@ -100,6 +97,8 @@ namespace Project.InGame.Boss
 
             if (!UsesAnimator)
                 return;
+
+            ClearRequestedTrigger();
 
             // 死亡モーションが未実装の場合は現在の姿勢で停止する。
             if (!TryPlayState(deadState))
@@ -126,7 +125,7 @@ namespace Project.InGame.Boss
             // モーション未登録の攻撃は従来方式で実行する。
             if (string.IsNullOrWhiteSpace(stateName))
             {
-                TryPlayState(idleState);
+                TryPlayState(GetIdleState(hasShield));
                 return false;
             }
 
@@ -137,7 +136,7 @@ namespace Project.InGame.Boss
             // 武器判定が未接続の状態で仮モーションを止めない。
             if (isMelee && !weaponAnimationReady)
             {
-                TryPlayState(idleState);
+                TryPlayState(GetIdleState(hasShield));
                 return false;
             }
 
@@ -155,8 +154,7 @@ namespace Project.InGame.Boss
             eventError = null;
             attackActive = true;
 
-            animator.speed = 1f;
-            animator.Play(stateHash, ANIMATION_LAYER, 0f);
+            RequestState(stateName, stateHash);
 
             return true;
         }
@@ -289,7 +287,7 @@ namespace Project.InGame.Boss
         }
 
         /// <summary>
-        /// Animatorのステートを直接再生する。
+        /// 通常モーションの遷移を要求する。
         /// </summary>
         private bool TryPlayState(string stateName)
         {
@@ -310,10 +308,57 @@ namespace Project.InGame.Boss
                 return false;
             }
 
-            animator.speed = 1f;
-            animator.Play(stateHash, ANIMATION_LAYER, 0f);
-
+            RequestState(stateName, stateHash);
             return true;
+        }
+
+        private string GetIdleState(bool hasShield)
+        {
+            return !hasShield && UsesAnimator &&
+                animator.HasState(ANIMATION_LAYER, GetStateHash(NO_SHIELD_IDLE_STATE))
+                ? NO_SHIELD_IDLE_STATE
+                : idleState;
+        }
+
+        private void RequestState(string stateName, int stateHash)
+        {
+            ClearRequestedTrigger();
+            animator.speed = 1f;
+
+            string shortName = stateName.StartsWith(STATE_PATH_PREFIX, StringComparison.Ordinal)
+                ? stateName.Substring(STATE_PATH_PREFIX.Length)
+                : stateName;
+            int triggerHash = Animator.StringToHash("Play_" + shortName);
+
+            foreach (AnimatorControllerParameter parameter in animator.parameters)
+            {
+                if (parameter.type != AnimatorControllerParameterType.Trigger ||
+                    parameter.nameHash != triggerHash)
+                    continue;
+
+                bool transitioning = animator.IsInTransition(ANIMATION_LAYER);
+                AnimatorStateInfo destination = transitioning
+                    ? animator.GetNextAnimatorStateInfo(ANIMATION_LAYER)
+                    : animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+                if (destination.fullPathHash != stateHash)
+                {
+                    animator.SetTrigger(triggerHash);
+                    requestedTriggerHash = triggerHash;
+                }
+
+                return;
+            }
+
+            // 個別のAnimator Controllerに遷移用Triggerがない場合は従来どおり再生する。
+            animator.Play(stateHash, ANIMATION_LAYER, 0f);
+        }
+
+        private void ClearRequestedTrigger()
+        {
+            if (requestedTriggerHash != 0 && UsesAnimator)
+                animator.ResetTrigger(requestedTriggerHash);
+
+            requestedTriggerHash = 0;
         }
 
         /// <summary>
@@ -333,6 +378,7 @@ namespace Project.InGame.Boss
 
         private void OnDisable()
         {
+            ClearRequestedTrigger();
             CancelAttack();
         }
     }

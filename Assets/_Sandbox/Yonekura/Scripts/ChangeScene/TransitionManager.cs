@@ -4,12 +4,18 @@ using UnityEngine.UI;
 using DG.Tweening;
 using Cysharp.Threading.Tasks;
 
+/// <summary>
+/// シーン遷移時のトランジション演出を管理する。
+/// </summary>
 public class TransitionManager : MonoBehaviour
 {
     // 次のシーンで使用するトランジション
     private static TransitionType nextTransitionType;
     private static bool hasNextTransition;
 
+    /// <summary>
+    /// 使用するトランジションの種類。
+    /// </summary>
     public enum TransitionType
     {
         Fade,               //フェードアウト
@@ -18,23 +24,36 @@ public class TransitionManager : MonoBehaviour
         ZigzagWipe          //ジグザグワイプ
     }
 
-    // トランジション用のUI
+    [Header("トランジションUI設定")]
+    [Tooltip("フェード演出に使用するImageを設定してください。")]
     [SerializeField] private Image fadeImage;
+
+    [Tooltip("斜めワイプ演出に使用するPanelを設定してください。")]
     [SerializeField] private RectTransform diagonalWipePanel;
+
+    [Tooltip("円形ワイプ演出に使用するPanelを設定してください。")]
     [SerializeField] private RectTransform circleWipePanel;
+
+    [Tooltip("ジグザグワイプ演出に使用するGraphicを設定してください。")]
     [SerializeField] private ZigzagWipeGraphic zigzagWipePanel;
 
-    // トランジションの設定
+    [Header("トランジション時間・距離設定")]
+    [Tooltip("斜めワイプでPanelを移動させる距離を設定してください。")]
     [SerializeField] private float moveDistance = 3500f;
+
+    [Tooltip("フェード・斜めワイプ・円形ワイプの基本再生時間を設定してください。")]
     [SerializeField] private float duration = 0.5f;
+
+    [Tooltip("円形ワイプの遷移前の再生時間を設定してください。")]
     [SerializeField] private float circleWipeDuration = 1f;
+
+    [Tooltip("ジグザグワイプの再生時間を設定してください。")]
     [SerializeField] private float zigzagWipeDuration = 0.5f;
 
+    // 初期化
     private void Start()
     {
-        Debug.Log($"[TransitionManager] Start: {gameObject.scene.name}, InstanceID={GetInstanceID()}");
-
-        // 最初は全部非表示
+        // 最初はすべてのトランジションを非表示
         HideAllTransitions();
 
         // 遷移前で選択されているトランジションのみ再生
@@ -70,11 +89,9 @@ public class TransitionManager : MonoBehaviour
             case TransitionType.Fade:
                 if (fadeImage != null)
                 {
-                    // フェード用のImageを表示
                     fadeImage.gameObject.SetActive(true);
 
                     // 画面を完全に黒くした状態から開始
-                    // アルファ値を1にすることで、黒画面へ
                     SetImageAlpha(fadeImage, 1f);
 
                     // 黒い画面から透明になるまでフェード
@@ -94,25 +111,21 @@ public class TransitionManager : MonoBehaviour
             case TransitionType.DiagonalWipe:
                 if (diagonalWipePanel != null)
                 {
-                    // 斜めワイプ用のPanelを表示
                     diagonalWipePanel.gameObject.SetActive(true);
 
-                    // Panelを画面中央の位置に移動させ、その後左方向へ移動
+                    // Panelを画面中央に配置
                     diagonalWipePanel.anchoredPosition = new Vector2(
                         0f,
                         diagonalWipePanel.anchoredPosition.y
                     );
 
                     // PanelをX方向に-moveDistanceまで移動
-                    // Panelが画面外へ移動することで、遷移後の画面が見えるように
                     Tween tween = diagonalWipePanel
                         .DOAnchorPosX(-moveDistance, duration)
                         .SetEase(Ease.InOutCubic);
 
-                    // Panelの移動が終了するまで待機
                     await tween.ToUniTask();
 
-                    // ワイプ終了時、Panelを非表示
                     diagonalWipePanel.gameObject.SetActive(false);
                 }
                 break;
@@ -121,22 +134,18 @@ public class TransitionManager : MonoBehaviour
             case TransitionType.CircleWipe:
                 if (circleWipePanel != null)
                 {
-                    // 円形ワイプ用のPanelを表示
                     circleWipePanel.gameObject.SetActive(true);
 
                     // 画面全体を覆える大きさから開始し、徐々に縮小させる
                     circleWipePanel.localScale = Vector3.one * 30f;
 
                     // 大きな円を0.01まで縮小
-                    // 円が小さくなることで、遷移後の画面が見えるように
                     Tween tween = circleWipePanel
                         .DOScale(Vector3.one * 0.01f, duration)
                         .SetEase(Ease.InOutCubic);
 
-                    // 円の縮小が終了するまで待機
                     await tween.ToUniTask();
 
-                    // ワイプ終了時、Panelを非表示
                     circleWipePanel.gameObject.SetActive(false);
                 }
                 break;
@@ -156,17 +165,19 @@ public class TransitionManager : MonoBehaviour
         }
     }
 
-    // 指定したトランジションでシーンを切り替える
+    /// <summary>
+    /// 指定したトランジションを再生してシーンを切り替える。
+    /// </summary>
+    /// <param name="sceneName">遷移先のシーン名。</param>
+    /// <param name="transitionType">使用するトランジションの種類。</param>
     public void TransitionToScene(
         string sceneName,
         TransitionType transitionType)
     {
         // 遷移後で使用するトランジションを保存
-        // 遷移後、PlayStartTransition()で使用
         nextTransitionType = transitionType;
 
         // 遷移後、トランジションを再生することを記録
-        // (遷移後のTransitionManagerは、遷移前で使用していたトランジションを自動では覚えていないため必要)
         hasNextTransition = true;
 
         // 選択されたトランジションによって処理を分ける
@@ -211,11 +222,6 @@ public class TransitionManager : MonoBehaviour
         {
             int index = i;
 
-            Debug.Log(
-                $"[Zigzag] 帯{index + 1} 開始: " +
-                $"{Time.realtimeSinceStartup:F2}秒"
-            );
-
             Tween tween = DOTween.To(
                 () => zigzagWipePanel.GetBarProgress(index),
                 value => zigzagWipePanel.SetBarProgress(index, value),
@@ -252,7 +258,6 @@ public class TransitionManager : MonoBehaviour
     // フェードでシーン遷移
     private async UniTask Fade(string sceneName)
     {
-        // フェード用のImageを表示
         fadeImage.gameObject.SetActive(true);
 
         // 最初は透明状態
@@ -265,14 +270,12 @@ public class TransitionManager : MonoBehaviour
 
         await tween.ToUniTask();
 
-        // 次のシーンを読み込む
         SceneManager.LoadScene(sceneName);
     }
 
     // 斜めワイプでシーン遷移
     private async UniTask DiagonalWipe(string sceneName)
     {
-        // 斜めワイプ用のPanelを表示
         diagonalWipePanel.gameObject.SetActive(true);
 
         // Panelを画面外の左側に配置
@@ -288,14 +291,12 @@ public class TransitionManager : MonoBehaviour
 
         await tween.ToUniTask();
 
-        // 次のシーンを読み込む
         SceneManager.LoadScene(sceneName);
     }
 
     // 円形ワイプでシーン遷移
     private async UniTask CircleWipe(string sceneName)
     {
-        // 円形ワイプ用のPanelを表示
         circleWipePanel.gameObject.SetActive(true);
 
         // 円を見えない大きさに
@@ -308,7 +309,6 @@ public class TransitionManager : MonoBehaviour
 
         await tween.ToUniTask();
 
-        // 次のシーンを読み込む
         SceneManager.LoadScene(sceneName);
     }
 

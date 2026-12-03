@@ -4,9 +4,14 @@ using UnityEngine.UI;
 using Cysharp.Threading.Tasks;
 using R3;
 
+/// <summary>
+/// ボタンの設定に応じて、シーン遷移またはゲーム終了確認を行う。
+/// </summary>
 public class ChangeSceneButton : MonoBehaviour
 {
-    // ボタンの動作
+    /// <summary>
+    /// ボタンを押したときの動作。
+    /// </summary>
     public enum ButtonAction
     {
         ChangeScene,
@@ -19,7 +24,6 @@ public class ChangeSceneButton : MonoBehaviour
 
     [Header("シーン遷移設定")]
     [Tooltip("遷移先のシーン名を設定してください。")]
-    //[SerializeField] private Object targetScene;
     [SerializeField] private string targetSceneName;
 
     [Tooltip("シーン遷移時に使用するTransitionManagerを設定してください。")]
@@ -45,7 +49,7 @@ public class ChangeSceneButton : MonoBehaviour
 
     private Button button;
 
-    // ボタンを取得
+    // 初期化
     private void Awake()
     {
         button = GetComponent<Button>();
@@ -53,21 +57,21 @@ public class ChangeSceneButton : MonoBehaviour
 
     private void Start()
     {
-        // このボタンが押されたら処理する
+        // メインボタンのクリックイベント
         button
             .OnClickAsObservable()
             .Subscribe(_ => ChangeScene())
             .AddTo(this);
 
-        // 「いいえ」ボタンが押されたら処理する
+        // 「いいえ」ボタンが押された時の処理
         if (noButton != null)
         {
             noButton
                 .OnClickAsObservable()
-                .Subscribe(_ => NoButton())
+                .Subscribe(_ => NoButton().Forget())
                 .AddTo(this);
         }
-        //「はい」ボタンが押されたら処理する
+        //「はい」ボタンが押された時の処理
         if (yesButton != null)
         {
             yesButton
@@ -93,43 +97,9 @@ public class ChangeSceneButton : MonoBehaviour
         }
     }
 
-    // 終了確認パネルを開く
-    private async UniTask OpenConfirmPanel()
-    {
-        if (confirmPanel == null)
-        {
-            Debug.LogError("ConfirmPanelが設定されていません！");
-            return;
-        }
-
-        confirmPanel.SetActive(true);
-
-        // 1フレーム待つ
-        await UniTask.Yield();
-
-        // 「いいえ」を選択状態にする
-        EventSystem.current.SetSelectedGameObject(noButton.gameObject);
-    }
-
-    // 「いいえ」を押したとき
-    private async void NoButton()
-    {
-        confirmPanel.SetActive(false);
-
-        // 1フレーム待つ
-        await UniTask.Yield();
-
-        // 「閉じる」を選択状態にする
-        EventSystem.current.SetSelectedGameObject(closeButton.gameObject);
-    }
-
     // シーン切り替え
     private void ChangeToScene()
     {
-        Debug.Log(
-        $"[ChangeSceneButton] シーン遷移開始: {gameObject.scene.name}"
-        );
-
         if (targetSceneName == null)
         {
             Debug.LogError("遷移先のシーンが設定されていません！");
@@ -142,19 +112,38 @@ public class ChangeSceneButton : MonoBehaviour
             return;
         }
 
-        Debug.Log(
-        $"[ChangeSceneButton] TransitionType: {transitionType}"
-        );
-
-        Debug.Log(
-            $"[ChangeSceneButton] TransitionManager: " +
-            $"{transitionManager.gameObject.name}"
-        );
-
         transitionManager.TransitionToScene(
             targetSceneName,
             transitionType
         );
+    }
+
+    // 終了確認パネルを開く
+    private async UniTask OpenConfirmPanel()
+    {
+        if (confirmPanel == null)
+        {
+            Debug.LogError("ConfirmPanelが設定されていません！");
+            return;
+        }
+
+        confirmPanel.SetActive(true);
+
+        await UniTask.Yield();
+
+        // 「いいえ」を選択状態にする
+        EventSystem.current.SetSelectedGameObject(noButton.gameObject);
+    }
+
+    // 「いいえ」を押したとき
+    private async UniTask NoButton()
+    {
+        confirmPanel.SetActive(false);
+
+        await UniTask.Yield();
+
+        // 「閉じる」を選択状態にする
+        EventSystem.current.SetSelectedGameObject(closeButton.gameObject);
     }
 
     // ゲーム終了

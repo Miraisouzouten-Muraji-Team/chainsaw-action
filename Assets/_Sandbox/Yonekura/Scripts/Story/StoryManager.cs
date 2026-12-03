@@ -22,8 +22,6 @@ public class StoryManager : MonoBehaviour
     [SerializeField] private CanvasGroup canvasGroup;
 
     [Header("入力設定")]
-    //[Tooltip("文字送り・スライド送りに使用する決定ボタンのInput Action")]
-    //[SerializeField] private InputActionReference submitAction;
     [Tooltip("決定ボタンの入力設定に使用するInput Actionsアセット")]
     [SerializeField] private InputActionAsset inputActions;
 
@@ -36,10 +34,10 @@ public class StoryManager : MonoBehaviour
 
     [Header("演出時間")]
     [Tooltip("文字を1文字ずつ表示する間隔（秒）")]
-    [SerializeField] private float characterInterval = 0.04f;
+    [SerializeField] private float characterInterval = 0.06f;
 
     [Tooltip("通常再生で全文表示された後、次のスライドへ進むまでの待機時間（秒）")]
-    [SerializeField] private float normalWaitTime = 1f;
+    [SerializeField] private float normalWaitTime = 3f;
 
     [Tooltip("スライド切り替え時のフェードにかける時間（秒）")]
     [SerializeField] private float fadeDuration = 0.5f;
@@ -91,20 +89,6 @@ public class StoryManager : MonoBehaviour
 
     private bool enabledActionByThis;
 
-    //private void Start()
-    //{
-    //    // Submitアクションが無効なら有効化する。
-    //    if (submitAction != null &&
-    //        !submitAction.action.enabled)
-    //    {
-    //        submitAction.action.Enable();
-    //        enabledActionByThis = true;
-    //    }
-
-    //    PlayStoryAsync(this.GetCancellationTokenOnDestroy())
-    //        .Forget();
-    //}
-
     private void Start()
     {
         // Input Actionsアセットが設定されていない場合
@@ -147,8 +131,9 @@ public class StoryManager : MonoBehaviour
     }
 
     /// <summary>
-    /// ストーリー全体を再生する。
+    /// ストーリー全体を再生し、すべてのスライドが終了したら次のシーンへ遷移する。
     /// </summary>
+    /// <param name="token">処理のキャンセルを管理するトークン。</param>
     private async UniTask PlayStoryAsync(
     CancellationToken token)
     {
@@ -173,8 +158,8 @@ public class StoryManager : MonoBehaviour
                 await FadeInAsync(token);
             }
 
-            // テキストを表示するまで1秒待機する。
-            await UniTask.Delay(600, cancellationToken: token);
+            // テキストを表示するまで0.7秒待機する。
+            await UniTask.Delay(700, cancellationToken: token);
 
             // 文字送りを実行する。
             int skippedCharacters =
@@ -196,9 +181,7 @@ public class StoryManager : MonoBehaviour
         ChangeToNextScene();
     }
 
-    /// <summary>
-    /// スライドをフェードインする。
-    /// </summary>
+    // スライドをフェードインする。
     private async UniTask FadeInAsync(
         CancellationToken token)
     {
@@ -209,8 +192,9 @@ public class StoryManager : MonoBehaviour
     }
 
     /// <summary>
-    /// スライドの背景とテキストを設定する。
+    /// 指定されたスライドの背景画像と文章を表示用UIに設定する。
     /// </summary>
+    /// <param name="slide">表示するスライドの情報。</param>
     private void SetSlide(StorySlide slide)
     {
         backgroundImage.sprite =
@@ -225,8 +209,10 @@ public class StoryManager : MonoBehaviour
 
     /// <summary>
     /// テキストを1文字ずつ表示する。
-    /// 戻り値は一気に表示した文字数。
+    /// 決定入力でスキップされた場合は、一気に表示した文字数を返す。
     /// </summary>
+    /// <param name="token">処理のキャンセルを管理するトークン。</param>
+    /// <returns>スキップした文字数。通常再生が完了した場合は0。</returns>
     private async UniTask<int> TypeTextAsync(
         CancellationToken token)
     {
@@ -303,8 +289,10 @@ public class StoryManager : MonoBehaviour
     }
 
     /// <summary>
-    /// スキップした文字数から待機時間を計算する。
+    /// スキップした文字数に応じて、次のスライドへ進むまでの待機時間を計算する。
     /// </summary>
+    /// <param name="skippedCharacters">スキップした文字数。</param>
+    /// <returns>計算した待機時間（秒）。</returns>
     private float CalculateWaitTime(int skippedCharacters)
     {
         if (skippedCharacters <= baseCharacters)
@@ -324,9 +312,11 @@ public class StoryManager : MonoBehaviour
     }
 
     /// <summary>
-    /// 指定時間待機する。
-    /// 決定ボタンが押された場合は待機を中断する。
+    /// 指定時間だけ待機する。
+    /// 待機中に決定入力があった場合は、待機を中断する。
     /// </summary>
+    /// <param name="waitTime">待機する時間（秒）。</param>
+    /// <param name="token">処理のキャンセルを管理するトークン。</param>
     private async UniTask WaitForNextSlideAsync(
         float waitTime,
         CancellationToken token)
@@ -349,9 +339,7 @@ public class StoryManager : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// スライドをフェードアウトする。
-    /// </summary>
+    // スライドをフェードアウトする。
     private async UniTask FadeOutAsync(
         CancellationToken token)
     {
@@ -361,9 +349,7 @@ public class StoryManager : MonoBehaviour
             .ToUniTask(cancellationToken: token);
     }
 
-    /// <summary>
-    /// 次のシーンへ遷移する。
-    /// </summary>
+    // 次のシーンへ遷移する。
     private void ChangeToNextScene()
     {
         if (isTransitioning)

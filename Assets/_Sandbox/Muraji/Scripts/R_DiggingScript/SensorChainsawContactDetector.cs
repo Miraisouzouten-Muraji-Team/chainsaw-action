@@ -472,7 +472,9 @@ public class SensorChainsawContactDetector : MonoBehaviour
         float ceilingMoveSpeed = 0f,
         float ceilingDeltaTime = 0f,
         Vector3 ceilingPreviousNormal = default,
-        bool allowEnemyDigging = true)
+        bool allowEnemyDigging = true,
+        Transform heldTerrainTip = null,
+        float terrainTipInset = 0f)
     {
         contact = default;
 
@@ -497,7 +499,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
         if (currentSurface == ChainsawSurface.Ceiling)
         {
             if (TryGetCeilingBodySupport(ceilingMoveSpeed, ceilingDeltaTime,
-                ceilingPreviousNormal, out SensorChainsawContact support))
+                ceilingPreviousNormal, out SensorChainsawContact support, heldTerrainTip))
             {
                 Consider(support.Collider, support.Enemy, support.Surface,
                     support.Point, support.Normal, preferred, currentSurface,
@@ -542,6 +544,14 @@ public class SensorChainsawContactDetector : MonoBehaviour
             ref contact,
             ref bestScore
         );
+
+        // 刃先合わせで本体が前方Rayの外に出ても、先端に壁面が残っている間は壁登りを続ける。
+        if (currentSurface == ChainsawSurface.Wall && heldTerrainTip != null &&
+            (contact.Collider == null || contact.Surface == ChainsawSurface.Floor))
+        {
+            CollectWallTipContact(heldTerrainTip.position, preferred, ceilingPreviousNormal,
+                terrainTipInset, ref contact, ref bestScore);
+        }
 
         // 床候補は通常移動と同じ支持面へそろえる。
         // 敵・壁・天井の優先順位は既存どおり維持する。
@@ -606,7 +616,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
     // 次の横位置の本体幅を上向きにBoxCastし、頭が通れる高さを決める実際の天井を取得する。
     // 平面・斜面・凸の継ぎ目を同じ方法で調べ、Upperから一瞬外れても本体の支持を維持する。
     public bool TryGetCeilingBodySupport(float moveSpeed, float deltaTime,
-        Vector3 previousNormal, out SensorChainsawContact contact)
+        Vector3 previousNormal, out SensorChainsawContact contact, Transform heldTip = null)
     {
         contact = default;
         if (!isActiveAndEnabled || !configured) return false;
@@ -614,6 +624,15 @@ public class SensorChainsawContactDetector : MonoBehaviour
         float travel = Mathf.Abs(moveSpeed) * Mathf.Max(0f, deltaTime);
         float probeDistance = Mathf.Max(bounds.extents.y,
             Mathf.Max(0.01f, contactDetectorParameter.NormalRayBackoff)) + travel + CEILING_FOLLOW_SKIN;
+        if (heldTip != null)
+        {
+            // 刃が本体より上へ届く分も探し、本体中央の下面を確認してから支持を決める。
+            Vector3 tip = heldTip.position;
+            float slope = previousNormal.y < -POINT_TOLERANCE
+                ? Mathf.Abs(previousNormal.x / previousNormal.y) : 0f;
+            float tipReach = tip.y - bounds.max.y + Mathf.Abs(tip.x - bounds.center.x) * slope;
+            probeDistance += Mathf.Max(0f, tipReach);
+        }
         Vector3 half = new Vector3(
             Mathf.Max(0.001f, bounds.extents.x),
             Mathf.Max(0.001f, bounds.extents.y),
@@ -645,7 +664,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
             {
                 Collider = hit.collider,
                 Surface = ChainsawSurface.Ceiling,
-                Point = hit.point,
+                Point = centerFace.point,
                 Normal = normal,
                 HasCeilingBodyTarget = true,
                 // 本体を縮めずに調べ、両Colliderの接触余白も確保する。
@@ -704,13 +723,25 @@ public class SensorChainsawContactDetector : MonoBehaviour
 
     // 天井に沿う移動速度を求め、経路上の角を避ける上下補正だけを加える。
     public bool TryGetCeilingFollowVelocity(SensorChainsawContact support, float moveSpeed,
-        float stickSpeed, float deltaTime, out Vector3 velocity)
+        float stickSpeed, float deltaTime, out Vector3 velocity, Transform heldTip = null,
+        float tipInset = 0f)
     {
         velocity = default;
         if (deltaTime <= 0f || support.Collider == null ||
             support.Surface != ChainsawSurface.Ceiling || !support.HasCeilingBodyTarget ||
             !TryGetCeilingBodyBounds(out Bounds bounds)) return false;
         Vector3 displacement = support.CeilingBodyTarget - bounds.center;
+        if (heldTip != null)
+        {
+            Vector3 nextTip = heldTip.position + Vector3.right * displacement.x;
+            if (TryGetTerrainTipFace(support, nextTip, Vector3.down, out RaycastHit face))
+            {
+                // 刃先を下面の奥へ入れ、本体が接触余白を越えない高さに制限する。
+                float insetY = GetTerrainTipInsetAlongAxis(face.normal, Vector3.down, tipInset);
+                displacement.y = Mathf.Min(displacement.y, face.point.y - nextTip.y + insetY);
+            }
+        }
+
         // Xは直前の接線から求めた移動先をそのまま使い、押し付け速度のX成分を加算しない。
         float correctionLimit = Mathf.Max(Mathf.Abs(moveSpeed), Mathf.Max(0f, stickSpeed));
         displacement.y = Mathf.Min(displacement.y, correctionLimit * deltaTime);
@@ -720,6 +751,63 @@ public class SensorChainsawContactDetector : MonoBehaviour
         velocity.y = displacement.y / deltaTime;
         // 一定の上向き押し付けを重ねない。角で接触反力が横移動を阻害することを防ぐ。
         return true;
+    }
+
+    // 壁登りの上昇量を保ち、先端が当たる横位置を本体の安全範囲内で求める。
+    public bool TryGetWallTipFollowVelocity(SensorChainsawContact support, Vector3 tip,
+        Vector3 tangentVelocity, float deltaTime, out Vector3 velocity, float tipInset = 0f)
+    {
+        velocity = default;
+        if (deltaTime <= 0f || support.Collider == null || support.Collider.isTrigger ||
+            support.Surface != ChainsawSurface.Wall || !TryGetCeilingBodyBounds(out Bounds bounds))
+            return false;
+
+        Vector3 outward = Vector3.right * Mathf.Sign(support.Normal.x);
+        Vector3 displacement = tangentVelocity * deltaTime;
+        Vector3 nextTip = tip + displacement;
+        if (!TryGetTerrainTipFace(support, nextTip, outward, out RaycastHit face))
+            return false;
+
+        Vector3 normal = face.normal;
+        float normalAlongAxis = Vector3.Dot(normal, outward);
+        float bodyRadius = Vector3.Dot(bounds.extents,
+            new Vector3(Mathf.Abs(normal.x), Mathf.Abs(normal.y), Mathf.Abs(normal.z)));
+        float bodyGap = Vector3.Dot(bounds.center + displacement - face.point, normal) - bodyRadius;
+        float minimumCorrection = (GetCeilingClearance(support.Collider) - bodyGap) / normalAlongAxis;
+        float insetX = GetTerrainTipInsetAlongAxis(normal, outward, tipInset);
+        float tipCorrection = Vector3.Dot(face.point - nextTip, outward) - insetX;
+        displacement += outward * Mathf.Max(tipCorrection, minimumCorrection);
+        velocity = displacement / deltaTime;
+        return true;
+    }
+
+    // XY平面で面に垂直な深さを、壁では横方向、天井では上下方向の移動量に換算する。
+    private static float GetTerrainTipInsetAlongAxis(Vector3 normal, Vector3 axis, float inset)
+    {
+        Vector3 planarNormal = new Vector3(normal.x, normal.y, 0f).normalized;
+        return Mathf.Max(0f, inset) / Mathf.Max(0.1f, Vector3.Dot(planarNormal, axis));
+    }
+
+    // 先端の移動先から、平面の延長ではなく、接続しているColliderの実際の面を取得する。
+    private bool TryGetTerrainTipFace(SensorChainsawContact support, Vector3 tip,
+        Vector3 outward, out RaycastHit face)
+    {
+        face = default;
+        float alignment = Vector3.Dot(support.Normal, outward);
+        if (alignment <= POINT_TOLERANCE) return false;
+        float shift = Vector3.Dot(support.Point - tip, support.Normal) / alignment;
+        float backoff = Mathf.Max(0.01f, contactDetectorParameter.NormalRayBackoff);
+        Vector3 start = tip + outward * (Mathf.Max(0f, shift) + backoff);
+        if (!support.Collider.Raycast(new Ray(start, -outward), out face, Mathf.Abs(shift) + backoff * 2f))
+            return false;
+
+        if (Mathf.Abs(face.normal.z) > 0.5f) return false;
+        Vector3 planarNormal = new Vector3(face.normal.x, face.normal.y, 0f).normalized;
+        if (support.Surface == ChainsawSurface.Ceiling)
+            return planarNormal.y <= -ResolvedSurfaceNormalThreshold;
+
+        return Mathf.Abs(planarNormal.y) < ResolvedSurfaceNormalThreshold &&
+            Vector3.Dot(planarNormal, outward) > 0.1f;
     }
 
     // 床食い込みの移動先を本体サイズで下向きに掃引し、坂の継ぎ目でも支持位置を取得する。
@@ -1259,6 +1347,26 @@ public class SensorChainsawContactDetector : MonoBehaviour
             ref contact,
             ref bestScore
         );
+    }
+
+    // 本体のRayが届かない場合に、既に食い込んでいる刃先の近くで壁面を探す。
+    private void CollectWallTipContact(Vector3 tip, Collider preferred, Vector3 wallNormal,
+        float tipInset, ref SensorChainsawContact contact, ref float bestScore)
+    {
+        float backoff = Mathf.Max(0.01f, contactDetectorParameter.NormalRayBackoff);
+        Vector3 direction = Vector3.right * facing;
+        // 既に壁へ入った先端から測るため、指定した深さの分だけRayの始点を外へ戻す。
+        float startOffset = backoff + GetTerrainTipInsetAlongAxis(wallNormal, -direction, tipInset);
+        if (!Physics.Raycast(tip - direction * startOffset, direction, out RaycastHit hit,
+                startOffset + backoff, contactDetectorParameter.TerrainLayers, QueryTriggerInteraction.Ignore) ||
+            IsOwner(hit.collider) || Mathf.Abs(hit.normal.z) > 0.5f)
+            return;
+        Vector3 normal = new Vector3(hit.normal.x, hit.normal.y, 0f).normalized;
+        if (Mathf.Abs(normal.y) >= ResolvedSurfaceNormalThreshold || normal.x * facing >= -0.1f)
+            return;
+
+        Consider(hit.collider, null, ChainsawSurface.Wall, hit.point, normal, preferred,
+            ChainsawSurface.Wall, ref contact, ref bestScore);
     }
 
     // Boxは既存のローカル範囲判定を維持し、それ以外はColliderの実形状から範囲内か調べる。

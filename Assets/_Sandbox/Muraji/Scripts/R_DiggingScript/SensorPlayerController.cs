@@ -1254,7 +1254,9 @@ public class SensorPlayerController : MonoBehaviour
                         Vector3 normal = chainsawDigging.SurfaceNormal;
                         Vector3 tangent = new Vector3(normal.y, -normal.x, 0f).normalized;
                         if (tangent.y < 0f) tangent = -tangent;
-                        velocity = tangent * (wallTravelSpeed * travelScale) - normal * playerParameter.surfaceStickSpeed;
+                        Vector3 wallVelocity = tangent * (wallTravelSpeed * travelScale);
+                        if (!chainsawDigging.TryGetWallTipFollowVelocity(wallVelocity, deltaTime, out velocity))
+                            velocity = wallVelocity - normal * playerParameter.surfaceStickSpeed;
                         break;
                     }
 

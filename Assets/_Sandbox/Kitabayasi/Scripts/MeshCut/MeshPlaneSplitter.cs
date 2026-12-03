@@ -2548,6 +2548,23 @@ public sealed class MeshPlaneSplitter
                 return false;
             }
 
+            // 事前分割では、このPlaneで新設した断面が両側に必要。
+            // 過去の切断で追加されたSubMeshだけでは今回の断面生成成功とは判定しない。
+            // 失敗時はfinallyで両Builderが返却され、入力Pieceを保持したまま別Planeを試せる。
+            if (isTargetCountSplit &&
+                (generatedCapRegionCount == 0 ||
+                 firstBuilder.TrianglesBySubMesh.Count <= cutSurfaceSubMeshIndex ||
+                 secondBuilder.TrianglesBySubMesh.Count <= cutSurfaceSubMeshIndex ||
+                 firstBuilder.TrianglesBySubMesh[cutSurfaceSubMeshIndex].Count < 3 ||
+                 secondBuilder.TrianglesBySubMesh[cutSurfaceSubMeshIndex].Count < 3))
+            {
+                failureReason =
+                    "今回のPlaneで両側に切断面を生成できませんでした。" +
+                    $" ClosedLoops={boundaryLoops.Count}, OpenPaths={openBoundaryPathCount}," +
+                    $" GeneratedCapRegions={generatedCapRegionCount}, SkippedCapRegions={skippedCapRegionCount}";
+                return false;
+            }
+
             if (enableDiagnostics)
             {
                 Debug.Log(

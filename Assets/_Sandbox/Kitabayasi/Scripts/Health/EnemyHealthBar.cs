@@ -152,7 +152,7 @@ public class EnemyHealthBar : MonoBehaviour
 
         // 赤ゲージをダメージ前のHPまで残し、
         // 緑ゲージとの差分を今回失ったHPとして表示する。
-        damageHealthImage.fillAmount = previousHealthRatio;
+        SetDamageHealthRatio(previousHealthRatio);
 
         StopDamageDisplayCoroutine();
 
@@ -165,7 +165,7 @@ public class EnemyHealthBar : MonoBehaviour
     {
         yield return new WaitForSeconds(damageDisplayDuration);
 
-        damageHealthImage.fillAmount = currentHealthRatio;
+        SetDamageHealthRatio(currentHealthRatio);
         damageDisplayCoroutine = null;
     }
 
@@ -180,7 +180,17 @@ public class EnemyHealthBar : MonoBehaviour
             CalculateHealthRatio(enemyHealth.CurrentHealth);
 
         currentHealthSlider.normalizedValue = currentHealthRatio;
-        damageHealthImage.fillAmount = currentHealthRatio;
+        SetDamageHealthRatio(currentHealthRatio);
+    }
+
+    private void SetDamageHealthRatio(float healthRatio)
+    {
+        // Spriteの有無やImage Typeに依存せず、親の幅に対する割合で表示する。
+        // DamageRedは左端固定、横方向のオフセット0を前提とする。
+        RectTransform rectTransform = damageHealthImage.rectTransform;
+        Vector2 anchorMax = rectTransform.anchorMax;
+        anchorMax.x = Mathf.Clamp01(healthRatio);
+        rectTransform.anchorMax = anchorMax;
     }
 
     private float CalculateHealthRatio(int health)

@@ -6,7 +6,7 @@ using UnityEngine;
 /// 通常Enemyで共通して使用する死亡処理を担当する。
 /// </summary>
 /// <remarks>
-/// 死亡原因AttackDataを確認し、通常攻撃死亡はEnemyMeshCutter、
+/// 死亡原因AttackDataを確認し、通常攻撃死亡はMesh切断または既存モデルのPiece化をEnemyMeshCutterへ、
 /// くい込み攻撃死亡はEnemyDiggingMeshDeathEffectへ委譲する。
 ///
 /// 死亡開始時にはEnemy本体と子階層に存在していたColliderを無効化し、
@@ -29,6 +29,16 @@ public sealed class StandardEnemyDeathStrategy :
     [SerializeField]
     private ChainsawAttackTrajectoryProfile[]
         chainsawAttackTrajectoryProfiles;
+
+    [Tooltip("ONなら通常攻撃死亡時に既存の2モデルをそのまま物理Piece化する。" +
+        "くい込み攻撃の分割方式は変更しない。")]
+    [SerializeField]
+    private bool useExistingModelsForNormalDeath;
+
+    [Tooltip("通常攻撃死亡で独立したPieceにする2つのMeshFilter。" +
+        "TurretEnemyでは砲台と土台のMeshFilterを指定する。")]
+    [SerializeField]
+    private MeshFilter[] existingNormalDeathModels;
 
     [Header("追加死亡Piece")]
     [Tooltip(
@@ -404,6 +414,15 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
+        int cutPieceLayer = LayerMask.NameToLayer("EnemyCutPiece");
+
+        if (cutPieceLayer < 0 && additionalDeathPieces.Length > 0)
+        {
+            Debug.LogError(
+                $"{nameof(StandardEnemyDeathStrategy)}: EnemyCutPieceレイヤーが未設定のため、" +
+                "追加死亡PieceのColliderを無効のままにします。");
+        }
+
         for (int pieceIndex = 0;
              pieceIndex < additionalDeathPieces.Length;
              pieceIndex++)
@@ -425,6 +444,13 @@ public sealed class StandardEnemyDeathStrategy :
                     pieceTransform);
 
                 continue;
+            }
+
+            // Colliderを再有効化する前に本体の分割Pieceと同じレイヤーへ移し、
+            // 生存時の衝突設定でPlayerへ物理的な力が伝わることを防ぐ。
+            if (cutPieceLayer >= 0)
+            {
+                pieceTransform.gameObject.layer = cutPieceLayer;
             }
 
             // 生存中のEnemy移動へShield PieceのPhysicsを混ぜないため、
@@ -469,7 +495,7 @@ public sealed class StandardEnemyDeathStrategy :
                 if (pieceCollider != null)
                 {
                     pieceCollider.enabled =
-                        true;
+                        cutPieceLayer >= 0;
                 }
             }
 
@@ -729,6 +755,18 @@ public sealed class StandardEnemyDeathStrategy :
                 $"SourceClip='{(trajectoryProfile.SourceAnimationClip != null ? trajectoryProfile.SourceAnimationClip.name : "null")}', " +
                 $"Samples={trajectoryProfile.SampleCount}, " +
                 $"ReferencePath='{trajectoryProfile.TrajectoryReferencePath}'");
+        }
+
+        // Profileは通常攻撃の識別にだけ使用する。既存モデル方式では
+        // 軌跡の復元・Plane計算・Mesh切断を必要としない。
+        if (useExistingModelsForNormalDeath)
+        {
+            if (enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels))
+            {
+                TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, false);
+            }
+
+            return;
         }
 
         if (!trajectoryProfile.HasValidTrajectory)
@@ -1570,7 +1608,8 @@ public sealed class StandardEnemyDeathStrategy :
 
     private void TryBeginCutPieceEffects(
         PlayerAttackHitData lethalHit,
-        bool useWeakAttackRotationRatio)
+        bool useWeakAttackRotationRatio,
+        bool includeAdditionalDeathPieces = true)
     {
         var cutPieceTransforms =
             new List<Transform>();
@@ -1584,7 +1623,7 @@ public sealed class StandardEnemyDeathStrategy :
         {
             Debug.LogWarning(
                 $"{nameof(StandardEnemyDeathStrategy)}: " +
-                "Mesh分割には成功しましたが、" +
+                "通常攻撃死亡Pieceの生成には成功しましたが、" +
                 "生成された切断片を取得できませんでした。");
 
             if (ShouldRunMeshCutDiagnostics)
@@ -1597,14 +1636,18 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
-        PrepareAndAppendAdditionalDeathPieces(
-            cutPieceTransforms);
+        // 既存2モデル方式では指定された2つだけを使用する。
+        // 追加死亡Pieceは従来の切断方式とくい込み死亡時に限り従来どおり扱う。
+        if (includeAdditionalDeathPieces)
+        {
+            PrepareAndAppendAdditionalDeathPieces(cutPieceTransforms);
+        }
 
         if (ShouldRunMeshCutDiagnostics)
         {
             LogMeshCutDiagnostic(
                 "Death-07 PieceEffects",
-                $"本体切断Pieceと追加死亡Pieceを合わせて{cutPieceTransforms.Count}個取得しました。");
+                $"通常攻撃死亡Pieceを{cutPieceTransforms.Count}個取得しました。");
         }
 
         if (enemyCutPieceBurst == null)

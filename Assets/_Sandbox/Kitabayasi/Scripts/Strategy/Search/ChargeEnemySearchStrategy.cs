@@ -279,6 +279,15 @@ public sealed class ChargeEnemySearchStrategy :
             out _);
     }
 
+    internal void ResetPatrolForActivity(Vector3 initialPosition)
+    {
+        patrolStartPosition = initialPosition;
+        activePatrolOffset = patrolOffset;
+        currentMoveDirectionSign = 0f;
+        hasPendingInitialGroundRecovery = false;
+        playerReference.Clear();
+    }
+
     public void BeginSearch()
     {
         playerDetectionSensor.ClearDebugRay();

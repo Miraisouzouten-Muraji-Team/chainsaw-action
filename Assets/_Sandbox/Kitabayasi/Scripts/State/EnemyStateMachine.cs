@@ -94,6 +94,50 @@ public class EnemyStateMachine : MonoBehaviour
     private IEnemyState suspendedState;
 
     private bool isInitialized;
+    private bool isActivitySuspended;
+    private bool needsActivitySearch;
+    private Vector3 activityInitialPosition;
+    private Quaternion activityInitialBodyRotation;
+    private Quaternion activityInitialVisualRotation;
+    private bool activityOriginalKinematic;
+    private RigidbodyInterpolation activityOriginalInterpolation;
+    private CollisionDetectionMode activityOriginalCollisionMode;
+    private EnemyProjectileShooter[] activityShooters;
+    private bool[] activityShooterEnabled;
+    private Animator[] activityAnimators;
+    private bool[] activityAnimatorEnabled;
+    private bool[] activityAnimatorKeepState;
+    private EnemyModelFacingOffset[] activityFacingOffsets;
+    private bool[] activityFacingEnabled;
+    private ChargeEnemyShieldClearanceAdjuster[] activityShieldAdjusters;
+    private bool[] activityShieldEnabled;
+
+    public bool IsActivitySuspended => isActivitySuspended;
+    public bool SupportsActivityGate =>
+        searchStrategy is ChargeEnemySearchStrategy ||
+        searchStrategy is OldDroneEnemySearchStrategy ||
+        searchStrategy is NewDroneEnemySearchStrategy ||
+        searchStrategy is TurretEnemySearchStrategy ||
+        (searchStrategy == null && attackStrategy == null);
+
+    internal bool CanSuspendActivity => isActiveAndEnabled && isInitialized &&
+        SupportsActivityGate && !isActivitySuspended && !enemyHealth.IsDead &&
+        (searchState != null ? ReferenceEquals(CurrentState, searchState) : CurrentState == null) &&
+        !needsActivitySearch &&
+        !enemyKnockbackMotor.IsKnockbackActive && !enemyDamageFlash.IsFlashing;
+
+    internal bool IsActivityDead => !isInitialized || enemyHealth.IsDead;
+    internal Vector3 ActivityPosition => enemyRigidbody.position;
+    internal Vector3 ActivityRestPosition => turretAttackStrategy != null
+        ? enemyRigidbody.position : activityInitialPosition;
+    internal float ActivityDetectionRadius => searchStrategy switch
+    {
+        ChargeEnemySearchStrategy charge => charge.DetectionRadius,
+        OldDroneEnemySearchStrategy oldDrone => oldDrone.DetectionRadius,
+        NewDroneEnemySearchStrategy newDrone => newDrone.DetectionRadius,
+        TurretEnemySearchStrategy turret => turret.DetectionRadius,
+        _ => 0f
+    };
 
     public IEnemyState CurrentState { get; private set; }
 
@@ -114,6 +158,11 @@ public class EnemyStateMachine : MonoBehaviour
         try
         {
             InitializeStates();
+            // Chargeの初期地面補正後の位置を保持し、可変の巡回原点とは分離する。
+            activityInitialPosition = enemyRigidbody.position;
+            activityInitialBodyRotation = enemyRigidbody.rotation;
+            activityInitialVisualRotation = visualRoot != null
+                ? visualRoot.localRotation : Quaternion.identity;
             isInitialized = true;
         }
         catch (Exception exception)
@@ -134,6 +183,7 @@ public class EnemyStateMachine : MonoBehaviour
         }
 
         enemyHealth.Died += HandleDied;
+        enemyHealth.HealthChanged += HandleActivityHealthChanged;
 
         if (enemyHealth.IsDead)
         {
@@ -154,6 +204,18 @@ public class EnemyStateMachine : MonoBehaviour
 
     private void Start()
     {
+        if (isInitialized && SupportsActivityGate && !enemyHealth.IsDead)
+        {
+            InitializeActivityComponents();
+            // 既存Prefabに未追加でも動く。Prefabに設定済みならその設定を優先する。
+            EnemyActivityGate gate = GetComponent<EnemyActivityGate>();
+            if (gate == null)
+            {
+                gate = gameObject.AddComponent<EnemyActivityGate>();
+            }
+            gate.Initialize(this);
+        }
+
         if (isInitialized &&
             !enemyHealth.IsDead &&
             CurrentState == null &&
@@ -168,6 +230,20 @@ public class EnemyStateMachine : MonoBehaviour
     /// </summary>
     private void FixedUpdate()
     {
+        if (isActivitySuspended)
+        {
+            return;
+        }
+
+        if (needsActivitySearch && !enemyHealth.IsDead)
+        {
+            needsActivitySearch = false;
+            if (CurrentState == null && searchState != null)
+            {
+                ChangeState(searchState);
+            }
+        }
+
         // モデルの追従はタレット固有の見た目処理。Alert/Attack中だけ更新する。
         // Stateの更新より先に向きを決め、同じフレームの照準表示へ反映する。
         if (turretAttackStrategy != null &&
@@ -215,6 +291,179 @@ public class EnemyStateMachine : MonoBehaviour
                 stageMovementHandledByDrone,
                 allowPlayerPassThrough,
                 isStationary: turretAttackStrategy != null);
+        }
+    }
+
+    private void InitializeActivityComponents()
+    {
+        activityAnimators = GetComponentsInChildren<Animator>(true);
+        activityAnimatorEnabled = new bool[activityAnimators.Length];
+        activityAnimatorKeepState = new bool[activityAnimators.Length];
+        activityFacingOffsets = GetComponentsInChildren<EnemyModelFacingOffset>(true);
+        activityFacingEnabled = new bool[activityFacingOffsets.Length];
+        activityShieldAdjusters = GetComponentsInChildren<ChargeEnemyShieldClearanceAdjuster>(true);
+        activityShieldEnabled = new bool[activityShieldAdjusters.Length];
+        activityShooters = GetComponentsInChildren<EnemyProjectileShooter>(true);
+        activityShooterEnabled = new bool[activityShooters.Length];
+    }
+
+    internal bool TrySuspendActivity()
+    {
+        if (!CanSuspendActivity || activityAnimators == null)
+        {
+            return false;
+        }
+
+        bool isStationary = turretAttackStrategy != null;
+        Vector3 restPosition = ActivityRestPosition;
+        // 既存Motorの照会は現在の本体回転を使う。未対応の回転変更は休止しない。
+        if (!isStationary && Quaternion.Angle(enemyRigidbody.rotation,
+                activityInitialBodyRotation) > 0.1f)
+        {
+            return false;
+        }
+        if (!isStationary && !enemyTriggerMovementMotor.IsSafeActivityRestPosition(restPosition,
+                enemyRigidbody.useGravity))
+        {
+            return false;
+        }
+
+        // Search.Exitで同期A*の経路、巡回・索敵、待機Animatorを終了する。
+        // Alert/Attack/Damage/Deathには入らず、既存の正常終了を待つ。
+        ExitCurrentState();
+        enemyKnockbackMotor.StopKnockback();
+        enemyKnockbackMotor.ClearGroundContactTracking();
+        enemyTriggerMovementMotor.ClearContacts();
+        hasAlertFacingTarget = false;
+        facingPlayerCollider = null;
+        facingPlayerReference?.Clear();
+
+        if (searchStrategy is ChargeEnemySearchStrategy charge)
+        {
+            charge.ResetPatrolForActivity(activityInitialPosition);
+        }
+        else if (searchStrategy is OldDroneEnemySearchStrategy oldDrone)
+        {
+            oldDrone.ResetDetectionForActivity();
+        }
+        else if (searchStrategy is NewDroneEnemySearchStrategy newDrone)
+        {
+            newDrone.ResetDetectionForActivity();
+        }
+        else if (turretAttackStrategy != null)
+        {
+            turretAttackStrategy.ResetAimForActivity();
+        }
+
+        activityOriginalKinematic = enemyRigidbody.isKinematic;
+        activityOriginalInterpolation = enemyRigidbody.interpolation;
+        activityOriginalCollisionMode = enemyRigidbody.collisionDetectionMode;
+        if (!enemyRigidbody.isKinematic)
+        {
+            enemyRigidbody.linearVelocity = Vector3.zero;
+            enemyRigidbody.angularVelocity = Vector3.zero;
+        }
+        // 本体ColliderはTriggerなので、Sleepだけでは重力や外力に対する保証がない。
+        // Collider/HPは維持し、休止中だけ物理による移動を止める。
+        enemyRigidbody.collisionDetectionMode = CollisionDetectionMode.Discrete;
+        enemyRigidbody.isKinematic = true;
+        enemyRigidbody.interpolation = RigidbodyInterpolation.None;
+        if (!isStationary)
+        {
+            enemyRigidbody.position = restPosition;
+            if (visualRoot != null)
+            {
+                visualRoot.localRotation = activityInitialVisualRotation;
+            }
+        }
+
+        for (int i = 0; i < activityAnimators.Length; i++)
+        {
+            Animator animator = activityAnimators[i];
+            if (animator == null) continue;
+            activityAnimatorEnabled[i] = animator.enabled;
+            activityAnimatorKeepState[i] = animator.keepAnimatorStateOnDisable;
+            if (animator.enabled)
+            {
+                animator.keepAnimatorStateOnDisable = true;
+                animator.enabled = false;
+            }
+        }
+        for (int i = 0; i < activityFacingOffsets.Length; i++)
+        {
+            EnemyModelFacingOffset offset = activityFacingOffsets[i];
+            if (offset == null) continue;
+            activityFacingEnabled[i] = offset.enabled;
+            offset.enabled = false;
+        }
+        for (int i = 0; i < activityShieldAdjusters.Length; i++)
+        {
+            ChargeEnemyShieldClearanceAdjuster adjuster = activityShieldAdjusters[i];
+            if (adjuster == null) continue;
+            activityShieldEnabled[i] = adjuster.enabled;
+            adjuster.enabled = false;
+        }
+        for (int i = 0; i < activityShooters.Length; i++)
+        {
+            EnemyProjectileShooter shooter = activityShooters[i];
+            if (shooter == null) continue;
+            activityShooterEnabled[i] = shooter.enabled;
+            shooter.enabled = false; // OnDisableは既存の射撃・照準終了処理のみ。
+        }
+        isActivitySuspended = true;
+        return true;
+    }
+
+    internal void ResumeActivity()
+    {
+        RestoreActivityComponents();
+        // Search.Enterは次のFixedUpdateで実行し、被弾要求が先に来た場合は省略する。
+        // これによりLateUpdateのカメラ判定から同期A*を直接実行しない。
+    }
+
+    private void HandleActivityHealthChanged(int previousHealth, int currentHealth)
+    {
+        if (currentHealth < previousHealth)
+        {
+            RestoreActivityComponents();
+        }
+    }
+
+    private void RestoreActivityComponents()
+    {
+        if (!isActivitySuspended) return;
+        isActivitySuspended = false;
+        needsActivitySearch = true;
+        enemyRigidbody.isKinematic = activityOriginalKinematic;
+        enemyRigidbody.interpolation = activityOriginalInterpolation;
+        enemyRigidbody.collisionDetectionMode = activityOriginalCollisionMode;
+        if (!enemyRigidbody.isKinematic)
+        {
+            enemyRigidbody.linearVelocity = Vector3.zero;
+            enemyRigidbody.angularVelocity = Vector3.zero;
+            enemyRigidbody.WakeUp();
+        }
+        for (int i = 0; i < activityAnimators.Length; i++)
+        {
+            Animator animator = activityAnimators[i];
+            if (animator == null) continue;
+            animator.enabled = activityAnimatorEnabled[i];
+            animator.keepAnimatorStateOnDisable = activityAnimatorKeepState[i];
+        }
+        for (int i = 0; i < activityFacingOffsets.Length; i++)
+        {
+            if (activityFacingOffsets[i] != null)
+                activityFacingOffsets[i].enabled = activityFacingEnabled[i];
+        }
+        for (int i = 0; i < activityShieldAdjusters.Length; i++)
+        {
+            if (activityShieldAdjusters[i] != null)
+                activityShieldAdjusters[i].enabled = activityShieldEnabled[i];
+        }
+        for (int i = 0; i < activityShooters.Length; i++)
+        {
+            if (activityShooters[i] != null)
+                activityShooters[i].enabled = activityShooterEnabled[i];
         }
     }
 
@@ -290,14 +539,19 @@ public class EnemyStateMachine : MonoBehaviour
         if (enemyHealth != null)
         {
             enemyHealth.Died -= HandleDied;
+            enemyHealth.HealthChanged -= HandleActivityHealthChanged;
         }
+
+        bool wasActivitySuspended = isActivitySuspended || needsActivitySearch;
+        RestoreActivityComponents();
+        needsActivitySearch = false;
 
         // 再有効化時は中断したStateへ入り直す。
         // State固有の経過時間等はEnter時に初期化される。
         suspendedState =
             enemyHealth != null &&
             !enemyHealth.IsDead
-                ? CurrentState
+                ? (wasActivitySuspended ? searchState : CurrentState)
                 : null;
 
         ExitCurrentState();
@@ -355,6 +609,10 @@ public class EnemyStateMachine : MonoBehaviour
         {
             return;
         }
+
+        // HP経由以外の被弾要求も、物理とAnimatorを復元してから処理する。
+        RestoreActivityComponents();
+        needsActivitySearch = false;
 
         bool applyPhysicalKnockback =
             !suppressPhysicalKnockback && ShouldApplyPhysicalKnockback(hitAttackData);
@@ -948,6 +1206,9 @@ public class EnemyStateMachine : MonoBehaviour
     /// </summary>
     private void HandleDied()
     {
+        RestoreActivityComponents();
+        needsActivitySearch = false;
+
         // 死亡メッシュ生成時に白黒Materialが引き継がれないよう、
         // Death Stateへ遷移する前に被弾演出を確実に解除する。
         if (enemyDamageFlash != null)

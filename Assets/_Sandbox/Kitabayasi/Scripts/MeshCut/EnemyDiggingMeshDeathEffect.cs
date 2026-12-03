@@ -9,7 +9,10 @@ using UnityEngine.InputSystem;
 /// </summary>
 public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 {
+    // 旧Prefabのベイクデータとの互換性のため、従来の分割数を残す。
     public const int BakedPieceCount = 8;
+    private const int DEFAULT_DUAL_SOURCE_PIECE_COUNT = 4;
+    private const int MAX_PIECES_PER_SOURCE = 32;
 
 
     [Header("分割対象")]
@@ -26,6 +29,19 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         "SkinnedMeshRendererと同時には設定しない。")]
     [SerializeField]
     private MeshFilter targetMeshFilter;
+
+    [Tooltip("2つのモデルを個別に分割する場合のみ設定する。Target Mesh Filterと別のMeshFilterが必要。")]
+    [SerializeField]
+    private MeshFilter secondaryTargetMeshFilter;
+
+    [Header("分割数")]
+    [Tooltip("第1モデルの分割数。0は従来設定（1モデルなら8、2モデルなら4）。明示指定は2～32。変更後は再ベイクが必要。")]
+    [SerializeField, Min(0)]
+    private int primaryPieceCount;
+
+    [Tooltip("第2モデルの分割数（2～32）。Secondary Target Mesh Filter設定時のみ使用。変更後は再ベイクが必要。")]
+    [SerializeField, Min(2)]
+    private int secondaryPieceCount = DEFAULT_DUAL_SOURCE_PIECE_COUNT;
 
     [Tooltip("切断面へ設定するMaterial。")]
     [SerializeField]
@@ -45,6 +61,23 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
     [SerializeField, HideInInspector]
     private Vector3 bakedSkinnedSourceScale;
+
+    // 既存の単一モデルのベイクデータは0のまま利用可能。2モデルへの切替時は再ベイクを要求する。
+    [SerializeField, HideInInspector]
+    private int bakedSourceCount;
+
+    [SerializeField, HideInInspector]
+    private Mesh bakedPrimarySourceMesh;
+
+    [SerializeField, HideInInspector]
+    private Mesh bakedSecondarySourceMesh;
+
+    // 合計数が同じでも、配分が異なるベイクデータを誤って使用しない。
+    [SerializeField, HideInInspector]
+    private int bakedPrimaryPieceCount;
+
+    [SerializeField, HideInInspector]
+    private int bakedSecondaryPieceCount;
 
     [Header("分割片物理")]
 
@@ -105,14 +138,43 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private readonly EnemyPlayerReference playerReference =
         new EnemyPlayerReference();
 
-    // 同じSubMesh数のPiece間ではMaterial配列を共有し、Pieceごとの配列生成を避ける。
-    // 対象Rendererは死亡時の1種類だけなので、分割開始時にキャッシュを破棄する。
+    // 同じ分割元のPiece間でMaterial配列を共有する。分割元が変わるたびにキャッシュを破棄する。
     private readonly Dictionary<int, Material[]> pieceMaterialsBySubMeshCount =
         new Dictionary<int, Material[]>();
 
+    private int SourceCount => secondaryTargetMeshFilter != null ? 2 : 1;
+    private int PrimaryPieceCount => primaryPieceCount == 0
+        ? (SourceCount == 2 ? DEFAULT_DUAL_SOURCE_PIECE_COUNT : BakedPieceCount)
+        : primaryPieceCount;
+    private int SecondaryPieceCount => SourceCount == 2 ? secondaryPieceCount : 0;
+    private int TotalPieceCount => PrimaryPieceCount + SecondaryPieceCount;
+
+    private bool TryValidatePieceCounts(out string reason)
+    {
+        if (PrimaryPieceCount < 2 || PrimaryPieceCount > MAX_PIECES_PER_SOURCE ||
+            (SourceCount == 2 && (SecondaryPieceCount < 2 || SecondaryPieceCount > MAX_PIECES_PER_SOURCE)))
+        {
+            reason = $"各モデルの分割数は2～{MAX_PIECES_PER_SOURCE}に設定してください。Primary Piece Countの0は従来設定です。";
+            return false;
+        }
+
+        reason = null;
+        return true;
+    }
+
+    private EnemyStateMachine activityStateMachine;
+
     private void Awake()
     {
-        PreGeneratePieceObjects();
+        activityStateMachine = GetComponentInParent<EnemyStateMachine>();
+        if (TryValidatePieceCounts(out string reason))
+        {
+            PreGeneratePieceObjects();
+        }
+        else
+        {
+            LogFailure(reason);
+        }
     }
 
 #if UNITY_EDITOR
@@ -120,11 +182,20 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     public Material EditorCutSurfaceMaterial => cutSurfaceMaterial;
     public Vector3 EditorGetBakedSkinnedPieceScale(Vector3 liveScale) => GetBakedSkinnedPieceScale(liveScale);
 
+    public int EditorSourceCount => SourceCount;
+    public int EditorPrimaryPieceCount => PrimaryPieceCount;
+    public int EditorSecondaryPieceCount => SecondaryPieceCount;
+    public int EditorTotalPieceCount => TotalPieceCount;
+    public bool TryValidateEditorPieceCounts(out string reason) => TryValidatePieceCounts(out reason);
+    public Mesh EditorPrimarySourceMesh => targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
+    public Mesh EditorSecondarySourceMesh => secondaryTargetMeshFilter != null ? secondaryTargetMeshFilter.sharedMesh : null;
+
     public bool TryValidateEditorBakedPieces(out string reason) =>
-        TryValidateBakedPieces(out _, out _, out reason);
+        TryValidateBakedPieces(out _, out _, out _, out _, out reason);
 
     // Prefabに保存された姿勢を取得する。ownsMeshがtrueなら呼び出し側が破棄する。
     public bool TryGetEditorBakeSource(
+        int sourceIndex,
         out Mesh mesh,
         out Renderer renderer,
         out Material[] materials,
@@ -132,7 +203,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         out string failureReason)
     {
         ownsMesh = false;
-        if (!TryGetSourceLayout(out mesh, out renderer, out materials, out failureReason))
+        if (!TryGetSourceLayout(sourceIndex, out mesh, out renderer, out materials, out failureReason))
         {
             return false;
         }
@@ -169,6 +240,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     // Playモード中だけの物理検証用。通常の死亡フローやプレイヤー攻撃には介入しない。
     private void Update()
     {
+        if (activityStateMachine != null && activityStateMachine.IsActivitySuspended) return;
 #if ENABLE_INPUT_SYSTEM
         bool isDebugSplitPressed =
             Keyboard.current != null &&
@@ -289,19 +361,24 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             return false;
         }
 
-        if (!TryValidateBakedPieces(out Renderer sourceRenderer, out Material[] sourceMaterials, out string reason))
+        if (!TryValidateBakedPieces(out Renderer sourceRenderer, out Material[] sourceMaterials,
+                out Renderer secondaryRenderer, out Material[] secondaryMaterials, out string reason))
         {
             LogFailure(reason);
             return false;
         }
 
-        if (!TryCreatePieceObjects(sourceRenderer, sourceMaterials, out reason))
+        if (!TryCreatePieceObjects(sourceRenderer, sourceMaterials, secondaryRenderer, secondaryMaterials, out reason))
         {
             LogFailure(reason);
             return false;
         }
 
         sourceRenderer.enabled = false;
+        if (secondaryRenderer != null)
+        {
+            secondaryRenderer.enabled = false;
+        }
         HasCompletedSplit = true;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         Debug.Log($"[EnemyDiggingBakedPieces] '{name}' (InstanceID {GetInstanceID()}) が保存済みMeshを{bakedPieceMeshes.Length}個使用しました。", this);
@@ -353,7 +430,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     }
 
     private bool TryGetSourceLayout(
-        out Mesh sourceMesh, out Renderer sourceRenderer, out Material[] sourceMaterials, out string reason)
+        int sourceIndex, out Mesh sourceMesh, out Renderer sourceRenderer, out Material[] sourceMaterials, out string reason)
     {
         sourceMesh = null;
         sourceRenderer = null;
@@ -365,6 +442,18 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             return false;
         }
 
+        if (sourceIndex < 0 || sourceIndex >= SourceCount)
+        {
+            reason = "分割元番号が無効です。";
+            return false;
+        }
+
+        if (SourceCount == 2 && (skinned || secondaryTargetMeshFilter == targetMeshFilter))
+        {
+            reason = "2モデル分割には異なる2つのMeshFilterを設定してください。";
+            return false;
+        }
+
         if (skinned)
         {
             sourceRenderer = targetSkinnedMeshRenderer;
@@ -372,8 +461,9 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         }
         else
         {
-            sourceMesh = targetMeshFilter.sharedMesh;
-            sourceRenderer = targetMeshFilter.GetComponent<MeshRenderer>();
+            MeshFilter filter = sourceIndex == 0 ? targetMeshFilter : secondaryTargetMeshFilter;
+            sourceMesh = filter.sharedMesh;
+            sourceRenderer = filter.GetComponent<MeshRenderer>();
         }
 
         if (sourceMesh == null || sourceRenderer == null)
@@ -399,17 +489,57 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         return true;
     }
 
-    private bool TryValidateBakedPieces(out Renderer sourceRenderer, out Material[] sourceMaterials, out string reason)
+    private bool TryValidateBakedPieces(out Renderer sourceRenderer, out Material[] sourceMaterials,
+        out Renderer secondaryRenderer, out Material[] secondaryMaterials, out string reason)
     {
-        if (!TryGetSourceLayout(out _, out sourceRenderer, out sourceMaterials, out reason))
+        secondaryRenderer = null;
+        secondaryMaterials = null;
+        if (!TryGetSourceLayout(0, out Mesh primaryMesh, out sourceRenderer, out sourceMaterials, out reason))
         {
             return false;
         }
 
-        int pieceCount = bakedPieceMeshes?.Length ?? 0;
-        if (pieceCount != BakedPieceCount)
+        if (SourceCount == 2)
         {
-            reason = $"Baked Piece Meshesには{BakedPieceCount}個の参照が必要です。現在は{pieceCount}個です。";
+            if (!TryGetSourceLayout(1, out Mesh secondaryMesh, out secondaryRenderer, out secondaryMaterials, out reason))
+            {
+                return false;
+            }
+            if (bakedSourceCount != 2 || bakedPrimarySourceMesh != primaryMesh || bakedSecondarySourceMesh != secondaryMesh)
+            {
+                reason = "2モデルの分割元を変更したため、Digging Piece Mesh Bakerで再生成してください。";
+                return false;
+            }
+        }
+        else if (bakedSourceCount == 2)
+        {
+            reason = "1モデル分割に戻すにはDigging Piece Mesh Bakerで再生成してください。";
+            return false;
+        }
+
+        if (!TryValidatePieceCounts(out reason))
+        {
+            return false;
+        }
+
+        // 分割数の記録を持たない旧データは従来の8または4+4として扱う。
+        bool legacyCounts = bakedPrimaryPieceCount == 0 && bakedSecondaryPieceCount == 0;
+        int savedPrimaryCount = legacyCounts
+            ? (SourceCount == 2 ? DEFAULT_DUAL_SOURCE_PIECE_COUNT : BakedPieceCount)
+            : bakedPrimaryPieceCount;
+        int savedSecondaryCount = legacyCounts
+            ? (SourceCount == 2 ? DEFAULT_DUAL_SOURCE_PIECE_COUNT : 0)
+            : bakedSecondaryPieceCount;
+        if (savedPrimaryCount != PrimaryPieceCount || savedSecondaryCount != SecondaryPieceCount)
+        {
+            reason = "分割数を変更したため、Digging Piece Mesh Bakerで再生成してください。";
+            return false;
+        }
+
+        int pieceCount = bakedPieceMeshes?.Length ?? 0;
+        if (pieceCount != TotalPieceCount)
+        {
+            reason = $"Baked Piece Meshesには{TotalPieceCount}個の参照が必要です。現在は{pieceCount}個です。";
             return false;
         }
 
@@ -428,7 +558,9 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         for (int index = 0; index < pieceCount; index++)
         {
             Mesh mesh = bakedPieceMeshes[index];
-            if (mesh == null || mesh.vertexCount < 3 || mesh.subMeshCount <= sourceMaterials.Length ||
+            // ベイクと同じ順序で、第1モデルのPieceに続けて第2モデルのPieceを保存する。
+            int sourceMaterialCount = index < PrimaryPieceCount ? sourceMaterials.Length : secondaryMaterials.Length;
+            if (mesh == null || mesh.vertexCount < 3 || mesh.subMeshCount <= sourceMaterialCount ||
                 System.Array.IndexOf(bakedPieceMeshes, mesh, 0, index) >= 0)
             {
                 reason = $"Baked Piece MeshesのPiece {index + 1:D2}に有効で重複のないMeshを設定してください。";
@@ -449,7 +581,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
                     return false;
                 }
 
-                hasCutSurface |= subMesh >= sourceMaterials.Length;
+                hasCutSurface |= subMesh >= sourceMaterialCount;
             }
 
             if (!hasCutSurface)
@@ -481,20 +613,28 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private static bool IsFiniteVector(Vector3 value) =>
         float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
-    private bool TryCreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials, out string reason)
+    private bool TryCreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials,
+        Renderer secondaryRenderer, Material[] secondaryMaterials, out string reason)
     {
         pieceMaterialsBySubMeshCount.Clear();
         playerReference.TryGetPlayerTransform(out Transform playerRoot);
 
         try
         {
-            for (int index = 0; index < BakedPieceCount; index++)
+            for (int index = 0; index < TotalPieceCount; index++)
             {
                 Mesh mesh = bakedPieceMeshes[index];
-                Material[] materials = BuildPieceMaterials(sourceMaterials, mesh.subMeshCount);
+                bool isSecondary = index >= PrimaryPieceCount;
+                if (isSecondary && index == PrimaryPieceCount)
+                {
+                    pieceMaterialsBySubMeshCount.Clear();
+                }
+                Material[] materials = BuildPieceMaterials(
+                    isSecondary ? secondaryMaterials : sourceMaterials, mesh.subMeshCount);
                 GameObject piece = GetOrCreatePieceObject(index);
                 pieceObjects.Add(piece);
-                ConfigurePieceObject(piece, index, mesh, materials, sourceRenderer, playerRoot);
+                ConfigurePieceObject(piece, index, mesh, materials,
+                    isSecondary ? secondaryRenderer : sourceRenderer, playerRoot);
             }
         }
         catch (System.Exception exception)
@@ -544,7 +684,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private void PreGeneratePieceObjects()
     {
         for (int pieceIndex = 0;
-             pieceIndex < BakedPieceCount;
+             pieceIndex < TotalPieceCount;
              pieceIndex++)
         {
             GameObject pieceObject =
@@ -605,7 +745,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             null;
 
         pieceObject.AddComponent<MeshRenderer>();
-        pieceObject.AddComponent<BoxCollider>();
+        pieceObject.AddComponent<CapsuleCollider>();
         pieceObject.AddComponent<Rigidbody>();
         // 事前生成殻の段階でPlayer接触Triggerも準備する。
         EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject);
@@ -689,17 +829,10 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         Bounds meshBounds =
             mesh.bounds;
 
-        BoxCollider pieceCollider =
-            pieceObject.GetComponent<BoxCollider>();
+        CapsuleCollider pieceCollider =
+            pieceObject.GetComponent<CapsuleCollider>();
 
-        // Mesh.boundsとBoxColliderは同じローカル空間を使う。
-        // くい込み死亡Pieceは丸い端面で転がり続ける挙動を避けるため、
-        // 分割MeshのBoundsへそのまま合わせた箱形状で衝突させる。
-        pieceCollider.center =
-            meshBounds.center;
-
-        pieceCollider.size =
-            meshBounds.size;
+        ConfigureCapsuleColliderFromBounds(pieceCollider, meshBounds);
 
         pieceCollider.isTrigger =
             false;
@@ -765,6 +898,45 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         pieceObject.SetActive(
             true);
 
+    }
+
+    /// <summary>
+    /// 分割片のローカルBoundsを、最長軸に沿うカプセルで近似する。
+    /// </summary>
+    private static void ConfigureCapsuleColliderFromBounds(
+        CapsuleCollider pieceCollider,
+        Bounds meshBounds)
+    {
+        Vector3 size = meshBounds.size;
+        int direction;
+        float height;
+        float diameter;
+
+        if (size.x >= size.y && size.x >= size.z)
+        {
+            direction = 0;
+            height = size.x;
+            diameter = Mathf.Max(size.y, size.z);
+        }
+        else if (size.y >= size.z)
+        {
+            direction = 1;
+            height = size.y;
+            diameter = Mathf.Max(size.x, size.z);
+        }
+        else
+        {
+            direction = 2;
+            height = size.z;
+            diameter = Mathf.Max(size.x, size.y);
+        }
+
+        // 細長くないPieceもBoxへ切り替えず、直径以上の全高を持つカプセルにする。
+        float radius = Mathf.Max(0.0001f, diameter * 0.5f);
+        pieceCollider.center = meshBounds.center;
+        pieceCollider.direction = direction;
+        pieceCollider.radius = radius;
+        pieceCollider.height = Mathf.Max(height, radius * 2f);
     }
 
     private float CalculatePieceMass(

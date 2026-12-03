@@ -25,6 +25,65 @@ using UnityEngine;
 [CustomEditor(typeof(EnemyStateMachine))]
 public sealed class EnemyStateMachineEditor : Editor
 {
+    [MenuItem("Tools/Enemy/Install Activity Gates in Prefabs")]
+    private static void InstallActivityGatesInPrefabs()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+
+        List<string> paths = new List<string>();
+        Dictionary<string, int> dependencyCounts = new Dictionary<string, int>();
+        foreach (string guid in AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (!path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
+            GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (asset == null || asset.GetComponentInChildren<EnemyStateMachine>(true) == null) continue;
+            paths.Add(path);
+            dependencyCounts[path] = AssetDatabase.GetDependencies(path, true).Length;
+        }
+
+        // Base Prefabと入れ子の参照先を先に保存し、Variantに同じComponentを追加しない。
+        paths.Sort((a, b) => dependencyCounts[a].CompareTo(dependencyCounts[b]));
+        int changedPrefabs = 0;
+        int failedPrefabs = 0;
+        foreach (string path in paths)
+        {
+            GameObject root = null;
+            try
+            {
+                root = PrefabUtility.LoadPrefabContents(path);
+                bool changed = false;
+                foreach (EnemyStateMachine machine in root.GetComponentsInChildren<EnemyStateMachine>(true))
+                {
+                    if (!machine.SupportsActivityGate || machine.GetComponent<EnemyActivityGate>() != null)
+                        continue;
+                    GameObject nestedRoot = PrefabUtility.GetNearestPrefabInstanceRoot(machine.gameObject);
+                    if (nestedRoot != null && nestedRoot != root) continue;
+                    machine.gameObject.AddComponent<EnemyActivityGate>();
+                    changed = true;
+                }
+                if (!changed) continue;
+                PrefabUtility.SaveAsPrefabAsset(root, path, out bool saved);
+                if (saved) changedPrefabs++;
+                else
+                {
+                    failedPrefabs++;
+                    Debug.LogError($"Activity GateをPrefabへ保存できませんでした: {path}");
+                }
+            }
+            catch (Exception exception)
+            {
+                failedPrefabs++;
+                Debug.LogError($"Activity Gateの設定に失敗: {path}\n{exception}");
+            }
+            finally
+            {
+                if (root != null) PrefabUtility.UnloadPrefabContents(root);
+            }
+        }
+        Debug.Log($"Activity Gate: 変更Prefab {changedPrefabs}件、失敗 {failedPrefabs}件。");
+    }
+
     private const string SEARCH_STRATEGY_PROPERTY_NAME =
         "searchStrategy";
 
@@ -190,8 +249,9 @@ public sealed class EnemyStateMachineEditor : Editor
         string currentStateName =
             !EditorApplication.isPlaying
                 ? "Playモードで確認できます"
-                : stateMachine.CurrentState?.GetType().Name
-                  ?? "未設定";
+                : stateMachine.IsActivitySuspended
+                    ? "Activity Suspended"
+                    : stateMachine.CurrentState?.GetType().Name ?? "未設定";
 
         EditorGUILayout.Space();
         EditorGUILayout.LabelField(

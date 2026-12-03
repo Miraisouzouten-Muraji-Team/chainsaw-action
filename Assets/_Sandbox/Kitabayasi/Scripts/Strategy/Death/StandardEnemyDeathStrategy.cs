@@ -86,6 +86,8 @@ public sealed class StandardEnemyDeathStrategy :
 
     private EnemyHealth enemyHealth;
 
+    private EnemyHealthBarTarget enemyHealthBarTarget;
+
     private EnemyAttackHitReceiver
         enemyAttackHitReceiver;
 
@@ -161,6 +163,9 @@ public sealed class StandardEnemyDeathStrategy :
 
         enemyHealth =
             enemyObject.GetComponent<EnemyHealth>();
+
+        enemyHealthBarTarget =
+            enemyObject.GetComponent<EnemyHealthBarTarget>();
 
         enemyMeshCutter =
             enemyObject.GetComponent<
@@ -757,12 +762,18 @@ public sealed class StandardEnemyDeathStrategy :
                 $"ReferencePath='{trajectoryProfile.TrajectoryReferencePath}'");
         }
 
+        // 分割後にAnchorが移動する可能性があるため、表示位置は切断前に確定する。
+        Vector3 healthBarWorldPosition = enemyHealthBarTarget != null
+            ? enemyHealthBarTarget.HealthBarWorldPosition
+            : Vector3.zero;
+
         // Profileは通常攻撃の識別にだけ使用する。既存モデル方式では
         // 軌跡の復元・Plane計算・Mesh切断を必要としない。
         if (useExistingModelsForNormalDeath)
         {
             if (enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels))
             {
+                EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
                 TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, false);
             }
 
@@ -884,6 +895,7 @@ public sealed class StandardEnemyDeathStrategy :
                 "EnemyMeshCutter.TryCutが成功しました。切断片Effects開始へ進みます。");
         }
 
+        EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
         TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide);
 
         }

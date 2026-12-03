@@ -195,6 +195,13 @@ public sealed class EnemyTriggerMovementMotor
         }
     }
 
+    internal void StepStageOnly()
+    {
+        currentContacts.Clear();
+        RecoverStagePenetrations();
+        ConstrainMovement(stageMovementHandledExternally: false, allowPlayerPassThrough: true);
+    }
+
     private void ConstrainMovement(bool stageMovementHandledExternally, bool allowPlayerPassThrough)
     {
         int stageMask = stageMovementHandledExternally ? 0 : 1 << stageLayer;

@@ -48,6 +48,7 @@ public class EnemySpawnEntry
 /// <summary>
 /// 敵の生成位置や生成数、生成間隔を管理し、敵の生成と出現演出を制御する。
 /// <summary>
+[DefaultExecutionOrder(-9999)] // Layer初期化マネージャーの後、敵のAwakeより前に保存する。
 public class EnemySpawner : MonoBehaviour
 {
     [Header("ディゾルブ設定")]
@@ -75,10 +76,50 @@ public class EnemySpawner : MonoBehaviour
 
     // 同じスポナーからの重複生成を防ぐ
     private bool hasSpawned;
+    private readonly Dictionary<EnemySpawnEntry, GameObject> initialSceneSources = new();
+    private GameObject sceneSourceStorage;
 
     // 外部のスクリプトから生成設定を参照するためのプロパティ
     public int EnemyCount => enemyCount;
     public List<EnemySpawnEntry> Enemies => enemies;
+
+    private void Awake()
+    {
+        if (enemies == null) return;
+
+        for (int i = 0; i < Mathf.Min(enemyCount, enemies.Count); i++)
+        {
+            EnemySpawnEntry entry = enemies[i];
+            GameObject source = entry?.enemyPrefab;
+            if (source == null || !source.scene.IsValid()) continue;
+
+            if (sceneSourceStorage == null)
+            {
+                sceneSourceStorage = new GameObject("Initial Enemy Spawn Sources");
+                sceneSourceStorage.SetActive(false);
+                sceneSourceStorage.hideFlags = HideFlags.HideInHierarchy;
+
+                // 復活マネージャー自身の配下は、既存のLayerリセット対象から除外される。
+                EnemyRespawnManager respawnManager = EnemyRespawnManager.FindForScene(gameObject.scene);
+                Transform storageParent = respawnManager != null ? respawnManager.transform : transform;
+                sceneSourceStorage.transform.SetParent(storageParent, false);
+            }
+
+            // Sceneの個体設定と子の巡回点を、敵のAwakeや活動休止の前に保存する。
+            // 親が非アクティブなため、保存用コピーのAwakeは実行されない。
+            GameObject initialSource = Instantiate(source, sceneSourceStorage.transform, false);
+            initialSource.name = source.name;
+            initialSceneSources[entry] = initialSource;
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (sceneSourceStorage != null)
+        {
+            Destroy(sceneSourceStorage);
+        }
+    }
 
     /// <summary>
     /// EnemySpawnAreaから呼び出される
@@ -116,8 +157,12 @@ public class EnemySpawner : MonoBehaviour
         {
             EnemySpawnEntry entry = enemies[i];
 
-            // Prefabが未設定なら、この枠はスキップ
-            if (entry == null || entry.enemyPrefab == null)
+            // Prefabアセットは直接使い、Scene参照は開始時に保存したコピーから生成する。
+            GameObject initialSource = entry != null && initialSceneSources.TryGetValue(entry, out GameObject snapshot)
+                ? snapshot
+                : null;
+            GameObject source = initialSource != null ? initialSource : entry?.enemyPrefab;
+            if (source == null)
             {
                 Debug.LogWarning(
                     $"{name}: エネミー {i + 1} のPrefabが未設定です。",
@@ -172,11 +217,21 @@ public class EnemySpawner : MonoBehaviour
                     TimeSpan.FromSeconds(spawnInterval));
             }
 
-            // 敵を生成
-            GameObject spawnedEnemy = Instantiate(
-                entry.enemyPrefab,
-                spawnPosition,
-                spawnRotation);
+            GameObject spawnedEnemy;
+            if (initialSource != null)
+            {
+                spawnedEnemy = Instantiate(initialSource, sceneSourceStorage.transform, false);
+                spawnedEnemy.SetActive(false);
+                spawnedEnemy.transform.SetParent(null, false);
+                spawnedEnemy.transform.SetPositionAndRotation(spawnPosition, spawnRotation);
+
+                // 元のActive設定に戻す前に配置を確定し、Awakeには生成先の座標を渡す。
+                spawnedEnemy.SetActive(initialSource.activeSelf);
+            }
+            else
+            {
+                spawnedEnemy = Instantiate(source, spawnPosition, spawnRotation);
+            }
 
             hasSpawnedAny = true;
 

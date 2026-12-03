@@ -64,14 +64,7 @@ public class EnemyDissolveManager : MonoBehaviour
             return;
         }
 
-        // 出現中はAIを停止する。
-        EnemyStateMachine stateMachine =
-            enemy.GetComponent<EnemyStateMachine>();
-
-        if (stateMachine != null)
-        {
-            stateMachine.enabled = false;
-        }
+        EnemyStateMachine stateMachine = enemy.GetComponent<EnemyStateMachine>();
 
         // 敵本体と子オブジェクトのRendererを取得する。
         Renderer[] renderers =
@@ -82,11 +75,6 @@ public class EnemyDissolveManager : MonoBehaviour
             Debug.LogWarning(
                 $"{enemy.name}: Rendererが見つかりません。",
                 enemy);
-
-            if (stateMachine != null)
-            {
-                stateMachine.enabled = true;
-            }
 
             return;
         }
@@ -120,6 +108,9 @@ public class EnemyDissolveManager : MonoBehaviour
 
         try
         {
+            // 索敵・攻撃を止めたまま、重力と地形への侵入防止は継続する。
+            stateMachine?.SetAppearanceInProgress(true);
+
             // ディゾルブ用マテリアルに置き換える。
             SetDissolveMaterial(
                 renderers,
@@ -179,6 +170,11 @@ public class EnemyDissolveManager : MonoBehaviour
         }
         finally
         {
+            if (stateMachine != null)
+            {
+                stateMachine.SetAppearanceInProgress(false);
+            }
+
             // 敵が存在する場合は元の状態に戻す。
             if (enemy != null)
             {
@@ -186,12 +182,6 @@ public class EnemyDissolveManager : MonoBehaviour
                     renderers,
                     originalMaterials,
                     originalPropertyBlocks);
-            }
-
-            // 正常終了・途中終了のどちらでもAIを再開する。
-            if (enemy != null && stateMachine != null)
-            {
-                stateMachine.enabled = true;
             }
         }
     }

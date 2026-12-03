@@ -414,6 +414,15 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
+        int cutPieceLayer = LayerMask.NameToLayer("EnemyCutPiece");
+
+        if (cutPieceLayer < 0 && additionalDeathPieces.Length > 0)
+        {
+            Debug.LogError(
+                $"{nameof(StandardEnemyDeathStrategy)}: EnemyCutPieceレイヤーが未設定のため、" +
+                "追加死亡PieceのColliderを無効のままにします。");
+        }
+
         for (int pieceIndex = 0;
              pieceIndex < additionalDeathPieces.Length;
              pieceIndex++)
@@ -435,6 +444,13 @@ public sealed class StandardEnemyDeathStrategy :
                     pieceTransform);
 
                 continue;
+            }
+
+            // Colliderを再有効化する前に本体の分割Pieceと同じレイヤーへ移し、
+            // 生存時の衝突設定でPlayerへ物理的な力が伝わることを防ぐ。
+            if (cutPieceLayer >= 0)
+            {
+                pieceTransform.gameObject.layer = cutPieceLayer;
             }
 
             // 生存中のEnemy移動へShield PieceのPhysicsを混ぜないため、
@@ -479,7 +495,7 @@ public sealed class StandardEnemyDeathStrategy :
                 if (pieceCollider != null)
                 {
                     pieceCollider.enabled =
-                        true;
+                        cutPieceLayer >= 0;
                 }
             }
 

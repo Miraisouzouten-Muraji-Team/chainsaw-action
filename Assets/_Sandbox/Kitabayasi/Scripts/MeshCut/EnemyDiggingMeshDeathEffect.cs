@@ -745,7 +745,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             null;
 
         pieceObject.AddComponent<MeshRenderer>();
-        pieceObject.AddComponent<BoxCollider>();
+        pieceObject.AddComponent<CapsuleCollider>();
         pieceObject.AddComponent<Rigidbody>();
         // 事前生成殻の段階でPlayer接触Triggerも準備する。
         EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject);
@@ -829,17 +829,10 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         Bounds meshBounds =
             mesh.bounds;
 
-        BoxCollider pieceCollider =
-            pieceObject.GetComponent<BoxCollider>();
+        CapsuleCollider pieceCollider =
+            pieceObject.GetComponent<CapsuleCollider>();
 
-        // Mesh.boundsとBoxColliderは同じローカル空間を使う。
-        // くい込み死亡Pieceは丸い端面で転がり続ける挙動を避けるため、
-        // 分割MeshのBoundsへそのまま合わせた箱形状で衝突させる。
-        pieceCollider.center =
-            meshBounds.center;
-
-        pieceCollider.size =
-            meshBounds.size;
+        ConfigureCapsuleColliderFromBounds(pieceCollider, meshBounds);
 
         pieceCollider.isTrigger =
             false;
@@ -905,6 +898,45 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         pieceObject.SetActive(
             true);
 
+    }
+
+    /// <summary>
+    /// 分割片のローカルBoundsを、最長軸に沿うカプセルで近似する。
+    /// </summary>
+    private static void ConfigureCapsuleColliderFromBounds(
+        CapsuleCollider pieceCollider,
+        Bounds meshBounds)
+    {
+        Vector3 size = meshBounds.size;
+        int direction;
+        float height;
+        float diameter;
+
+        if (size.x >= size.y && size.x >= size.z)
+        {
+            direction = 0;
+            height = size.x;
+            diameter = Mathf.Max(size.y, size.z);
+        }
+        else if (size.y >= size.z)
+        {
+            direction = 1;
+            height = size.y;
+            diameter = Mathf.Max(size.x, size.z);
+        }
+        else
+        {
+            direction = 2;
+            height = size.z;
+            diameter = Mathf.Max(size.x, size.y);
+        }
+
+        // 細長くないPieceもBoxへ切り替えず、直径以上の全高を持つカプセルにする。
+        float radius = Mathf.Max(0.0001f, diameter * 0.5f);
+        pieceCollider.center = meshBounds.center;
+        pieceCollider.direction = direction;
+        pieceCollider.radius = radius;
+        pieceCollider.height = Mathf.Max(height, radius * 2f);
     }
 
     private float CalculatePieceMass(

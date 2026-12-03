@@ -75,6 +75,9 @@ public class DiggingParameter : ScriptableObject
     public float ceilingEvadeTime = 0.35f;
 
     [Header("敵：消費は攻撃1回ごと")]
+    [Tooltip("通常の敵食い込みで、刺す姿勢の停止イベント後に、プレイヤーを刺し位置へ合わせる秒数です。0なら次の物理更新で合わせます。")]
+    [Min(0f)] public float enemyEntryAlignmentSeconds = 0.10f;
+
     [Tooltip("連続攻撃の間隔（秒）")]
     [Min(0.01f)]
     public float enemyAttackInterval = 0.1f;

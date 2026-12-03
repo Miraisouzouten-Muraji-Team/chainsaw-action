@@ -661,7 +661,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8676113603831947938, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: targetSceneName
-      value: Stage2
+      value: StageSelectScene1
       objectReference: {fileID: 0}
     - target: {fileID: 8901124515849246227, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_text

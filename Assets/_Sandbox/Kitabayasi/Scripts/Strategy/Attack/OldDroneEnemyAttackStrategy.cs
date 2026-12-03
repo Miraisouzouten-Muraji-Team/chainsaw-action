@@ -5,7 +5,7 @@ using UnityEngine.Scripting.APIUpdating;
 
 /// <summary>
 /// 旧型ドローンエネミーのAttack State中に、必要ならA*でPlayerへ直接突進できる地点まで移動し、
-/// 攻撃前の待機を完了してから、1回分のホーミング突進・急ブレーキ・停止・後退を実行する攻撃Strategy。
+/// 攻撃前の待機を完了してから、設定距離のホーミング突進・終端減速・停止・後退を実行する攻撃Strategy。
 /// 突進中に障害物へ阻まれた場合や進行不能が続いた場合も、
 /// 現在の突進を安全に終了する回復シーケンスへ移行し、その1攻撃を完了する。
 /// Search / Attackを通した実移動はDroneEnemyPlanarMotorへ委譲し、
@@ -15,6 +15,7 @@ using UnityEngine.Scripting.APIUpdating;
 /// ゲームプレイ上の移動はXY平面でRigidbodyを使用する。
 /// State遷移とPlayerのHP変更は担当しない。
 /// ホーミング突進中だけEffectを再生し、ブレーキ移行時と攻撃中断時に停止する。
+/// Playerへの接触ダメージはAttack Stateの全フェーズで通知し、連続被弾の制御はPlayer側へ委譲する。
 /// </remarks>
 [Serializable]
 [MovedFrom(false, sourceClassName: "DroneEnemyAttackStrategy")]
@@ -23,8 +24,18 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private const string PLAYER_TARGET_COLLIDER_NAME = "Mid_Collider";
     private const float DIRECTION_EPSILON = 0.001f;
     private const float SPEED_EPSILON = 0.01f;
+    private const float CHARGE_ARRIVAL_TOLERANCE = 0.01f;
     private const float BLOCKING_NORMAL_THRESHOLD = 0.5f;
     private const float FULL_CIRCLE_DEGREES = 360f;
+
+    [Header("突進距離")]
+    [Tooltip("1回の突進で移動するXY平面上の最大距離。ChargeEnemy個体のCharge Distanceと同じ値に設定する。")]
+    [SerializeField, Min(0f)]
+    private float chargeDistance = 10f;
+
+    [Tooltip("突進終端の何m手前から減速するか。0の場合は減速なし。")]
+    [SerializeField, Min(0f)]
+    private float chargeDecelerationDistance = 3f;
 
     [Header("突進中エフェクト")]
     [Tooltip("突進中だけ再生するEffect Prefab。ParticleSystemは実行時にループ再生する。")]
@@ -57,7 +68,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private Action updateCurrentPhase;
 
     private Vector2 lockedPlayerPosition;
-    private Vector2 attackPassStartPosition;
+    private Vector2 lastChargeProgressPosition;
     private Vector2 baseAttackDirection;
     private Vector2 currentAttackDirection;
     private Vector2 lastAttackDirection = Vector2.right;
@@ -67,7 +78,9 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private float initialAttackDirectionSign = 1f;
     private float baseAttackAngle;
     private float currentAttackAngle;
-    private float lockProgressDistance;
+    private float activeChargeDistance;
+    private float traveledChargeDistance;
+    private bool hasContactedPlayerDuringCharge;
     private float preparationElapsedTime;
     private float brakePauseElapsedTime;
     private float brakingSpeed;
@@ -81,7 +94,6 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private bool isAttackCycleComplete;
     private bool isHomingActive;
     private bool isRetreatActive;
-    private bool hasDamagedPlayerThisPass;
     private bool hasWarnedMissingPlayerReceiver;
     private bool hasWarnedMissingPlayer;
     private bool hasWarnedMissingPlayerTargetCollider;
@@ -232,12 +244,14 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
     public void HandleCollisionEnter(EnemyContactInfo collision)
     {
-        HandleCollision(collision);
+        HandleCollision(collision, sendPlayerDamage: false);
     }
 
     public void HandleCollisionStay(EnemyContactInfo collision)
     {
-        HandleCollision(collision);
+        // 共通Motorは接触開始時にもStayを通知する。Playerへのダメージは
+        // Stay（突進のSweep命中を含む）だけで送り、同一接触の二重通知を避ける。
+        HandleCollision(collision, sendPlayerDamage: true);
     }
 
     public void EndAttack()
@@ -468,8 +482,10 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
                 initialAttackDirectionSign;
         }
 
-        attackPassStartPosition =
-            currentPosition;
+        lastChargeProgressPosition = currentPosition;
+        activeChargeDistance = Mathf.Max(0f, chargeDistance);
+        traveledChargeDistance = 0f;
+        hasContactedPlayerDuringCharge = false;
 
         lastHomingPosition =
             currentPosition;
@@ -492,16 +508,6 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         currentAttackAngle =
             baseAttackAngle;
 
-        lockProgressDistance =
-            Mathf.Max(
-                0f,
-                Vector2.Dot(
-                    lockedPlayerPosition -
-                    attackPassStartPosition,
-                    baseAttackDirection) -
-                enemyData.HomingEndThreshold);
-
-        hasDamagedPlayerThisPass = false;
         hasWarnedMissingPlayerReceiver = false;
 
         enemyRigidbody.WakeUp();
@@ -510,9 +516,10 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             UpdateHoming,
             homingActive: true);
 
-        if (HasReachedHomingEndLine())
+        if (activeChargeDistance <= CHARGE_ARRIVAL_TOLERANCE ||
+            enemyData.AttackMoveSpeed <= DIRECTION_EPSILON)
         {
-            BeginBraking();
+            CompleteChargeAtEnd();
             return;
         }
 
@@ -522,9 +529,16 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
     private void UpdateHoming()
     {
-        if (HasReachedHomingEndLine())
+        // ChargeEnemyはX変位で測るが、DroneはXY平面を旋回するため実移動距離を積算する。
+        Vector2 currentPosition = GetCurrentPlanarPosition();
+        traveledChargeDistance += Vector2.Distance(currentPosition, lastChargeProgressPosition);
+        lastChargeProgressPosition = currentPosition;
+
+        float remainingDistance = activeChargeDistance - traveledChargeDistance;
+        if (remainingDistance <= CHARGE_ARRIVAL_TOLERANCE ||
+            enemyData.AttackMoveSpeed <= DIRECTION_EPSILON)
         {
-            BeginBraking();
+            CompleteChargeAtEnd();
             return;
         }
 
@@ -534,8 +548,10 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             return;
         }
 
-        Vector2 targetAttackDirection =
-            CalculateHomingTargetDirection();
+        // 命中後も突進は継続するが、通過したPlayerを追って反転しない。
+        Vector2 targetAttackDirection = hasContactedPlayerDuringCharge
+            ? currentAttackDirection
+            : CalculateHomingTargetDirection();
 
         float targetAttackAngle =
             DirectionToAngle(
@@ -560,10 +576,15 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         UpdateChargeEffectFacing();
 
+        float targetSpeed = CalculateChargeSpeed(remainingDistance);
+        // 最終物理ステップで設定距離を超えないようにする。
+        if (Time.fixedDeltaTime > DIRECTION_EPSILON)
+        {
+            targetSpeed = Mathf.Min(targetSpeed, remainingDistance / Time.fixedDeltaTime);
+        }
+
         bool canApplyFullAttackMovement =
-            TrySetPlanarVelocity(
-                currentAttackDirection *
-                enemyData.AttackMoveSpeed);
+            TrySetPlanarVelocity(currentAttackDirection * targetSpeed);
 
         if (!canApplyFullAttackMovement)
         {
@@ -675,22 +696,26 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     }
 
     /// <summary>
-    /// ロック地点そのものとの距離ではなく、Attack開始時の基準方向上で
-    /// ロック地点付近の判定ラインまで進んだかを判定する。
+    /// ChargeEnemyと同じ残距離の平方根による減速。終点手前から滑らかに速度を落とす。
     /// </summary>
-    private bool HasReachedHomingEndLine()
+    private float CalculateChargeSpeed(float remainingDistance)
     {
-        Vector2 traveled =
-            GetCurrentPlanarPosition() -
-            attackPassStartPosition;
+        float maximumSpeed = enemyData.AttackMoveSpeed;
+        if (chargeDecelerationDistance <= DIRECTION_EPSILON ||
+            remainingDistance >= chargeDecelerationDistance)
+        {
+            return maximumSpeed;
+        }
 
-        float progress =
-            Vector2.Dot(
-                traveled,
-                baseAttackDirection);
+        return maximumSpeed * Mathf.Sqrt(
+            Mathf.Clamp01(remainingDistance / chargeDecelerationDistance));
+    }
 
-        return progress >=
-            lockProgressDistance;
+    private void CompleteChargeAtEnd()
+    {
+        // 正常終了時はすでに終端減速済み。追加のブレーキ移動で距離を超えないようにする。
+        StopChargeEffect();
+        CompleteBraking();
     }
 
     private void BeginBraking()
@@ -965,11 +990,35 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     }
 
     private void HandleCollision(
-        EnemyContactInfo collision)
+        EnemyContactInfo collision,
+        bool sendPlayerDamage)
     {
-        if (!isAttackActive ||
-            !collision.IsValid ||
+        if (!collision.IsValid ||
             collision.OtherCollider == null)
+        {
+            return;
+        }
+
+        // EnemyAttackStateからのみ接触通知を受けるため、予備動作・経路移動・
+        // 突進・ブレーキ・停止・後退のどのフェーズでもPlayerへの命中を扱う。
+        if (playerReference.IsPlayerCollider(
+                collision.OtherCollider))
+        {
+            if (isHomingActive)
+            {
+                hasContactedPlayerDuringCharge = true;
+            }
+
+            if (sendPlayerDamage)
+            {
+                SendPlayerContactDamage();
+            }
+
+            return;
+        }
+
+        // 障害物に対する既存のフェーズ制限は維持する。
+        if (!isAttackActive)
         {
             return;
         }
@@ -993,14 +1042,6 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         if (!isHomingActive)
         {
-            return;
-        }
-
-        if (playerReference.IsPlayerCollider(
-                collision.OtherCollider))
-        {
-            // ダメージは1回の突進につき一度だけ与え、命中後も終点まで突進を継続する。
-            SendPlayerDamageOncePerPass();
             return;
         }
 
@@ -1086,15 +1127,9 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         BeginBraking();
     }
 
-    private void SendPlayerDamageOncePerPass()
+    private void SendPlayerContactDamage()
     {
-        if (hasDamagedPlayerThisPass)
-        {
-            return;
-        }
-
-        hasDamagedPlayerThisPass = true;
-
+        // 連続被弾はPlayerAttackHitReceiverの無敵時間で制御する。
         float damage = enemyData.AttackPower * (enemyData.AttackContactDamagePercent / 100f);
         if (damage <= 0f)
         {
@@ -1489,7 +1524,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         isRetreatActive = false;
 
         lockedPlayerPosition = Vector2.zero;
-        attackPassStartPosition = Vector2.zero;
+        lastChargeProgressPosition = Vector2.zero;
         baseAttackDirection = Vector2.zero;
         currentAttackDirection = Vector2.zero;
         lastAttackDirection = Vector2.right;
@@ -1501,7 +1536,9 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         baseAttackAngle = 0f;
         currentAttackAngle = 0f;
-        lockProgressDistance = 0f;
+        activeChargeDistance = 0f;
+        traveledChargeDistance = 0f;
+        hasContactedPlayerDuringCharge = false;
         preparationElapsedTime = 0f;
         brakePauseElapsedTime = 0f;
         brakingSpeed = 0f;
@@ -1510,7 +1547,6 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         expectedRetreatDuration = 0f;
         effectiveRetreatEaseDuration = 0f;
 
-        hasDamagedPlayerThisPass = false;
         hasWarnedMissingPlayerReceiver = false;
         hasWarnedMissingPlayer = false;
         hasWarnedMissingPlayerTargetCollider = false;

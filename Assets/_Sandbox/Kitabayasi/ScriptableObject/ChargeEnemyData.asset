@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: ChargeEnemyData
   m_EditorClassIdentifier: Assembly-CSharp::ChargeEnemyData
   maxHealth: 90
-  attackPower: 15
-  detectionRadius: 8
+  attackPower: 25
+  detectionRadius: 15
   postAttackSearchFailureWaitDuration: 0.5
   alertDuration: 1
   alertContactDamagePercent: 40
@@ -29,7 +29,7 @@ MonoBehaviour:
   patrolMoveSpeed: 3
   patrolTurnDuration: 0.5
   patrolContactDamagePercent: 40
-  attackPreparationDuration: 1
+  attackPreparationDuration: 0.95
   preparationAnimationSpeed: 1
   chargeDistance: 1
   attackMoveSpeed: 13

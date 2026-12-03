@@ -68,11 +68,13 @@ public class SensorChainsawContactDetector : MonoBehaviour
     private const float CEILING_FOLLOW_SKIN = 0.005f;
     private const int CEILING_PATH_MAX_PASSES = 4;
 
-    // 敵専用センサーの重なりと今回の移動経路を調べ、固定食い込みとは別に命中候補を集める。
+    // 敵専用センサーの重なりと移動経路を調べ、接触攻撃と通常の敵食い込みの候補を集める。
     public void CollectMovementEnemyContacts(
-        List<SensorChainsawContact> destination, Vector3 displacement, Vector3 surfaceNormal)
+        List<SensorChainsawContact> destination, Vector3 displacement, Vector3 surfaceNormal,
+        List<SensorChainsawContact> diggingDestination = null)
     {
         destination.Clear();
+        diggingDestination?.Clear();
         if (!isActiveAndEnabled || !configured ||
             !middleSensor.enabled || !middleSensor.gameObject.activeInHierarchy)
             return;
@@ -91,7 +93,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         {
             Collider target = overlapBuffer[i];
             if (target != null && OverlapsSensorShape(middleSensor, target))
-                AddMovementEnemyContact(destination, target, center, target.ClosestPoint(center));
+                AddMovementEnemyContact(destination, diggingDestination,
+                    target, center, target.ClosestPoint(center));
         }
 
         float distance = displacement.magnitude;
@@ -129,33 +132,74 @@ public class SensorChainsawContactDetector : MonoBehaviour
         {
             RaycastHit hit = movementHitBuffer[i];
             if (hit.collider != null)
-                AddMovementEnemyContact(destination, hit.collider,
+                AddMovementEnemyContact(destination, diggingDestination, hit.collider,
                     center + direction * hit.distance, hit.point);
         }
     }
 
-    // 無効な敵・壁の裏側・同じ敵の複数Colliderを除き、移動接触の命中候補を追加する。
+    // 有効な敵で地形に遮られていない接触を、Colliderが許可する用途へ登録する。
     private void AddMovementEnemyContact(List<SensorChainsawContact> destination,
-        Collider target, Vector3 sensorCenter, Vector3 point)
+        List<SensorChainsawContact> diggingDestination, Collider target, Vector3 sensorCenter, Vector3 point)
     {
-        if (IsOwner(target) || !ChainsawContactZone.AllowsAttack(target)) return;
+        if (IsOwner(target)) return;
+        bool allowsAttack = ChainsawContactZone.AllowsAttack(target);
+        bool allowsDigging = diggingDestination != null && AllowsMovementEnemyDigging(target);
+        if (!allowsAttack && !allowsDigging) return;
+
         MonoBehaviour enemy = FindAttackReceiver(target);
         if (!CanReceiveEnemyHit(enemy)) return;
 
-        Vector3 sightOrigin = new Vector3(
-            ownerRoot.position.x, sensorCenter.y, sensorCenter.z);
+        Vector3 sightOrigin = new Vector3(ownerRoot.position.x, sensorCenter.y, sensorCenter.z);
         if (IsBlocked(sightOrigin, point, target)) return;
-        for (int i = 0; i < destination.Count; i++)
-            if (destination[i].Enemy == enemy) return;
 
-        destination.Add(new SensorChainsawContact
+        var candidate = new SensorChainsawContact
         {
             Collider = target,
             Enemy = enemy,
             Surface = ChainsawSurface.Enemy,
             Point = point,
             Normal = Vector3.zero
-        });
+        };
+
+        if (allowsAttack) AddDistinctMovementContact(destination, candidate);
+        if (allowsDigging) AddDistinctMovementContact(diggingDestination, candidate);
+    }
+
+    // 同じ敵の複数Colliderが当たっても、用途ごとに1件だけ記録する。
+    private static void AddDistinctMovementContact(List<SensorChainsawContact> destination,
+        SensorChainsawContact candidate)
+    {
+        for (int i = 0; i < destination.Count; i++)
+            if (destination[i].Enemy == candidate.Enemy) return;
+
+        destination.Add(candidate);
+    }
+
+    // 通常食い込みを許可する敵の部位だけを使い、盾などの壁専用Triggerを除外する。
+    private static bool AllowsMovementEnemyDigging(Collider target)
+    {
+        ChainsawContactZone zone = ChainsawContactZone.GetZone(target);
+        return ChainsawContactZone.AllowsEnemyDigging(target) &&
+            (zone == null || !zone.TryGetWallNormal(target, out _));
+    }
+
+    // バッファを使う直前に敵の所属、現在距離、地形による遮りを再確認する。
+    public bool CanUseBufferedEnemyDiggingContact(SensorChainsawContact candidate, float extraReach)
+    {
+        Collider target = candidate.Collider;
+        if (!isActiveAndEnabled || !configured || !middleSensor.enabled ||
+            !middleSensor.gameObject.activeInHierarchy || target == null || !target.enabled ||
+            !target.gameObject.activeInHierarchy || IsOwner(target) ||
+            (EnemyLayerMask & (1 << target.gameObject.layer)) == 0 ||
+            FindAttackReceiver(target) != candidate.Enemy || !AllowsMovementEnemyDigging(target))
+            return false;
+
+        GetSensorQueryBox(middleSensor, out Vector3 center, out Vector3 half, out _);
+        float reach = half.magnitude + Mathf.Max(0f, extraReach);
+        if ((candidate.Point - center).sqrMagnitude > reach * reach) return false;
+
+        Vector3 origin = new Vector3(ownerRoot.position.x, center.y, center.z);
+        return !IsBlocked(origin, candidate.Point, target);
     }
 
     // 所有者のControllerから床・壁分類の共通値を取得する。
@@ -427,7 +471,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         float facingDirection = 0f,
         float ceilingMoveSpeed = 0f,
         float ceilingDeltaTime = 0f,
-        Vector3 ceilingPreviousNormal = default)
+        Vector3 ceilingPreviousNormal = default,
+        bool allowEnemyDigging = true)
     {
         contact = default;
 
@@ -473,13 +518,14 @@ public class SensorChainsawContactDetector : MonoBehaviour
         }
 
         // 中央センサーは壁用Triggerの継続確認にも使用する。
-        // 敵への新規食い込みはCollectContacts内で未食い込み時だけに制限する。
+        // 移動食い込み中も、通常食い込みが可能な敵をこのセンサーから優先する。
         CollectContacts(
             middleSensor,
             preferred,
             currentSurface,
             ref contact,
-            ref bestScore
+            ref bestScore,
+            allowEnemyDigging
         );
 
         CollectContacts(
@@ -796,7 +842,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         Collider preferred,
         ChainsawSurface currentSurface,
         ref SensorChainsawContact contact,
-        ref float bestScore)
+        ref float bestScore,
+        bool allowEnemyDigging = true)
     {
         if (!sensor.enabled || !sensor.gameObject.activeInHierarchy)
         {
@@ -846,7 +893,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
             // 敵はMiddleだけで検出する。
             if (sensor == middleSensor)
             {
-                if (!isEnemyLayer || currentSurface != ChainsawSurface.None ||
+                if (!allowEnemyDigging || !isEnemyLayer || currentSurface == ChainsawSurface.Enemy ||
                     !ChainsawContactZone.AllowsEnemyDigging(target))
                 {
                     continue;

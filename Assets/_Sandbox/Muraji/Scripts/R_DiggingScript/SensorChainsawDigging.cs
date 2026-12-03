@@ -106,6 +106,7 @@ public class SensorChainsawDigging : MonoBehaviour
             (enemy is EnemyAttackHitReceiver regular && !SensorChainsawContactDetector.CanReceiveEnemyHit(regular))) return false;
         enemyHitSpace = null;
         enemyContactSnapPending = false;
+        ResetMovementEnemyDiggingWindow();
         weakTarget = enemy;
         activeWeakAttackDiggingData = data;
         IsWeakEnemyAttack = true;
@@ -327,6 +328,15 @@ public class SensorChainsawDigging : MonoBehaviour
     private Rigidbody movementBody;
     private readonly List<SensorChainsawContact> movementSweepContacts =
         new List<SensorChainsawContact>();
+    private readonly List<SensorChainsawContact> movementEnemyDiggingContacts =
+        new List<SensorChainsawContact>();
+    private SensorChainsawContact bufferedMovementEnemy;
+    // 一連の移動食い込みで敵へ派生できる期限。地形の切り替えや再検出では更新しない。
+    private double movementEnemyDiggingDeadline = double.NegativeInfinity;
+
+    private bool IsMovementEnemyDiggingWindowOpen =>
+        Time.timeAsDouble < movementEnemyDiggingDeadline;
+
     private readonly HashSet<MonoBehaviour> normalMovementHitEnemies =
         new HashSet<MonoBehaviour>();
     private readonly List<(MonoBehaviour Enemy, Vector3 Point)> pendingMovementCollisions =
@@ -551,7 +561,12 @@ public class SensorChainsawDigging : MonoBehaviour
         if (IsWeakEnemyAttack) return; // 弱攻撃の接続は3回の命中または中断で解除する。
 
         // 長押しを離したら、地形の再接続待ちを次の入力へ持ち越さない。
-        if (!held) resumeAfterTerrainLoss = false;
+        if (!held)
+        {
+            resumeAfterTerrainLoss = false;
+            if (diggingParameter.inputMode == InputMode.Hold && !fromImpactBuffer && !bufferedRequestAwaitingTick)
+                ResetMovementEnemyDiggingWindow();
+        }
 
         // 予約中にボタンを離していても、押下を1回実行してから通常のHold解除へ戻す。
         if (fromImpactBuffer)
@@ -573,6 +588,7 @@ public class SensorChainsawDigging : MonoBehaviour
         // 攻撃中は食い込みを開始しない。
         if (attacking)
         {
+            ResetMovementEnemyDiggingWindow();
             if (IsRequested || IsDigging)
             {
                 Cancel(true);
@@ -663,7 +679,7 @@ public class SensorChainsawDigging : MonoBehaviour
     {
         bool keepWaiting = held && IsMovementDigging && diggingParameter != null &&
             diggingParameter.inputMode == InputMode.Hold;
-        Cancel(false);
+        Cancel(false, keepAnimationPose: false, preserveMovementEnemyWindow: keepWaiting);
         resumeAfterTerrainLoss = keepWaiting;
         if (!resumeAfterTerrainLoss || !CanResumeHeldDigging) return;
 
@@ -677,6 +693,9 @@ public class SensorChainsawDigging : MonoBehaviour
     {
         // 入力経路を問わず、接触判定や準備モーションの開始前に待機時間を確認する。
         if (IsPreparationCoolingDown) return;
+
+        if (!reattachAfterTerrainLoss)
+            ResetMovementEnemyDiggingWindow();
 
         resumeAfterTerrainLoss = false;
         particleFrameSurface = ChainsawSurface.None;
@@ -834,7 +853,9 @@ public class SensorChainsawDigging : MonoBehaviour
         }
         else
         {
-            // 地形と最初の接触は従来のセンサー判定を使用する。
+            // 構え始めは直接接触も許可し、移動食い込み開始後は期限内だけ敵を候補にする。
+            bool allowEnemy = double.IsNegativeInfinity(movementEnemyDiggingDeadline) ||
+                IsMovementEnemyDiggingWindowOpen;
             foundContact = detector.TryGetContact(
                 contact.Collider,
                 out next,
@@ -842,7 +863,16 @@ public class SensorChainsawDigging : MonoBehaviour
                 facingDirection,
                 floorMoveSpeed,
                 deltaTime,
-                contact.Normal);
+                contact.Normal,
+                allowEnemyDigging: allowEnemy);
+
+            // 現在接触中の敵を最優先し、途切れていれば地形より予約済みの敵を先に見る。
+            if ((!foundContact || next.Surface != ChainsawSurface.Enemy) &&
+                TryGetBufferedMovementEnemy(out SensorChainsawContact bufferedEnemy))
+            {
+                next = bufferedEnemy;
+                foundContact = true;
+            }
         }
 
         // 前方の敵を検出した場合は、
@@ -1385,6 +1415,13 @@ public class SensorChainsawDigging : MonoBehaviour
         // 再生後は各On～DiggingFrameだけで止め、成立時点で早期固定しない。
         playerAnimator.ResumeDiggingAnimation();
 
+        // 初めて地形に成立した時点から数え、壁や天井への移行でも同じ期限を使う。
+        if (IsMovementDigging && double.IsNegativeInfinity(movementEnemyDiggingDeadline))
+        {
+            movementEnemyDiggingDeadline = Time.timeAsDouble +
+                Mathf.Max(0f, diggingParameter.movementEnemyDiggingBufferSeconds);
+        }
+
         // 通常の地形壁では何も変更せず、専用Triggerに設定された開始位置だけを適用する。
         if (Surface == ChainsawSurface.Wall && detector != null)
             detector.ApplyWallEntryPosition(contact.Collider);
@@ -1399,6 +1436,7 @@ public class SensorChainsawDigging : MonoBehaviour
                 return false;
             }
 
+            ResetMovementEnemyDiggingWindow();
             lowSpeedHitCount = 0;
             attachedEnemyHealth = contact.Enemy.GetComponentInParent<EnemyHealth>();
             enemyFollowOffset = transform.position - contact.Enemy.transform.position;
@@ -1603,7 +1641,11 @@ public class SensorChainsawDigging : MonoBehaviour
         }
 
         // 高速の貫通で、物理更新時点の重なりを飛び越す敵も今回の移動経路から検出する。
-        detector.CollectMovementEnemyContacts(movementSweepContacts, displacement, contact.Normal);
+        bool bufferEnabled = IsMovementEnemyDiggingWindowOpen;
+        detector.CollectMovementEnemyContacts(movementSweepContacts, displacement, contact.Normal,
+            bufferEnabled ? movementEnemyDiggingContacts : null);
+        if (bufferEnabled && IsMovementDigging && IsRequested)
+            RememberMovementEnemyContact();
         for (int i = 0; i < movementSweepContacts.Count; i++)
         {
             if (!IsMovementDigging || !IsRequested) break;
@@ -1621,6 +1663,51 @@ public class SensorChainsawDigging : MonoBehaviour
                 GetMovementContactDamageMultiplier(), candidate.Point);
         }
         touchingEnemies.RemoveWhere(enemy => enemy == null || !detectedEnemies.Contains(enemy));
+    }
+
+    // この物理ステップで検出した敵のうち、最も近い接触をCollider基準の座標で保存する。
+    private void RememberMovementEnemyContact()
+    {
+        if (movementEnemyDiggingContacts.Count == 0) return;
+
+        Vector3 origin = movementBody.position;
+        SensorChainsawContact closest = default;
+        float bestDistance = float.PositiveInfinity;
+        foreach (SensorChainsawContact candidate in movementEnemyDiggingContacts)
+        {
+            float distance = (candidate.Point - origin).sqrMagnitude;
+            if (distance >= bestDistance) continue;
+            bestDistance = distance;
+            closest = candidate;
+        }
+
+        if (closest.Collider == null) return;
+        bufferedMovementEnemy = closest;
+        bufferedMovementEnemy.Point = closest.Collider.transform.InverseTransformPoint(closest.Point);
+    }
+
+    // 期限内の接触点を現在の位置に戻し、今も接続できる場合だけ候補として返す。
+    private bool TryGetBufferedMovementEnemy(out SensorChainsawContact candidate)
+    {
+        candidate = default;
+        if (!IsMovementEnemyDiggingWindowOpen ||
+            bufferedMovementEnemy.Collider == null ||
+            !SensorChainsawContactDetector.CanReceiveEnemyHit(bufferedMovementEnemy.Enemy))
+        {
+            bufferedMovementEnemy = default;
+            return false;
+        }
+
+        candidate = bufferedMovementEnemy;
+        candidate.Point = candidate.Collider.transform.TransformPoint(candidate.Point);
+        return detector.CanUseBufferedEnemyDiggingContact(candidate, diggingParameter.movementEnemyDiggingBufferExtraReach);
+    }
+
+    // 一連の食い込みが終わったときだけ、次の入力用に期限と予約を初期化する。
+    private void ResetMovementEnemyDiggingWindow()
+    {
+        bufferedMovementEnemy = default;
+        movementEnemyDiggingDeadline = double.NegativeInfinity;
     }
 
     // 通常時は攻撃を受け付けるTriggerと、被弾後の無敵で衝突を除外した本体を照会で拾う。
@@ -1721,6 +1808,15 @@ public class SensorChainsawDigging : MonoBehaviour
     // 弱攻撃へ移るときだけ、解除した食い込みの姿勢をブレンド元に残す。
     public void Cancel(bool immediate, bool keepAnimationPose)
     {
+        Cancel(immediate, keepAnimationPose, preserveMovementEnemyWindow: false);
+    }
+
+    // 自然に地形から外れて操作を継続する経路では、敵の接触予約を期限まで保持する。
+    private void Cancel(bool immediate, bool keepAnimationPose, bool preserveMovementEnemyWindow)
+    {
+        if (!preserveMovementEnemyWindow)
+            ResetMovementEnemyDiggingWindow();
+
         // 準備中・実行中の通常食い込みを解除したときだけ、待機時間を開始する。
         if (!IsWeakEnemyAttack && (IsRequested || IsDigging))
             BeginPreparationCooldown();

@@ -75,6 +75,12 @@ public class DiggingParameter : ScriptableObject
     public float ceilingEvadeTime = 0.35f;
 
     [Header("敵：消費は攻撃1回ごと")]
+    [Tooltip("床・壁・天井への移動食い込みを開始してから、敵食い込みに派生できる秒数です。0で移動中の敵派生を無効にします。")]
+    [Min(0f)] public float movementEnemyDiggingBufferSeconds = 2f;
+
+    [Tooltip("予約済みの敵に接続できる距離の余裕です。中央センサーの中心から当たった場所までを測り、センサーの大きさにこの距離を加えます。")]
+    [Min(0f)] public float movementEnemyDiggingBufferExtraReach = 1f;
+
     [Tooltip("連続攻撃の間隔（秒）")]
     [Min(0.01f)]
     public float enemyAttackInterval = 0.1f;

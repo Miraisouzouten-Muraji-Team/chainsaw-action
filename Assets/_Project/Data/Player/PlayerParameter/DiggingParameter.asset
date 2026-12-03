@@ -28,6 +28,8 @@ MonoBehaviour:
   ceilingSpeedDivisor: 5
   ceilingDashPower: 15
   ceilingEvadeTime: 0.35
+  movementEnemyDiggingBufferSeconds: 2
+  movementEnemyDiggingBufferExtraReach: 0.5
   enemyAttackInterval: 0.15
   enemyConsumeAmount: 0
   bonusEnemyConsumeAmount: 0

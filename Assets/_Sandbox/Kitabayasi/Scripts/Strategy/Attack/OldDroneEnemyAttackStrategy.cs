@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Scripting.APIUpdating;
@@ -37,6 +37,9 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
     private GameObject chargeEffectInstance;
     private ParticleSystem[] chargeEffectParticleSystems;
+    private ParticleSystemRenderer[] chargeEffectRenderers;
+    private float[] chargeEffectOriginalFlipX;
+    private bool isChargeEffectFlippedHorizontally;
 
     private OldDroneEnemyData enemyData;
     private GameObject enemyObject;
@@ -554,6 +557,8 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         lastAttackDirection =
             currentAttackDirection;
+
+        UpdateChargeEffectFacing();
 
         bool canApplyFullAttackMovement =
             TrySetPlanarVelocity(
@@ -1219,6 +1224,16 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             chargeEffectParticleSystems =
                 chargeEffectInstance.GetComponentsInChildren<ParticleSystem>(true);
 
+            // 再利用時に反転状態が累積しないよう、初回生成時の描画設定を保存する。
+            chargeEffectRenderers =
+                chargeEffectInstance.GetComponentsInChildren<ParticleSystemRenderer>(true);
+            chargeEffectOriginalFlipX = new float[chargeEffectRenderers.Length];
+
+            for (int i = 0; i < chargeEffectRenderers.Length; i++)
+            {
+                chargeEffectOriginalFlipX[i] = chargeEffectRenderers[i].flip.x;
+            }
+
             foreach (ParticleSystem particleSystem in chargeEffectParticleSystems)
             {
                 ParticleSystem.MainModule main = particleSystem.main;
@@ -1228,6 +1243,12 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             }
         }
 
+        // ほぼ垂直な突進では、予備動作開始時の左右方向を初期基準にする。
+        bool flipHorizontally = Mathf.Abs(currentAttackDirection.x) > DIRECTION_EPSILON
+            ? currentAttackDirection.x > 0f
+            : initialAttackDirectionSign > 0f;
+
+        ApplyChargeEffectFacing(flipHorizontally);
         chargeEffectInstance.SetActive(true);
 
         // 毎回先頭から再生。親と子の両方がParticleSystemでも重複再生しない。
@@ -1240,6 +1261,44 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
             particleSystem.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             particleSystem.Play(false);
+        }
+    }
+
+    private void UpdateChargeEffectFacing()
+    {
+        if (chargeEffectInstance == null || !chargeEffectInstance.activeSelf ||
+            Mathf.Abs(currentAttackDirection.x) <= DIRECTION_EPSILON)
+        {
+            return;
+        }
+
+        // ホーミング中に左右方向が変わったときだけ描画を更新する。
+        // ほぼ垂直な間は直前の向きを維持し、左右の判定が不安定になるのを防ぐ。
+        bool flipHorizontally = currentAttackDirection.x > 0f;
+        if (flipHorizontally != isChargeEffectFlippedHorizontally)
+        {
+            ApplyChargeEffectFacing(flipHorizontally);
+        }
+    }
+
+    private void ApplyChargeEffectFacing(bool flipHorizontally)
+    {
+        isChargeEffectFlippedHorizontally = flipHorizontally;
+
+        // ChargeEnemyと同じく左突進時をPrefab本来の描画方向とする。
+        // Billboardは親Transformの回転だけでは左右反転しない場合がある。
+        for (int i = 0; i < chargeEffectRenderers.Length; i++)
+        {
+            ParticleSystemRenderer particleRenderer = chargeEffectRenderers[i];
+            if (particleRenderer == null)
+            {
+                continue;
+            }
+
+            Vector3 flip = particleRenderer.flip;
+            float originalFlipX = chargeEffectOriginalFlipX[i];
+            flip.x = flipHorizontally ? 1f - originalFlipX : originalFlipX;
+            particleRenderer.flip = flip;
         }
     }
 

@@ -91,6 +91,8 @@ public sealed class ChargeEnemyAttackStrategy :
 
     private GameObject chargeEffectInstance;
     private ParticleSystem[] chargeEffectParticleSystems;
+    private ParticleSystemRenderer[] chargeEffectRenderers;
+    private float[] chargeEffectOriginalFlipX;
 
     private ChargeEnemyData enemyData;
 
@@ -970,6 +972,16 @@ public sealed class ChargeEnemyAttackStrategy :
             chargeEffectParticleSystems =
                 chargeEffectInstance.GetComponentsInChildren<ParticleSystem>(true);
 
+            // 再利用時に反転状態が累積しないよう、Prefab由来の値を初回生成時に保存する。
+            chargeEffectRenderers =
+                chargeEffectInstance.GetComponentsInChildren<ParticleSystemRenderer>(true);
+            chargeEffectOriginalFlipX = new float[chargeEffectRenderers.Length];
+
+            for (int i = 0; i < chargeEffectRenderers.Length; i++)
+            {
+                chargeEffectOriginalFlipX[i] = chargeEffectRenderers[i].flip.x;
+            }
+
             foreach (ParticleSystem particleSystem in chargeEffectParticleSystems)
             {
                 ParticleSystem.MainModule main = particleSystem.main;
@@ -979,6 +991,7 @@ public sealed class ChargeEnemyAttackStrategy :
             }
         }
 
+        ApplyChargeEffectFacing();
         chargeEffectInstance.SetActive(true);
 
         // 毎回先頭から再生。親と子の両方がParticleSystemでも重複再生しない。
@@ -991,6 +1004,27 @@ public sealed class ChargeEnemyAttackStrategy :
 
             particleSystem.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             particleSystem.Play(false);
+        }
+    }
+
+    private void ApplyChargeEffectFacing()
+    {
+        // 左突進時のPrefabの見た目を基準とする。
+        // Billboardは親Transformの回転だけでは描画が反転しないため、右突進時のみ反転する。
+        bool flipHorizontally = attackDirectionSign > 0f;
+
+        for (int i = 0; i < chargeEffectRenderers.Length; i++)
+        {
+            ParticleSystemRenderer particleRenderer = chargeEffectRenderers[i];
+            if (particleRenderer == null)
+            {
+                continue;
+            }
+
+            Vector3 flip = particleRenderer.flip;
+            float originalFlipX = chargeEffectOriginalFlipX[i];
+            flip.x = flipHorizontally ? 1f - originalFlipX : originalFlipX;
+            particleRenderer.flip = flip;
         }
     }
 

@@ -1237,6 +1237,10 @@ PrefabInstance:
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 6041071128832090961, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: particlePrefab
+      value: 
+      objectReference: {fileID: -2520773410530230918, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
+    - target: {fileID: 6041071128832090961, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: strongParticlePrefab
       value: 
       objectReference: {fileID: 4690903648555471484, guid: 958dbcb1bb17fd545b1a02324b8da2b2, type: 3}
@@ -1484,6 +1488,14 @@ PrefabInstance:
       propertyPath: m_Layer
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: settings
+      value: 
+      objectReference: {fileID: 11400000, guid: 0e61af71c1c39184a89505596bc5858d, type: 2}
+    - target: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: 'extraSubjects.Array.data[0]'
+      value: 
+      objectReference: {fileID: 1062210464413051585, guid: 2dc259b4466e17244b429253aca00430, type: 3}
     - target: {fileID: 8401115230034182340, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_IsActive
       value: 1
@@ -1688,7 +1700,10 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 8800514902829550360, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       insertIndex: 5
       addedObject: {fileID: 650610635}
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 6264662972476801723, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1173848356}
   m_SourcePrefab: {fileID: 100100000, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
 --- !u!1 &229264851
 GameObject:
@@ -1919,6 +1934,14 @@ PrefabInstance:
       propertyPath: managedReferences[2559746817728970823].chargeDistance
       value: 100
       objectReference: {fileID: 0}
+    - target: {fileID: 480292550696096733, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      propertyPath: managedReferences[2559746817728970823].chargeEffectOrigin
+      value: 
+      objectReference: {fileID: 1325140396}
+    - target: {fileID: 480292550696096733, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      propertyPath: managedReferences[2559746817728970823].chargeEffectPrefab
+      value: 
+      objectReference: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
     - target: {fileID: 1201732162666431136, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_Size.x
       value: 0.009556872
@@ -1949,15 +1972,15 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalScale.x
-      value: 2.7105803
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalScale.y
-      value: 2.7105803
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalScale.z
-      value: 2.7105803
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalPosition.x
@@ -2090,6 +2113,9 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1325140396}
     - targetCorrespondingSourceObject: {fileID: 6351129882097626863, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       insertIndex: -1
       addedObject: {fileID: 249393077}
@@ -2666,6 +2692,8 @@ MonoBehaviour:
   jumpState: 
   doubleJumpState: Base Layer.DoubleJump
   wallJumpState: Base Layer.WallJump
+  enemyDiggingJumpState: 
+  enemyReboundState: 
 --- !u!54 &583300428
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -3267,6 +3295,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 969076da905973542bc06576710bfcb5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyHealth
+--- !u!4 &895239216 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+  m_PrefabInstance: {fileID: 415796881}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &1129475127
 GameObject:
   m_ObjectHideFlags: 0
@@ -3376,6 +3409,31 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 3f4bdf2943fceee45b69c2567c21394d, type: 3}
   m_PrefabInstance: {fileID: 432582688}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1173848353 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 6264662972476801723, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 169322074}
+  m_PrefabAsset: {fileID: 0}
+--- !u!65 &1173848354 stripped
+BoxCollider:
+  m_CorrespondingSourceObject: {fileID: 5710632816284679427, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 169322074}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1173848356
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1173848353}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bac3b482e7e84c22abca7e9dc098ef01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactArea
+  area: {fileID: 1173848354}
+  display: {fileID: 1774401323}
+  requiredKills: 0
 --- !u!1001 &1311341625
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -3437,6 +3495,37 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+--- !u!1 &1325140395
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1325140396}
+  m_Layer: 6
+  m_Name: EffectRoot
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1325140396
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1325140395}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.75, z: 0.7}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 895239216}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1354054290 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 5062219843819273119, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
@@ -3510,7 +3599,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawRotation
   accelerationParameter: {fileID: 0}
-  diggingDecelerationTime: 0.3
 --- !u!114 &1450766279
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3616,16 +3704,21 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 385f652c3658c254baf718c254e02400, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawAttack
-  enemyDiggingShakeAmplitude: 0.025
-  enemyDiggingShakeFrequency: 20
+  attackParameter: {fileID: 0}
   hitBox: {fileID: 1474968308}
-  slashKnockbackPriorityDuration: 0.15
+  weakFinisherHitBox: {fileID: 0}
   damagePopupPresenter: {fileID: 0}
   hitParticle: {fileID: 6176228616533195752, guid: 8b653b8ed8f598c42baa0eca3fd64bea, type: 3}
   cameraShake: {fileID: 0}
-  duration: 0.05
   hitStopSystem: {fileID: 630910035}
   damageBonusAccelerator: {fileID: 0}
+  numericSettingsMigrationAssetGuid: 
+  enemyDiggingShakeAmplitude: 0.025
+  enemyDiggingShakeFrequency: 20
+  slashKnockbackPriorityDuration: 0.15
+  duration: 0.05
+  weakDiggingAcceleratorGain: 1
+  weakFinisherAcceleratorGain: 5
 --- !u!1001 &1480603973
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -3982,6 +4075,17 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1774401323 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 8366517047050216024, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+  m_PrefabInstance: {fileID: 169322074}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d98f721eada442bdb5b597fea240150c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LastEnemyImpactDisplay
 --- !u!4 &1785311557 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5465940246521907071, guid: ddda4c46dbab8e345a5205f32a5617ca, type: 3}

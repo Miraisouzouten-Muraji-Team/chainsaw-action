@@ -53,7 +53,8 @@ public class TestAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
         if (actualDamage > 0 && data.showDamagePopup && damagePopupPresenter != null)
         {
             Vector3 point = damagePopupPoint != null ? damagePopupPoint.position : transform.position;
-            damagePopupPresenter.Show(point, actualDamage, data);
+            // 撃破時も、残りHPで切り詰める前の攻撃ダメージを表示する。
+            damagePopupPresenter.Show(point, lastDamage, data);
         }
 
         Debug.Log(

@@ -1035,8 +1035,9 @@ public class ChainsawAttack : MonoBehaviour
             return false;
         }
 
+        // 撃破時も攻撃のダメージを表示するため、倍率反映済みの値を送信前に保存する。
+        int popupDamage = attackData.damage;
         // HP変更通知を受信中だけ読み、無効な命中や0ダメージでは数字を出さない。
-        // 死亡演出で敵がその場で破棄されても、通知された実ダメージを保持する。
         int actualDamage = 0;
         // 敵HPの減少だけを集計し、回復通知をダメージへ加算しない。
         void RecordDamage(int previousHealth, int currentHealth)
@@ -1062,7 +1063,7 @@ public class ChainsawAttack : MonoBehaviour
         lastHitDealtDamage = actualDamage > 0;
         // 表示の有無で攻撃の成功や消費量を変えない。
         if (actualDamage > 0 && damagePopupPresenter != null)
-            damagePopupPresenter.Show(point, actualDamage, attackData);
+            damagePopupPresenter.Show(point, popupDamage, attackData);
         return true;
     }
     // 武器が無効になった場合は攻撃と震えを終了し、一時的な接触無視を解除する。

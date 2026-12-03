@@ -3039,8 +3039,12 @@ PrefabInstance:
     m_TransformParent: {fileID: 1488398369}
     m_Modifications:
     - target: {fileID: 2363111312679742826, guid: 54aac4348bfbca046a9821baf8c6527b, type: 3}
+      propertyPath: transitionType
+      value: 3
+      objectReference: {fileID: 0}
+    - target: {fileID: 2363111312679742826, guid: 54aac4348bfbca046a9821baf8c6527b, type: 3}
       propertyPath: targetSceneName
-      value: Stage1Area1
+      value: StoryScene
       objectReference: {fileID: 0}
     - target: {fileID: 2363111312679742826, guid: 54aac4348bfbca046a9821baf8c6527b, type: 3}
       propertyPath: transitionManager

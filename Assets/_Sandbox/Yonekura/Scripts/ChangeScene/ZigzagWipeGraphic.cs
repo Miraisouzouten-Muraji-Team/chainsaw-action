@@ -1,18 +1,28 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-// 斜めの帯4本で画面を閉じ、同じ方向に開く
+/// <summary>
+/// 4本の斜めの帯を使用して、画面を閉じたり開いたりするジグザグワイプを描画する。
+/// </summary>
 public class ZigzagWipeGraphic : Graphic
 {
     private readonly float[] progress = new float[4];
 
-    // 帯の移動進行度を取得
+    /// <summary>
+    /// 指定した帯の移動進行度を取得する。
+    /// </summary>
+    /// <param name="index">取得する帯の番号（0～3）。</param>
+    /// <returns>指定した帯の移動進行度。</returns>
     public float GetBarProgress(int index)
     {
         return progress[index];
     }
 
-    // 帯の移動進行度を設定
+    /// <summary>
+    /// 指定した帯の移動進行度を設定する。
+    /// </summary>
+    /// <param name="index">設定する帯の番号（0～3）。</param>
+    /// <param name="value">設定する移動進行度（0～2）。</param>
     public void SetBarProgress(int index, float value)
     {
         if (index < 0 || index >= progress.Length)
@@ -24,7 +34,10 @@ public class ZigzagWipeGraphic : Graphic
         SetVerticesDirty();
     }
 
-    // すべての帯を同じ進行度にする
+    /// <summary>
+    /// すべての帯の移動進行度を同じ値に設定する。
+    /// </summary>
+    /// <param name="value">設定する移動進行度（0～2）。</param>
     public void SetAllProgress(float value)
     {
         for (int i = 0; i < progress.Length; i++)
@@ -35,12 +48,18 @@ public class ZigzagWipeGraphic : Graphic
         SetVerticesDirty();
     }
 
-    // 全帯を画面外の初期位置に戻す
+    /// <summary>
+    /// すべての帯を画面外の初期位置に戻す。
+    /// </summary>
     public void ResetProgress()
     {
         SetAllProgress(0f);
     }
 
+    /// <summary>
+    /// 移動進行度に応じて、ジグザグワイプのメッシュを生成する。
+    /// </summary>
+    /// <param name="vh">頂点と三角形を管理するVertexHelper。</param>
     protected override void OnPopulateMesh(VertexHelper vh)
     {
         vh.Clear();
@@ -55,6 +74,7 @@ public class ZigzagWipeGraphic : Graphic
 
         // 画面全体を覆える長さと太さ
         float barLength = diagonal * 3f;
+
         // 帯を太くして、隣同士が確実に重なるようにする
         float barThickness = diagonal * 0.5f;
 

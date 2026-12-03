@@ -21,16 +21,17 @@ public class MenuButtonEffect : MonoBehaviour
     private Tween alphaTween;
 
     [Header("拡大・縮小設定")]
-    [SerializeField, Tooltip("選択時の拡大倍率")]
-    private float selectedScale = 1.1f;
+    [Tooltip("選択時の拡大倍率")]
+    [SerializeField] private float selectedScale = 1.1f;
 
-    [SerializeField, Tooltip("選択時の拡大時間")]
-    private float selectDuration = 0.2f;
+    [Tooltip("選択時の拡大時間")]
+    [SerializeField] private float selectDuration = 0.2f;
 
-    [SerializeField, Tooltip("選択解除時の縮小時間")]
-    private float deselectDuration = 0.15f;
+    [Tooltip("選択解除時の縮小時間")]
+    [SerializeField] private float deselectDuration = 0.15f;
 
-    [SerializeField, Tooltip("拡大・縮小の速度変化")]
+    [Tooltip("拡大・縮小の速度変化")]
+    [SerializeField]
     private AnimationCurve scaleCurve = new AnimationCurve(
         new Keyframe(0f, 0f, 3f, 3f),
         new Keyframe(0.8f, 0.96f, 0.2f, 0.2f),
@@ -39,17 +40,14 @@ public class MenuButtonEffect : MonoBehaviour
 
     [Header("テキスト透明度設定")]
     [Tooltip("非選択時の透明度")]
-    [SerializeField]
-    private float normalTextAlpha = 0.5f;
+    [SerializeField] private float normalTextAlpha = 0.5f;
 
-    [SerializeField]
     [Tooltip("選択時の透明度")]
-    private float selectedTextAlpha = 1.0f;
+    [SerializeField] private float selectedTextAlpha = 1.0f;
 
     [Header("選択マーク")]
-    [Tooltip("選択時のマークを設定してください。")]
-    [SerializeField]
-    private GameObject selectMark;
+    [Tooltip("マークオブジェクトを設定してください。")]
+    [SerializeField] private GameObject selectMark;
 
     // 初期設定
     private void Start()

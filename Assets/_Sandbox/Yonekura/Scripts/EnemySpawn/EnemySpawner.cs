@@ -3,11 +3,10 @@ using System.Collections.Generic;
 using UnityEngine;
 using Cysharp.Threading.Tasks;
 
-[Serializable]
 /// <summary>
-/// 敵の生成位置や生成数、生成間隔を管理し、
-/// 敵ごとの出現演出を制御する。
+/// 敵ごとの生成位置や配置方法、出現演出を管理する。
 /// </summary>
+[Serializable]
 public class EnemySpawnEntry
 {
     /// <summary>
@@ -20,7 +19,7 @@ public class EnemySpawnEntry
     }
 
     /// <summary>
-    /// エネミーごとの出現演出
+    /// 敵ごとの出現演出
     /// <summary>
     public enum AppearanceType
     {
@@ -29,37 +28,35 @@ public class EnemySpawnEntry
     }
 
     [Header("敵の設定")]
-    [Tooltip("この枠で生成する敵のPrefab")]
+    [Tooltip("この枠で生成する敵のPrefabを設定してください。")]
     public GameObject enemyPrefab;
 
-    [Tooltip("このエネミーに適用する出現演出")]
+    [Tooltip("このエネミーに適用する出現演出を設定してください。")]
     public AppearanceType appearanceType = AppearanceType.Dissolve;
 
     [Header("配置設定")]
-    [Tooltip("簡易配置または詳細配置")]
+    [Tooltip("簡易配置または詳細配置を選択してください。")]
     public PlacementMode placementMode = PlacementMode.Simple;
 
-    [Tooltip("スポナー位置からのX・Y方向のずれ")]
+    [Tooltip("スポナー位置からのX・Y方向のずれを設定してください。")]
     public Vector2 offset = Vector2.zero;
 
-    [Tooltip("詳細配置で使用するスポーンポイント")]
+    [Tooltip("詳細配置で使用するスポーンポイントを設定してください。")]
     public Transform spawnPoint;
 }
 
 /// <summary>
-/// 敵の生成と出現演出の開始を管理する
+/// 敵の生成位置や生成数、生成間隔を管理し、敵の生成と出現演出を制御する。
 /// <summary>
 public class EnemySpawner : MonoBehaviour
 {
     [Header("ディゾルブ設定")]
     [Tooltip("エネミーの出現時に使用するディゾルブ用マテリアル")]
-    [SerializeField]
-    private Material dissolveMaterial;
+    [SerializeField] private Material dissolveMaterial;
 
     [Header("スポーン設定")]
     [Tooltip("生成するエネミーの数")]
-    [SerializeField, Min(1)]
-    private int enemyCount = 1;
+    [SerializeField, Min(1)] private int enemyCount = 1;
 
     [Tooltip("生成する敵を1体ずつ登録")]
     [SerializeField]
@@ -68,16 +65,13 @@ public class EnemySpawner : MonoBehaviour
 
     [Header("時間差スポーン")]
     [Tooltip("ONにすると、敵を1体ずつ時間差で生成する")]
-    [SerializeField]
-    private bool useSpawnDelay = false;
+    [SerializeField] private bool useSpawnDelay = false;
 
     [Tooltip("敵を1体生成してから次の敵を生成するまでの秒数")]
-    [SerializeField, Min(0f)]
-    private float spawnInterval = 0.5f;
+    [SerializeField, Min(0f)] private float spawnInterval = 0.5f;
 
     [Tooltip("敵が完成するまでの時間")]
-    [SerializeField, Min(0f)]
-    private float appearanceDuration = 1.0f;
+    [SerializeField, Min(0f)] private float appearanceDuration = 1.0f;
 
     // 同じスポナーからの重複生成を防ぐ
     private bool hasSpawned;

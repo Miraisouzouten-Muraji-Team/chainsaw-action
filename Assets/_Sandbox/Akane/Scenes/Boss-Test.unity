@@ -109256,12 +109256,49 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 648232727441175355, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_WarningMessage
-      value: "\nBinding warning: Some generic clip(s) animate transforms that are
-        already bound by a Humanoid avatar. These transforms can only be changed
-        by Humanoid clips.\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tTransform 'Hips'\n\tFrom
-        animation clip 'Take 001'\n\tFrom animation clip 'Take 001'"
+      value: 
       objectReference: {fileID: 0}
     - target: {fileID: 886198957814914837, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1715303346374780275, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 433.5904
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 433.5904
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalScale.z
+      value: 433.5904
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 0.17364825
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0.9848078
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1934993257521125945, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 160
+      objectReference: {fileID: 0}
+    - target: {fileID: 2906110890653885105, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_IsActive
       value: 1
       objectReference: {fileID: 0}
@@ -109317,6 +109354,10 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 5383354769391764465, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_ConstrainProportionsScale
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 6782087816728029505, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalRotation.w
       value: 1
@@ -109332,6 +109373,14 @@ PrefabInstance:
     - target: {fileID: 7515041312882503335, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.x
       value: -4.03
+      objectReference: {fileID: 0}
+    - target: {fileID: 7895523827098944092, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8324299526982756121, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_Enabled
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 8411000464735059551, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_Name

@@ -243,12 +243,13 @@ MonoBehaviour:
         - {fileID: 11400000, guid: e2dc96d5bbd2d8746a2fe4f25ccf2bae, type: 2}
         - {fileID: 11400000, guid: 61602f79a95b44545aeaaa498e3d0c4b, type: 2}
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
+        useExistingModelsForNormalDeath: 0
+        existingNormalDeathModels: []
         additionalDeathPieces: []
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
         - {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
-        enableMeshCutDiagnosticLogs: 0
         enableTrajectoryCoordinateValidation: 0
         drawReconstructedTrajectory: 0
         reconstructedTrajectoryDrawDuration: 10
@@ -260,7 +261,9 @@ MonoBehaviour:
         patrolPointB: {fileID: 8280571241187262243}
     - rid: 2559746894314340429
       type: {class: OldDroneEnemyAttackStrategy, ns: , asm: Assembly-CSharp}
-      data: 
+      data:
+        chargeEffectPrefab: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
+        chargeEffectOrigin: {fileID: 1040800081416682372}
     - rid: 2559746894314340430
       type: {class: StandardEnemyAlertStrategy, ns: , asm: Assembly-CSharp}
       data:
@@ -296,6 +299,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.2
   preGeneratedPieceCount: 0
   keepCutSidesAsSinglePieces: 0
@@ -304,6 +314,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.2
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
+  skinnedConnectivityAsset: {fileID: 0}
+  skinnedConnectivitySource: {fileID: 0}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &1884898946840475389
@@ -418,12 +433,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ecfa225638ba7754481e634c345171a6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
-  burstOrigin: {fileID: 8714056321515148613}
-  upperBurstForce: 8
-  upperTorqueStrength: 0.3
-  lowerBurstForce: 10
-  lowerDownwardBias: 1
-  directionSpread: 10
+  burstSpeed: 8
 --- !u!114 &7995974081439090800
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -438,6 +448,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 0}
   targetMeshFilter: {fileID: 9141602656570420839}
+  secondaryTargetMeshFilter: {fileID: 0}
+  primaryPieceCount: 0
+  secondaryPieceCount: 4
   cutSurfaceMaterial: {fileID: 2100000, guid: efba80df10aeb624e82f4d1d32902613, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
@@ -449,9 +462,22 @@ MonoBehaviour:
   - {fileID: 4300000, guid: 8ec37a23413de9443858a505210d4bb3, type: 2}
   - {fileID: 4300000, guid: c6b2914bcb93f164f92202c101738a98, type: 2}
   - {fileID: 4300000, guid: 27d435b6af49e71409d617aac315fcf0, type: 2}
+  bakedSkinnedSourceScale: {x: 0, y: 0, z: 0}
+  bakedSourceCount: 0
+  bakedPrimarySourceMesh: {fileID: 0}
+  bakedSecondarySourceMesh: {fileID: 0}
+  bakedPrimaryPieceCount: 0
+  bakedSecondaryPieceCount: 0
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!1 &6137697147329595320
 GameObject:
   m_ObjectHideFlags: 0
@@ -482,7 +508,39 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 5292473638546219458}
+  - {fileID: 1040800081416682372}
   m_Father: {fileID: 7693575932677042664}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &7012529387022130645
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1040800081416682372}
+  m_Layer: 6
+  m_Name: EffectRoot
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1040800081416682372
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7012529387022130645}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0.8}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2952497546087976549}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &5690330868478363177
 PrefabInstance:

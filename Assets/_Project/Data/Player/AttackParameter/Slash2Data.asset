@@ -17,7 +17,7 @@ MonoBehaviour:
   acceleratorDamageBonusThresholdPercent: 80
   acceleratorDamageBonusPercent: 200
   attackVector: {x: 3, y: 8}
-  attackMoveRange: 1.5
+  attackMoveRange: 0.5
   attackMoveDuration: 0.15
   cameraShack: 0.3
   hitStopTime: 0.2

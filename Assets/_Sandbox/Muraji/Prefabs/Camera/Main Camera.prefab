@@ -169,6 +169,7 @@ MonoBehaviour:
   cameraData: {fileID: 11400000, guid: 74c3f388950de894ea1ab89a13e9339f, type: 2}
   playerController: {fileID: 2297365986704426365, guid: 5e486360759a8f349a0deef4b73daadd, type: 3}
   chainsawDigging: {fileID: 6732003626081136930, guid: 5e486360759a8f349a0deef4b73daadd, type: 3}
+  chainsawAccelerator: {fileID: 0}
   cameraAreas:
   - {fileID: 0}
   - {fileID: 0}
@@ -199,7 +200,7 @@ MonoBehaviour:
   _compositeMaterial: {fileID: 2100000, guid: 829d71493aac12f46af0c5361e92fca5, type: 2}
   _retroPixelMaterial: {fileID: 2100000, guid: e7a203898512cc244a3ef3404d8c5be2, type: 2}
   _volumetricFogMaterial: {fileID: 2100000, guid: f5fae617f0634ee4d8f7e660620b1a32, type: 2}
-  _nearResolution: {x: 640, y: 360}
+  _nearResolution: {x: 426, y: 240}
   _middleResolution: {x: 320, y: 180}
   _farResolution: {x: 160, y: 90}
   _normalRendererIndex: 0

@@ -219,7 +219,6 @@ MonoBehaviour:
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
         - {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
-        enableMeshCutDiagnosticLogs: 0
         enableTrajectoryCoordinateValidation: 0
         drawReconstructedTrajectory: 0
         reconstructedTrajectoryDrawDuration: 10
@@ -245,8 +244,11 @@ MonoBehaviour:
         attackToPreparationBlendDuration: 0.15
         preparationToAttackBlendDuration: 0.1
         chargeDistance: 5
+        chargeDecelerationDistance: 3
         hasChargeDistanceBeenInitialized: 1
         collisionEffectPrefab: {fileID: 0}
+        chargeEffectPrefab: {fileID: 0}
+        chargeEffectOrigin: {fileID: 0}
 --- !u!114 &4679851848841308727
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -277,6 +279,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.2
   preGeneratedPieceCount: 2
   keepCutSidesAsSinglePieces: 0
@@ -285,8 +294,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.4
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
   skinnedConnectivityAsset: {fileID: 4900000, guid: 4c8b19edd84f4f46a51f3992b9b121e5, type: 3}
   skinnedConnectivitySource: {fileID: 3418341358127110565, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 0
 --- !u!114 &1733720320225840598
@@ -397,6 +409,13 @@ MonoBehaviour:
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!114 &4435205662285071390
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -432,7 +451,7 @@ CapsuleCollider:
   m_Radius: 0.5
   m_Height: 1.8
   m_Direction: 1
-  m_Center: {x: 0, y: 0.85, z: 0.03}
+  m_Center: {x: 0, y: 0.95, z: 0.03}
 --- !u!114 &3509794673822183511
 MonoBehaviour:
   m_ObjectHideFlags: 0

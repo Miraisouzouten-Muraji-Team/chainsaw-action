@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -126,16 +126,16 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private int cutDirectionSampleCount = 4;
 
-    [Tooltip("EnemyMeshCutterが付いているEnemy本体のローカル空間で、最終的な切断境界を許可する範囲の軸。Yなら上下分割位置、Xなら左右分割位置の制御に使う。")]
+    [Tooltip("EnemyMeshCutterが付いているEnemy本体のローカル空間で、実際の切断境界全体を収める範囲の軸。範囲外ではPlaneの位置・傾きを補正する。Yなら上下分割位置、Xなら左右分割位置の制御に使う。")]
     [SerializeField]
     private MeshCutRangeAxis cutRangeAxis = MeshCutRangeAxis.Y;
 
-    [Tooltip("Cut Range Axis方向のMesh Boundsに対して、最終的な切断境界を許可する範囲の下限。0がBounds最小、1がBounds最大。")]
+    [Tooltip("Cut Range Axis方向のMesh Boundsに対して、実際の切断境界全体を収める範囲の下限。0がBounds最小、1がBounds最大。")]
     [Range(0.0f, 1.0f)]
     [SerializeField]
     private float cutRangeMinimumNormalized = 0.2f;
 
-    [Tooltip("Cut Range Axis方向のMesh Boundsに対して、最終的な切断境界を許可する範囲の上限。0がBounds最小、1がBounds最大。")]
+    [Tooltip("Cut Range Axis方向のMesh Boundsに対して、実際の切断境界全体を収める範囲の上限。0がBounds最小、1がBounds最大。")]
     [Range(0.0f, 1.0f)]
     [SerializeField]
     private float cutRangeMaximumNormalized = 0.8f;
@@ -169,7 +169,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     [Header("Scene表示")]
 
-    [Tooltip("選択中のEnemyに、最終的な切断境界を許可するCut Rangeを赤く表示する。")]
+    [Tooltip("選択中のEnemyに、実際の切断境界全体を収めるCut Rangeを赤く表示する。")]
     [SerializeField]
     private bool showCutRangeGizmo = false;
 

@@ -803,10 +803,11 @@ public sealed partial class ChainsawMeshCutProcessor
         // Plane候補ごとにListを生成せず、軌跡候補とFallback候補で同じ領域を再利用する。
         var intersectionPointBuffer =
             new List<Vector3>(3);
+        var testedPlanes = new List<Plane>(sampleCount * 3 + 11);
 
         // 軌跡末尾の候補よりも1サンプル前の候補で分割に成功した計測結果を踏まえ、
         // 最初の2候補の評価順だけを入れ替える。末尾の候補も予備として残し、全候補を探索可能にする。
-        // Cut Rangeは最終的な切断境界のハード制約なので、範囲外までMeshを横切るPlaneは採用しない。
+        // 軌跡Planeの実切断境界を先に検証し、範囲外などで成立しない場合は位置・傾きを補正する。
         for (int candidateIndex = 0;
              candidateIndex < sampleCount - 1;
              candidateIndex++)
@@ -857,100 +858,145 @@ public sealed partial class ChainsawMeshCutProcessor
                 planeNormal,
                 correctedPlanePoint);
 
-            if (!TryValidateCutPlaneWithinRange(
-                    sourceVertices,
-                    sourceTrianglesBySubMesh,
-                    sourceVertexPlaneDistances,
-                    sourceVertexPlaneDistanceGenerations,
-                    ref planeDistanceGeneration,
-                    triangleClassificationsBySubMesh,
-                    bvh,
-                    activeBvhBounds,
-                    candidatePlane,
-                    sourceToCutRangeSpace,
-                    cutRangeAxis,
-                    cutRangeMinimum,
-                    cutRangeMaximum,
-                    geometryEpsilon,
-                    cutRangeGeometryEpsilon,
-                    intersectionPointBuffer,
-                    enableDiagnostics,
-                    cutRequestId,
-                    ref planeDistanceCacheCandidateCount,
-                    ref planeDistanceCacheRequestCount,
-                    ref planeDistanceCalculationCount,
-                    ref planeDistanceCacheHitCount,
-                    out float intersectionMinimum,
-                    out float intersectionMaximum,
-                    out int intersectionSegmentCount,
-                    out bool hasPlaneTouchingEdges,
-                    out candidateFailureReason))
-            {
-                lastTrajectoryCandidateFailure =
-                    candidateFailureReason;
-                continue;
-            }
+            float intersectionMinimum = 0.0f;
+            float intersectionMaximum = 0.0f;
+            int intersectionSegmentCount = 0;
+            bool hasPlaneTouchingEdges = false;
 
-            // 次の候補を検証する前に、このPlaneに対応する距離・分類バッファで分割を試す。
-            string splitFailure = trySplitCandidate(candidatePlane, hasPlaneTouchingEdges);
-            if (enableDiagnostics)
+            // 範囲検証だけでなく断面生成が失敗した場合にも、元の軌跡に近い補正Planeを試す。
+            // 全Piece生成は既存の断面先行経路に任せ、失敗PlaneのMesh構築を繰り返さない。
+            for (int validationAttempt = 0; validationAttempt < 2; validationAttempt++)
             {
-                LogSplitAttemptDiagnostic(
-                    cutRequestId,
-                    ++splitAttemptCount,
-                    "Trajectory",
-                    candidateIndex,
-                    sampleCount,
-                    startIndex,
-                    endIndex,
-                    candidatePlane,
-                    correctedPlanePoint,
-                    originalPointInCutRangeSpace,
-                    correctedPointInCutRangeSpace,
-                    cutRangeAxis,
-                    cutRangeMinimum,
-                    cutRangeMaximum,
-                    intersectionMinimum,
-                    intersectionMaximum,
-                    intersectionSegmentCount,
-                    hasPlaneTouchingEdges,
-                    splitFailure);
-            }
+                if (validationAttempt == 1)
+                {
+                    if (!TryCorrectPlaneToCutRange(
+                            planeNormal,
+                            originalPointInCutRangeSpace,
+                            sourceToCutRangeSpace,
+                            cutRangeAxis,
+                            cutRangeSpaceBounds,
+                            cutRangeMinimum,
+                            cutRangeMaximum,
+                            cutRangeGeometryEpsilon,
+                            out Plane rangeCorrectedPlane,
+                            out Vector3 rangeCorrectedPoint,
+                            out Vector3 rangeCorrectedPointInRangeSpace))
+                    {
+                        break;
+                    }
 
-            if (splitFailure != null)
-            {
-                lastTrajectorySplitFailure = splitFailure;
-                continue;
-            }
+                    if (rangeCorrectedPlane.normal.Equals(candidatePlane.normal) &&
+                        rangeCorrectedPlane.distance == candidatePlane.distance)
+                    {
+                        break;
+                    }
 
-            if (enableDiagnostics)
-            {
-                LogCutRangePlaneSelectionDiagnostic(
-                    "Trajectory",
-                    cutRangeAxis,
-                    cutRangeSpaceBounds,
-                    cutRangeMinimumNormalized,
-                    cutRangeMaximumNormalized,
-                    cutRangeMinimum,
-                    cutRangeMaximum,
-                    startIndex,
-                    endIndex,
-                    originalPointInCutRangeSpace,
-                    correctedPointInCutRangeSpace,
-                    intersectionMinimum,
-                    intersectionMaximum,
-                    intersectionSegmentCount,
-                    cutRangeGeometryEpsilon);
-            }
+                    candidatePlane = rangeCorrectedPlane;
+                    correctedPlanePoint = rangeCorrectedPoint;
+                    correctedPointInCutRangeSpace = rangeCorrectedPointInRangeSpace;
+                }
 
-            failureReason = null;
-            return true;
+                if (!RegisterNewPlane(testedPlanes, candidatePlane))
+                {
+                    continue;
+                }
+
+                if (!TryValidateCutPlaneWithinRange(
+                        sourceVertices,
+                        sourceTrianglesBySubMesh,
+                        sourceVertexPlaneDistances,
+                        sourceVertexPlaneDistanceGenerations,
+                        ref planeDistanceGeneration,
+                        triangleClassificationsBySubMesh,
+                        bvh,
+                        activeBvhBounds,
+                        candidatePlane,
+                        sourceToCutRangeSpace,
+                        cutRangeAxis,
+                        cutRangeMinimum,
+                        cutRangeMaximum,
+                        geometryEpsilon,
+                        cutRangeGeometryEpsilon,
+                        intersectionPointBuffer,
+                        enableDiagnostics,
+                        cutRequestId,
+                        ref planeDistanceCacheCandidateCount,
+                        ref planeDistanceCacheRequestCount,
+                        ref planeDistanceCalculationCount,
+                        ref planeDistanceCacheHitCount,
+                        out intersectionMinimum,
+                        out intersectionMaximum,
+                        out intersectionSegmentCount,
+                        out hasPlaneTouchingEdges,
+                        out candidateFailureReason))
+                {
+                    lastTrajectoryCandidateFailure = candidateFailureReason;
+                    continue;
+                }
+
+                string selectionMode = validationAttempt == 1 ? "TrajectoryRangeCorrected" : "Trajectory";
+
+                // 次の候補を検証する前に、このPlaneに対応する距離・分類バッファで分割を試す。
+                string splitFailure = trySplitCandidate(candidatePlane, hasPlaneTouchingEdges);
+                if (enableDiagnostics)
+                {
+                    LogSplitAttemptDiagnostic(
+                        cutRequestId,
+                        ++splitAttemptCount,
+                        selectionMode,
+                        candidateIndex,
+                        sampleCount,
+                        startIndex,
+                        endIndex,
+                        candidatePlane,
+                        correctedPlanePoint,
+                        originalPointInCutRangeSpace,
+                        correctedPointInCutRangeSpace,
+                        cutRangeAxis,
+                        cutRangeMinimum,
+                        cutRangeMaximum,
+                        intersectionMinimum,
+                        intersectionMaximum,
+                        intersectionSegmentCount,
+                        hasPlaneTouchingEdges,
+                        splitFailure);
+                }
+
+                if (splitFailure != null)
+                {
+                    lastTrajectorySplitFailure = splitFailure;
+                    continue;
+                }
+
+                if (enableDiagnostics)
+                {
+                    LogCutRangePlaneSelectionDiagnostic(
+                        selectionMode,
+                        cutRangeAxis,
+                        cutRangeSpaceBounds,
+                        cutRangeMinimumNormalized,
+                        cutRangeMaximumNormalized,
+                        cutRangeMinimum,
+                        cutRangeMaximum,
+                        startIndex,
+                        endIndex,
+                        originalPointInCutRangeSpace,
+                        correctedPointInCutRangeSpace,
+                        intersectionMinimum,
+                        intersectionMaximum,
+                        intersectionSegmentCount,
+                        cutRangeGeometryEpsilon);
+                }
+
+                failureReason = null;
+                return true;
+            }
         }
 
         // 予備検証に通っても、輪郭生成やCapの三角形分割が成立するとは限らない。
-        // 全軌跡候補が失敗した場合に限り、既存のAxis直交Planeへフォールバックする。
+        // 補正済み候補を含め全軌跡候補が失敗した場合に限り、直交・微傾斜の代替Planeへフォールバックする。
         // Cut Rangeの予備検証・最終境界検証は従来どおり必須とする。
-        if (TryCutWithAxisAlignedFallbackPlanes(
+        if (TryCutWithFallbackPlanes(
                 sourceVertices,
                 sourceTrianglesBySubMesh,
                 sourceVertexPlaneDistances,
@@ -971,6 +1017,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 geometryEpsilon,
                 cutRangeGeometryEpsilon,
                 intersectionPointBuffer,
+                testedPlanes,
                 enableDiagnostics,
                 cutRequestId,
                 ref splitAttemptCount,
@@ -985,9 +1032,9 @@ public sealed partial class ChainsawMeshCutProcessor
         }
 
         failureReason =
-            "Bake済み軌跡の候補とAxis直交Planeで分割できませんでした。" +
+            "Bake済み軌跡の候補と有効範囲内の代替Planeで分割できませんでした。" +
             $" 軌跡: {lastTrajectorySplitFailure ?? lastTrajectoryCandidateFailure} / " +
-            $"Axis直交Plane: {failureReason}";
+            $"代替Plane: {failureReason}";
 
         return false;
     }
@@ -1255,6 +1302,115 @@ public sealed partial class ChainsawMeshCutProcessor
         return true;
     }
 
+    /// <summary>
+    /// Mesh Bounds内でのPlaneの交差位置をCut Rangeに収める。
+    /// 軸方向の平行移動で収まる場合は法線を維持し、収まらない場合だけ傾きを抑える。
+    /// </summary>
+    private static bool TryCorrectPlaneToCutRange(
+        Vector3 sourcePlaneNormal,
+        Vector3 planePointInCutRangeSpace,
+        Matrix4x4 sourceToCutRangeSpace,
+        MeshCutRangeAxis cutRangeAxis,
+        Bounds cutRangeSpaceBounds,
+        float cutRangeMinimum,
+        float cutRangeMaximum,
+        float cutRangeGeometryEpsilon,
+        out Plane correctedPlane,
+        out Vector3 correctedPointInSourceSpace,
+        out Vector3 correctedPointInCutRangeSpace)
+    {
+        correctedPlane = default;
+        correctedPointInSourceSpace = default;
+        correctedPointInCutRangeSpace = default;
+
+        Matrix4x4 cutRangeSpaceToSource = sourceToCutRangeSpace.inverse;
+        Vector3 normalInCutRangeSpace =
+            cutRangeSpaceToSource.transpose.MultiplyVector(sourcePlaneNormal);
+
+        if (!IsFinite(normalInCutRangeSpace) ||
+            normalInCutRangeSpace.sqrMagnitude <= MIN_DIRECTION_SQR_MAGNITUDE)
+        {
+            return false;
+        }
+
+        normalInCutRangeSpace.Normalize();
+        Vector3 axisDirection = GetAxisDirection(cutRangeAxis);
+        float axisComponent = Vector3.Dot(normalInCutRangeSpace, axisDirection);
+        float axisSign = axisComponent < 0.0f ? -1.0f : 1.0f;
+        Vector3 tangentNormal = normalInCutRangeSpace - axisDirection * axisComponent;
+        Vector3 extents = cutRangeSpaceBounds.extents;
+
+        float rangeWidth = cutRangeMaximum - cutRangeMinimum;
+        float inset = Mathf.Min(cutRangeGeometryEpsilon * 2.0f, rangeWidth * 0.25f);
+        float safeMinimum = cutRangeMinimum + inset;
+        float safeMaximum = cutRangeMaximum - inset;
+        float safeHalfWidth = (safeMaximum - safeMinimum) * 0.5f;
+        if (safeHalfWidth <= 0.0f)
+        {
+            return false;
+        }
+
+        // Plane式を指定軸について解くと、Bounds内の軸方向の最大変位は
+        // 横方向の法線成分とBounds半径の積和 / 軸方向の法線成分になる。
+        // 実際の輪郭より保守的だが、Triangleを再走査せずに補正量を求められる。
+        float tangentProjectionRadius =
+            Mathf.Abs(tangentNormal.x) * extents.x +
+            Mathf.Abs(tangentNormal.y) * extents.y +
+            Mathf.Abs(tangentNormal.z) * extents.z;
+
+        float axisMagnitude = Mathf.Abs(axisComponent);
+        float requiredAxisMagnitude = tangentProjectionRadius / safeHalfWidth;
+        if (!IsFinite(requiredAxisMagnitude))
+        {
+            return false;
+        }
+
+        // 軸成分を強めると傾きが小さくなる。接線成分の方向と法線の符号は維持する。
+        // ほぼ平行なPlaneも直交方向へ補正できるよう分母に下限を設ける。
+        float correctedAxisMagnitude = Mathf.Max(axisMagnitude,
+            Mathf.Max(requiredAxisMagnitude, 0.0001f));
+        float correctedAxisComponent = axisSign * correctedAxisMagnitude;
+        Vector3 correctedNormalInCutRangeSpace =
+            tangentNormal + axisDirection * correctedAxisComponent;
+
+        float axisRadius = Mathf.Min(
+            tangentProjectionRadius / correctedAxisMagnitude, safeHalfWidth);
+        float centerMinimum = safeMinimum + axisRadius;
+        float centerMaximum = safeMaximum - axisRadius;
+
+        // Bounds中心を通る指定軸の直線上で、元の基準点を通るPlaneの位置を求める。
+        // その位置を切断境界全体が収まる区間に移動して、端だけの分割を防ぐ。
+        Vector3 boundsCenter = cutRangeSpaceBounds.center;
+        float preferredAxisPosition = GetAxisValue(planePointInCutRangeSpace, cutRangeAxis) +
+            Vector3.Dot(tangentNormal, planePointInCutRangeSpace - boundsCenter) /
+            correctedAxisComponent;
+        if (!IsFinite(preferredAxisPosition))
+        {
+            return false;
+        }
+
+        float correctedAxisPosition = centerMinimum <= centerMaximum
+            ? Mathf.Clamp(preferredAxisPosition, centerMinimum, centerMaximum)
+            : safeMinimum + safeHalfWidth;
+
+        correctedPointInCutRangeSpace = boundsCenter;
+        SetAxisValue(ref correctedPointInCutRangeSpace, cutRangeAxis, correctedAxisPosition);
+        correctedPointInSourceSpace = cutRangeSpaceToSource.MultiplyPoint3x4(correctedPointInCutRangeSpace);
+
+        // 非一様Scale・反転を含む場合も、点は逆行列、法線は転置行列でSourceへ戻す。
+        Vector3 correctedNormalInSourceSpace = sourceToCutRangeSpace.transpose.MultiplyVector(
+            correctedNormalInCutRangeSpace.normalized);
+        if (!IsFinite(correctedPointInSourceSpace) ||
+            !IsFinite(correctedNormalInSourceSpace) ||
+            correctedNormalInSourceSpace.sqrMagnitude <= MIN_DIRECTION_SQR_MAGNITUDE)
+        {
+            return false;
+        }
+
+        correctedPlane = new Plane(correctedNormalInSourceSpace, correctedPointInSourceSpace);
+        return IsFinite(correctedPlane.normal) && IsFinite(correctedPlane.distance);
+    }
+
     private static bool TryValidateCutPlaneWithinRange(
         IReadOnlyList<Vector3> sourceVertices,
         IReadOnlyList<List<int>> sourceTrianglesBySubMesh,
@@ -1467,8 +1623,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     continue;
                 }
 
-                if (enableCacheDiagnostics)
-                    intersectionTriangles++;
+                intersectionTriangles++;
                 if (!TryGetTrianglePlaneIntersectionPoints(
                         positionA,
                         positionB,
@@ -1542,6 +1697,15 @@ public sealed partial class ChainsawMeshCutProcessor
         {
             failureReason =
                 "Cut PlaneとMeshから有効な切断境界を取得できませんでした。";
+            return false;
+        }
+
+        // 各交差Triangleから作れる境界線分は最大1本。Plane上の共有辺を
+        // 追加できない候補で3本未満なら、閉じたCDT領域は成立しない。
+        // 短い線分も数えるため、位置Epsilonで統合済みのSegment数では判定しない。
+        if (!hasPlaneTouchingEdges && intersectionTriangles < 3)
+        {
+            failureReason = $"切断境界の事前検証: 交差Triangleが3枚未満です。Count={intersectionTriangles}";
             return false;
         }
 
@@ -1858,7 +2022,7 @@ public sealed partial class ChainsawMeshCutProcessor
             0);
     }
 
-    private static bool TryCutWithAxisAlignedFallbackPlanes(
+    private static bool TryCutWithFallbackPlanes(
         IReadOnlyList<Vector3> sourceVertices,
         IReadOnlyList<List<int>> sourceTrianglesBySubMesh,
         float[] sourceVertexPlaneDistances,
@@ -1879,6 +2043,7 @@ public sealed partial class ChainsawMeshCutProcessor
         float geometryEpsilon,
         float cutRangeGeometryEpsilon,
         List<Vector3> intersectionPointBuffer,
+        List<Plane> testedPlanes,
         bool enableDiagnostics,
         int cutRequestId,
         ref int splitAttemptCount,
@@ -1941,15 +2106,52 @@ public sealed partial class ChainsawMeshCutProcessor
             candidateAxisPositions.Sort();
         }
 
+        // 軌跡由来の位置と中央が同じ開放境界を横切る場合に備える。
+        // 追加候補は幅の内側に限定し、既存候補が成功したら追加の交差・分割判定を行わない。
+        // 中央に近い順に探索し、範囲端に偏ったPlaneの繰り返しを避ける。
+        for (int offset = 1; offset <= 3; offset++)
+        {
+            float fractionOffset = offset * 0.125f;
+            AddDistinctAxisPosition(candidateAxisPositions,
+                ClampAxisPositionInsideRange(Mathf.Lerp(cutRangeMinimum, cutRangeMaximum, 0.5f - fractionOffset),
+                    cutRangeMinimum, cutRangeMaximum, cutRangeGeometryEpsilon), cutRangeGeometryEpsilon);
+            AddDistinctAxisPosition(candidateAxisPositions,
+                ClampAxisPositionInsideRange(Mathf.Lerp(cutRangeMinimum, cutRangeMaximum, 0.5f + fractionOffset),
+                    cutRangeMinimum, cutRangeMaximum, cutRangeGeometryEpsilon), cutRangeGeometryEpsilon);
+        }
+
         string lastFailureReason = null;
         string lastSplitFailure = null;
 
+        // 直交Planeが全て失敗した時だけ、中央を通る小さな傾きの候補を最大4つ試す。
+        // Bounds内の最大軸方向変位を許容半幅より小さく制限する。
+        Vector3 tangentA = cutRangeAxis == MeshCutRangeAxis.X ? Vector3.up : Vector3.right;
+        Vector3 tangentB = Vector3.Cross(cutRangeAxisNormal, tangentA);
+        float rangeHalfWidth = (cutRangeMaximum - cutRangeMinimum) * 0.5f;
+        float tiltMargin = Mathf.Max(0.0f, rangeHalfWidth - cutRangeGeometryEpsilon * 2.0f) * 0.5f;
+        int axisCandidateCount = candidateAxisPositions.Count;
         for (int candidateIndex = 0;
-             candidateIndex < candidateAxisPositions.Count;
+             candidateIndex < axisCandidateCount + 4;
              candidateIndex++)
         {
-            float axisPosition =
-                candidateAxisPositions[candidateIndex];
+            bool isTilted = candidateIndex >= axisCandidateCount;
+            float axisPosition = isTilted
+                ? cutRangeMinimum + rangeHalfWidth
+                : candidateAxisPositions[candidateIndex];
+            Vector3 candidateNormalInRangeSpace = cutRangeAxisNormal;
+            if (isTilted)
+            {
+                int tiltIndex = candidateIndex - axisCandidateCount;
+                Vector3 tangent = tiltIndex < 2 ? tangentA : tangentB;
+                Vector3 extents = cutRangeSpaceBounds.extents;
+                float tangentRadius = Mathf.Abs(tangent.x) * extents.x +
+                    Mathf.Abs(tangent.y) * extents.y + Mathf.Abs(tangent.z) * extents.z;
+                if (tiltMargin <= 0.0f || tangentRadius <= cutRangeGeometryEpsilon)
+                    continue;
+                float tilt = Mathf.Min(0.2f, tiltMargin / tangentRadius);
+                candidateNormalInRangeSpace += tangent * ((tiltIndex % 2 == 0) ? tilt : -tilt);
+            }
+            string selectionMode = isTilted ? "RangeTiltedFallback" : "AxisAlignedFallback";
 
             Vector3 planePointInCutRangeSpace =
                 cutRangeSpaceBounds.center;
@@ -1967,7 +2169,7 @@ public sealed partial class ChainsawMeshCutProcessor
 
             Vector3 planeNormalInSourceSpace =
                 sourceToCutRangeSpace.transpose.MultiplyVector(
-                    cutRangeAxisNormal);
+                    candidateNormalInRangeSpace);
 
             Plane planeInSourceSpace =
                 new Plane(
@@ -1981,9 +2183,12 @@ public sealed partial class ChainsawMeshCutProcessor
                 !IsFinite(planeInSourceSpace.distance))
             {
                 lastFailureReason =
-                    "Axis直交PlaneをSource空間へ変換できませんでした。";
+                    "代替PlaneをSource空間へ変換できませんでした。";
                 continue;
             }
+
+            if (!RegisterNewPlane(testedPlanes, planeInSourceSpace))
+                continue;
 
             if (!TryValidateCutPlaneWithinRange(
                     sourceVertices,
@@ -2025,7 +2230,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 LogSplitAttemptDiagnostic(
                     cutRequestId,
                     ++splitAttemptCount,
-                    "AxisAlignedFallback",
+                    selectionMode,
                     candidateIndex,
                     localTipPositions.Count,
                     -1,
@@ -2053,7 +2258,7 @@ public sealed partial class ChainsawMeshCutProcessor
             if (enableDiagnostics)
             {
                 LogCutRangePlaneSelectionDiagnostic(
-                    "AxisAlignedFallback",
+                    selectionMode,
                     cutRangeAxis,
                     cutRangeSpaceBounds,
                     cutRangeMinimumNormalized,
@@ -2076,9 +2281,21 @@ public sealed partial class ChainsawMeshCutProcessor
 
         failureReason =
             lastSplitFailure ?? lastFailureReason ??
-            "Cut Range内でMeshを2分割できるAxis直交Plane候補がありませんでした。";
+            "Cut Range内でMeshを2分割できる代替Plane候補がありませんでした。";
 
         return false;
+    }
+
+    private static bool RegisterNewPlane(List<Plane> testedPlanes, Plane plane)
+    {
+        // 近接Planeでも頂点の正負分類が変わることがあるため、完全一致だけを除外する。
+        foreach (Plane testedPlane in testedPlanes)
+        {
+            if (testedPlane.normal.Equals(plane.normal) && testedPlane.distance == plane.distance)
+                return false;
+        }
+        testedPlanes.Add(plane);
+        return true;
     }
 
     private static float ClampAxisPositionInsideRange(
@@ -2359,9 +2576,9 @@ public sealed partial class ChainsawMeshCutProcessor
         float boundaryMaximum =
             float.NegativeInfinity;
 
-        if (cutBoundaryPoints == null ||
-            cutBoundaryPoints.Count == 0 ||
-            cutBoundaryPoints.Count % 2 != 0)
+        // Cap修復経路は線分の端点ペアではなく、グラフの頂点集合を渡すことがある。
+        // 有効範囲の判定に必要なのは各点の座標であり、点数の偶奇は条件ではない。
+        if (cutBoundaryPoints == null || cutBoundaryPoints.Count == 0)
         {
             failureReason =
                 "最終切断境界点が取得できませんでした。";
@@ -2413,7 +2630,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 $"{GetAxisValue(cutRangeSpaceBounds.max, cutRangeAxis):F6}], " +
                 $"AllowedRange=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}], " +
                 $"BoundaryRange=[{boundaryMinimum:F6}, {boundaryMaximum:F6}], " +
-                $"SegmentCount={cutBoundaryPoints.Count / 2}");
+                $"PointCount={cutBoundaryPoints.Count}");
         }
 
         failureReason = null;

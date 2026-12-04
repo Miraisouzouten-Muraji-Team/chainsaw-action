@@ -636,12 +636,20 @@ public class SensorPlayerController : MonoBehaviour
     private ChainsawSurface lastDiggingPhysicsSurface;
     private PlayeMidCollider playerMidCollider;
     [Header("角の補正")]
-    [Tooltip("ONにすると、ステージの角に軽く触れたときに止まらず、ずらして通過させます。OFFなら従来どおりの動きになります。")]
+    [Tooltip("尖った地形を体の横でこすったときのすべりと、頭が天井の端に軽く当たったときの補正を有効にします。")]
     [SerializeField]
     private bool enableCornerCorrection = true;
 
     // 次の物理更新で適用する補正量。x＝天井の角の横ずらし、y＝床の角の持ち上げ。
     private Vector3 pendingCornerCorrection;
+
+    private const float STAGE_TIP_MIN_FACE_COMPONENT = 0.2f;
+    private const float STAGE_TIP_MAX_SAMPLE_HEIGHT = 0.15f;
+    private Collider stageTipSlideTerrain;
+    private Collider stageTipSlideBody;
+    private Vector3 stageTipSlideFaceNormal;
+    private Vector3 stageTipSlideContactNormal;
+    private double stageTipSlideContactTime = double.NegativeInfinity;
 
     [Tooltip("頭部の物理Colliderを指定。ここが天井角に接触したときだけ横補正します。")]
     [SerializeField] private Collider headCollider;
@@ -1468,6 +1476,7 @@ public class SensorPlayerController : MonoBehaviour
         // Rigidbodyへ渡す実際の移動速度だけを、最後に制限する。
         debugVelocityBeforeWall = velocity;
         debugWallBlocked = ApplyWallMovementBlock(ref velocity);
+        ApplyStageTipSlide(ref velocity);
         if (isEnemyReleaseFlying)
         {
             if (debugWallBlocked && enemyReleaseFlightSpeed.x != 0f && velocity.x == 0f)
@@ -2770,7 +2779,8 @@ public class SensorPlayerController : MonoBehaviour
                 Mathf.Max(ascentStartSpeed, 0.001f)
             );
 
-            gravityMultiplier = Mathf.SmoothStep(
+            // 上昇中は従来のジャンプ開始補正に、上昇専用の倍率を掛ける。
+            gravityMultiplier = Mathf.Max(0f, playerParameter.airAscentGravityMultiplier) * Mathf.SmoothStep(
                 playerParameter.jumpStartGravityMultiplier,
                 1f,
                 ascentProgress
@@ -2785,7 +2795,8 @@ public class SensorPlayerController : MonoBehaviour
                 Mathf.Max(playerParameter.fallGravityIncreaseTime, 0.01f)
             );
 
-            gravityMultiplier = Mathf.SmoothStep(
+            // 頂点から先は、落下専用の倍率で従来の落下加速を調整する。
+            gravityMultiplier = Mathf.Max(0f, playerParameter.airDescentGravityMultiplier) * Mathf.SmoothStep(
                 1f,
                 playerParameter.maxFallGravityMultiplier,
                 fallProgress
@@ -2954,6 +2965,7 @@ public class SensorPlayerController : MonoBehaviour
         bool wasEnemyReleaseFlying = enemyReleaseFlightActive;
         SlideEnemyReleaseFlightOnContact(collision);
         if (IsDamageStunned) return;
+        if (!wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
 
         // 頭部が天井の端に軽く当たったときだけ、横移動を予約する。
         // 天井移動中の実際の壁衝突は、頭部の小さな角補正より先に判定する。
@@ -2984,6 +2996,7 @@ public class SensorPlayerController : MonoBehaviour
         bool wasEnemyReleaseFlying = enemyReleaseFlightActive;
         SlideEnemyReleaseFlightOnContact(collision);
         if (IsDamageStunned) return;
+        if (!wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
 
         // 同じ地形への接触中も、角の状態を判定し直す。
         // 天井移動中の実際の壁衝突は、頭部の小さな角補正より先に判定する。
@@ -3020,6 +3033,7 @@ public class SensorPlayerController : MonoBehaviour
     void OnCollisionExit(Collision collision)
     {
         if (groundProbe != null) groundProbe.RemoveContact(collision.collider);
+        if (stageTipSlideTerrain == collision.collider) stageTipSlideTerrain = null;
         if (playerMidCollider != null)
         {
             playerMidCollider.RemoveContact(
@@ -3027,6 +3041,151 @@ public class SensorPlayerController : MonoBehaviour
                 ResolvedImpactTerrainLayers
             );
         }
+    }
+
+    // 通常移動で本体が横から当たったときだけ、尖った地形のすべりを許可する。
+    private bool CanSlidePastStageTip()
+    {
+        return enableCornerCorrection && playerRigidbody != null && !playerRigidbody.isKinematic &&
+            (playerRigidbody.constraints & (RigidbodyConstraints.FreezePositionX |
+                RigidbodyConstraints.FreezePositionY)) == 0 &&
+            !IsImpactFrameFrozen && !IsImpactStunned && !IsDamageStunned &&
+            !weakAttackHoldActive && !enemyReboundActive && !enemyReleaseFlightActive &&
+            knockbackVelocity == 0f && wallTopTimeRemaining <= 0f && wallJumpStunRemaining <= 0f &&
+            !wallJumpLaunchPending && wallJumpDirectionHoldRemaining <= 0f &&
+            !wallAscentImpactArmed && !floorTravelImpactArmed && !HasRecentCeilingTravelImpact &&
+            chainsawDigging != null && !chainsawDigging.IsDigging &&
+            lastDiggingPhysicsSurface == ChainsawSurface.None;
+    }
+
+    // 同じ地形の接触点を確認し、横を塞いでいるのが先端だけなら斜面と接触法線を記録する。
+    private bool TryRecordStageTipSlide(Collision collision)
+    {
+        Collider terrain = collision.collider;
+        if (stageTipSlideTerrain == terrain) stageTipSlideTerrain = null;
+
+        Vector3 motion = lastDiggingPhysicsVelocity;
+        if (!CanSlidePastStageTip() || terrain == null || terrain.isTrigger ||
+            terrain.attachedRigidbody != null || Mathf.Abs(motion.x) <= WALL_SPEED_EPSILON)
+            return false;
+
+        int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
+            chainsawDigging.TerrainLayerMask;
+        if ((terrainLayers & (1 << terrain.gameObject.layer)) == 0) return false;
+
+        Collider body = null;
+        Vector3 faceNormal = Vector3.zero;
+        Vector3 contactNormal = Vector3.zero;
+        float strongestSideContact = 0f;
+        for (int i = 0; i < collision.contactCount; i++)
+        {
+            ContactPoint contact = collision.GetContact(i);
+            if (!IsWallRecoveryBody(contact.thisCollider) || Mathf.Abs(contact.normal.z) > 0.5f)
+                continue;
+
+            Vector3 normal = new Vector3(contact.normal.x, contact.normal.y, 0f).normalized;
+            float sideContact = -normal.x * Mathf.Sign(motion.x);
+            if (sideContact < STAGE_TIP_MIN_FACE_COMPONENT) continue;
+
+            if (!TryGetStageTipFaces(terrain, contact, Mathf.Sign(normal.x),
+                    out Vector3 upperNormal, out Vector3 lowerNormal, out float tipY))
+            {
+                // 同じColliderに垂直面があれば、そちらの横移動停止も有効にする。
+                if (Mathf.Abs(normal.y) < GroundNormalThreshold) return false;
+                continue;
+            }
+
+            if (sideContact <= strongestSideContact) continue;
+            strongestSideContact = sideContact;
+            body = contact.thisCollider;
+            contactNormal = normal;
+
+            // 面が分かる接触ではその面を使う。真横の法線では上昇・下降の向きを引き継ぐ。
+            float verticalSide = normal.y;
+            if (Mathf.Abs(verticalSide) < STAGE_TIP_MIN_FACE_COMPONENT)
+            {
+                verticalSide = Mathf.Abs(motion.y) > WALL_SPEED_EPSILON
+                    ? motion.y : contact.thisCollider.bounds.center.y - tipY;
+            }
+            faceNormal = verticalSide > 0f ? upperNormal : lowerNormal;
+        }
+
+        if (strongestSideContact == 0f) return false;
+
+        stageTipSlideTerrain = terrain;
+        stageTipSlideBody = body;
+        stageTipSlideContactNormal = contactNormal;
+        stageTipSlideFaceNormal = faceNormal;
+        stageTipSlideContactTime = Time.fixedTimeAsDouble;
+        playerMidCollider?.RemoveContact(terrain, ResolvedImpactTerrainLayers);
+        if (faceNormal.y < 0f) ResetCeilingFallGrace(false);
+        return true;
+    }
+
+    // 接点のすぐ上下を同じ地形へ照会し、外に突き出した二つの斜面がつながる位置を求める。
+    private bool TryGetStageTipFaces(Collider terrain, ContactPoint contact, float outward,
+        out Vector3 upperNormal, out Vector3 lowerNormal, out float tipY)
+    {
+        upperNormal = lowerNormal = Vector3.zero;
+        tipY = 0f;
+        float skin = terrain.contactOffset + contact.thisCollider.contactOffset;
+        if (contact.separation < -Mathf.Max(skin, WALL_RECOVERY_DEEP_OVERLAP)) return false;
+
+        Bounds body = contact.thisCollider.bounds;
+        float height = Mathf.Min(STAGE_TIP_MAX_SAMPLE_HEIGHT, Mathf.Max(skin * 2f, body.extents.y * 0.25f));
+        float reach = Mathf.Max(height * 3f, body.extents.x);
+        Vector3 origin = contact.point + Vector3.right * (reach * outward);
+        Vector3 towardTerrain = Vector3.left * outward;
+        if (!terrain.Raycast(new Ray(origin + Vector3.up * height, towardTerrain),
+                out RaycastHit upper, reach * 2f) ||
+            !terrain.Raycast(new Ray(origin - Vector3.up * height, towardTerrain),
+                out RaycastHit lower, reach * 2f) ||
+            Mathf.Abs(upper.normal.z) > 0.5f || Mathf.Abs(lower.normal.z) > 0.5f)
+            return false;
+
+        upperNormal = new Vector3(upper.normal.x, upper.normal.y, 0f).normalized;
+        lowerNormal = new Vector3(lower.normal.x, lower.normal.y, 0f).normalized;
+        if (upperNormal.x * outward < STAGE_TIP_MIN_FACE_COMPONENT ||
+            lowerNormal.x * outward < STAGE_TIP_MIN_FACE_COMPONENT ||
+            upperNormal.y < STAGE_TIP_MIN_FACE_COMPONENT ||
+            lowerNormal.y > -STAGE_TIP_MIN_FACE_COMPONENT)
+            return false;
+
+        // 二面の交点が接触の近くにあることを確かめ、幅のある面や離れた斜面を除外する。
+        float upperSlope = -upperNormal.y / upperNormal.x;
+        float lowerSlope = -lowerNormal.y / lowerNormal.x;
+        float upperX = upper.point.x - upperSlope * height;
+        float lowerX = lower.point.x + lowerSlope * height;
+        float tipOffsetY = (lowerX - upperX) / (upperSlope - lowerSlope);
+        float tipX = upperX + upperSlope * tipOffsetY;
+        tipY = contact.point.y + tipOffsetY;
+        return Mathf.Abs(tipOffsetY) <= height &&
+            Mathf.Abs(tipX - contact.point.x) <= Mathf.Max(skin * 2f, height);
+    }
+
+    // 前回の物理ステップで接触していた、有効な先端だけを使う。
+    private bool HasRecentStageTipSlide()
+    {
+        return stageTipSlideTerrain != null && stageTipSlideTerrain.enabled &&
+            stageTipSlideTerrain.gameObject.activeInHierarchy &&
+            Time.fixedTimeAsDouble - stageTipSlideContactTime <= Time.fixedDeltaTime * 1.5;
+    }
+
+    // 面に入る速度だけを除き、Rigidbodyの座標を変更せずに接触に沿わせる。
+    private void ApplyStageTipSlide(ref Vector3 velocity)
+    {
+        if (!HasRecentStageTipSlide() || !CanSlidePastStageTip() ||
+            velocity.x * stageTipSlideContactNormal.x >= -WALL_SPEED_EPSILON)
+            return;
+
+        float intoFace = Vector3.Dot(velocity, stageTipSlideFaceNormal);
+        if (intoFace < 0f) velocity -= stageTipSlideFaceNormal * intoFace;
+
+        // 先端の実接触も尊重する。胴体がまだ頂点の横にある間は上下へ抜ける。
+        float intoContact = Vector3.Dot(velocity, stageTipSlideContactNormal);
+        if (intoContact < 0f) velocity -= stageTipSlideContactNormal * intoContact;
+
+        velocity.y = Mathf.Max(velocity.y, -playerParameter.maxFallSpeed);
     }
 
     [Header("天井角補正の確認")]
@@ -3324,6 +3483,12 @@ public class SensorPlayerController : MonoBehaviour
                         terrain, terrain.transform.position, terrain.transform.rotation,
                         out Vector3 direction, out float depth) ||
                     depth <= WALL_RECOVERY_CLEARANCE)
+                    continue;
+
+                // 先端との浅い接触は速度調整に任せ、深いめり込みは従来どおり復帰させる。
+                if (terrain == stageTipSlideTerrain && body == stageTipSlideBody &&
+                    depth <= WALL_RECOVERY_DEEP_OVERLAP &&
+                    HasRecentStageTipSlide() && CanSlidePastStageTip())
                     continue;
 
                 float amount = GetWallPushX(currentBounds, terrain.bounds, position, direction, depth);
@@ -4536,7 +4701,8 @@ public class SensorPlayerController : MonoBehaviour
         // 再有効化時に以前の接地時刻を持ち越さない。
         lastGroundedTime = float.NegativeInfinity;
         isGroundedByRay = false;
-        // 再有効化時に、古い壁の接触情報を持ち越さない。
+        // 再有効化時に、古い壁や先端の接触情報を持ち越さない。
+        stageTipSlideTerrain = null;
         if (playerMidCollider != null)
         {
             playerMidCollider.ClearContacts();

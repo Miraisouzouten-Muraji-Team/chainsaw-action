@@ -38,9 +38,15 @@ public class PlayerParameter : ScriptableObject
     [Tooltip("コヨーテタイム")]
     [SerializeField, Min(0f)]
     public float coyoteTime = 0.1f;
-    [Tooltip("重力の大きさ")]
+    [Tooltip("接地中と空中で共通の重力倍率です。上昇と落下は下の項目で個別に調整できます。")]
     [SerializeField]
     public float gravityScale = 1f;
+    [Tooltip("空中で上に向かっている間の重力倍率です。1で従来と同じ、下げると上昇が長くなります。")]
+    [SerializeField, Min(0f)]
+    public float airAscentGravityMultiplier = 1f;
+    [Tooltip("ジャンプの頂点から落下する間や、足場から落ちるときの重力倍率です。1で従来と同じ、上げると落下の加速が強くなります。")]
+    [SerializeField, Min(0f)]
+    public float airDescentGravityMultiplier = 1f;
     [Tooltip("ジャンプ直後の重力倍率")]
     [SerializeField, Range(0.1f, 1f)]
     public float jumpStartGravityMultiplier = 0.5f;

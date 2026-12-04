@@ -324,6 +324,17 @@ public sealed class DroneEnemyPlanarMotor
             originalBodyPosition;
 
         bool positionChanged = false;
+        GetBoxQueryGeometry(originalBodyPosition, out _, out Vector3 initialExtents,
+            out Quaternion initialOrientation);
+        // 共通Motorへ復帰を委ねる前に、奥行きに偏った分離による大きな移動を防ぐ。
+        Vector3 axisX = initialOrientation * Vector3.right;
+        Vector3 axisY = initialOrientation * Vector3.up;
+        Vector3 axisZ = initialOrientation * Vector3.forward;
+        float extentX = Mathf.Abs(axisX.x) * initialExtents.x +
+            Mathf.Abs(axisY.x) * initialExtents.y + Mathf.Abs(axisZ.x) * initialExtents.z;
+        float extentY = Mathf.Abs(axisX.y) * initialExtents.x +
+            Mathf.Abs(axisY.y) * initialExtents.y + Mathf.Abs(axisZ.y) * initialExtents.z;
+        float maxRecoveryDistance = 2f * Mathf.Max(extentX, extentY);
 
         for (int iteration = 0;
              iteration < MAX_DEPENETRATION_ITERATIONS;
@@ -400,11 +411,7 @@ public sealed class DroneEnemyPlanarMotor
                 if (planarDirectionMagnitude <=
                     DIRECTION_EPSILON)
                 {
-                    ApplyResolvedBodyPosition(
-                        originalBodyPosition,
-                        resolvedBodyPosition,
-                        positionChanged);
-
+                    // 未解決の候補を反映せず、共通Motorの安全位置復帰に委ねる。
                     return false;
                 }
 
@@ -426,6 +433,11 @@ public sealed class DroneEnemyPlanarMotor
                     (planarSeparationDistance +
                      DEPENETRATION_SKIN);
 
+                if ((resolvedBodyPosition - originalBodyPosition).sqrMagnitude >
+                    maxRecoveryDistance * maxRecoveryDistance)
+                {
+                    return false;
+                }
                 positionChanged = true;
             }
 
@@ -440,13 +452,16 @@ public sealed class DroneEnemyPlanarMotor
             }
         }
 
+        if (HasBlockingPenetration(resolvedBodyPosition))
+        {
+            return false;
+        }
+
         ApplyResolvedBodyPosition(
             originalBodyPosition,
             resolvedBodyPosition,
             positionChanged);
-
-        return !HasBlockingPenetration(
-            resolvedBodyPosition);
+        return true;
     }
 
     private bool HasBlockingPenetration(

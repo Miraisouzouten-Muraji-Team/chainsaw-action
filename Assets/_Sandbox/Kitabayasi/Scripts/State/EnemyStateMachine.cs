@@ -241,7 +241,7 @@ public class EnemyStateMachine : MonoBehaviour
             ExitCurrentState();
             suspendedState = null;
             enemyKnockbackMotor.StopKnockback();
-            enemyTriggerMovementMotor.ClearContacts();
+            enemyTriggerMovementMotor.ResetMovementHistory();
         }
 
         // 演出終了後の物理更新で、現在の接地状態からSearchを開始する。
@@ -365,7 +365,7 @@ public class EnemyStateMachine : MonoBehaviour
         ExitCurrentState();
         enemyKnockbackMotor.StopKnockback();
         enemyKnockbackMotor.ClearGroundContactTracking();
-        enemyTriggerMovementMotor.ClearContacts();
+        enemyTriggerMovementMotor.ResetMovementHistory();
         hasAlertFacingTarget = false;
         facingPlayerCollider = null;
         facingPlayerReference?.Clear();
@@ -591,7 +591,7 @@ public class EnemyStateMachine : MonoBehaviour
         // Disable中はCollision Exitを受け取れない場合があるため、
         // 再有効化時へ古い接地参照を持ち越さない。
         enemyKnockbackMotor?.ClearGroundContactTracking();
-        enemyTriggerMovementMotor?.ClearContacts();
+        enemyTriggerMovementMotor?.ResetMovementHistory();
         facingPlayerReference?.Clear();
         facingPlayerCollider = null;
     }

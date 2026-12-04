@@ -997,9 +997,8 @@ public class SensorPlayerController : MonoBehaviour
             return;
         }
 
-        // 衝突通知や移動状態に依存せず、めり込みを検出した物理更新で本体を戻す。
-        if (TryRecoverFromWallPenetration())
-            return;
+        // 本体を壁から戻したステップでも、アクセルと各硬直の更新は続ける。
+        bool recoveredFromWall = TryRecoverFromWallPenetration(out var wallRecovery);
 
         wallRecoveryStepDistance = playerRigidbody.linearVelocity.magnitude * deltaTime;
 
@@ -1023,25 +1022,35 @@ public class SensorPlayerController : MonoBehaviour
                 chainsawAccelerator.Tick(deltaTime, chainsawDigging.IsDigging);
                 if (chainsawAudioSource != null) chainsawAudioSource.pitch = chainsawAccelerator.CurrentPitch;
             }
-            // 初段後の物理更新で横の間隔を補正し、以後は補正後の位置差で追従する。
-            if (chainsawDigging.TryGetEnemyFollowPosition(out Vector3 followPosition))
+            if (recoveredFromWall)
             {
-                if (weakAttackSeparationPending)
+                // 押し出した直後に敵の追従で壁へ戻さず、攻撃の残り時間は進める。
+                chainsawDigging.ApplyWeakAttackSeparation(wallRecovery.offset.x);
+                weakAttackHoldPosition = playerRigidbody.position;
+            }
+            else
+            {
+                // 初段後の物理更新で横の間隔を補正し、以後は補正後の位置差で追従する。
+                if (chainsawDigging.TryGetEnemyFollowPosition(out Vector3 followPosition))
                 {
-                    weakAttackSeparationPending = false;
-                    SeparateWeakAttackBodies(ref followPosition);
+                    if (weakAttackSeparationPending)
+                    {
+                        weakAttackSeparationPending = false;
+                        SeparateWeakAttackBodies(ref followPosition);
+                    }
+
+                    weakAttackHoldPosition = followPosition;
                 }
 
-                weakAttackHoldPosition = followPosition;
-            }
-            Vector3 beforeFollow = playerRigidbody.position;
-            playerRigidbody.position = weakAttackHoldPosition;
-            // 敵の追従先へ直接移動した場合も、壁に重なったままにしない。
-            if (playerRigidbody.position != beforeFollow && TryRecoverFromWallPenetration())
-            {
-                float correctionX = playerRigidbody.position.x - weakAttackHoldPosition.x;
-                chainsawDigging.ApplyWeakAttackSeparation(correctionX);
-                weakAttackHoldPosition = playerRigidbody.position;
+                Vector3 beforeFollow = playerRigidbody.position;
+                playerRigidbody.position = weakAttackHoldPosition;
+                // 敵の追従先へ直接移動した場合も、壁に重なったままにしない。
+                if (playerRigidbody.position != beforeFollow &&
+                    TryRecoverFromWallPenetration(out var followRecovery))
+                {
+                    chainsawDigging.ApplyWeakAttackSeparation(followRecovery.offset.x);
+                    weakAttackHoldPosition = playerRigidbody.position;
+                }
             }
             chainsawDigging.Tick(deltaTime, facingDirection);
             return;
@@ -1128,14 +1137,14 @@ public class SensorPlayerController : MonoBehaviour
             ResolvedImpactTerrainLayers,
             heldDiggingReady
         );
+        keepBufferedDiggingFacingUntilTick = false;
+
         // 食い込み開始時に座標を直接変えた場合は、同じステップで補正先を確認する。
-        if (playerRigidbody.position != beforeDiggingTick && TryRecoverFromWallPenetration())
+        if (playerRigidbody.position != beforeDiggingTick && TryRecoverFromWallPenetration(out _))
             return;
 
         bool lostFloorDiggingSupport = previousSurface == ChainsawSurface.Floor &&
             chainsawDigging.Surface == ChainsawSurface.None;
-
-        keepBufferedDiggingFacingUntilTick = false;
 
         if (chainsawDigging.TryTakeEnemyRebound(out float reboundDirection))
         {
@@ -1448,6 +1457,8 @@ public class SensorPlayerController : MonoBehaviour
         }
 
         velocity.z = 0f;
+        // 復帰した直後は、入力や食い込みで壁へ戻る成分だけを止める。
+        bool blockedByRecovery = recoveredFromWall && LimitMovementAfterWallRecovery(ref velocity, wallRecovery);
         // 床の食い込みから続く移動を記録する。
         UpdateFloorTravelImpact(velocity);
         // 物理衝突によって速度が0になる前の移動速度。
@@ -1475,8 +1486,8 @@ public class SensorPlayerController : MonoBehaviour
         // 硬直・シェイクの判定には制限前の速度を残す。
         // Rigidbodyへ渡す実際の移動速度だけを、最後に制限する。
         debugVelocityBeforeWall = velocity;
-        debugWallBlocked = ApplyWallMovementBlock(ref velocity);
-        ApplyStageTipSlide(ref velocity);
+        debugWallBlocked = ApplyWallMovementBlock(ref velocity) || blockedByRecovery;
+        if (!recoveredFromWall) ApplyStageTipSlide(ref velocity);
         if (isEnemyReleaseFlying)
         {
             if (debugWallBlocked && enemyReleaseFlightSpeed.x != 0f && velocity.x == 0f)
@@ -3400,8 +3411,10 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     // 本体の重なりを直接照会し、壁の外か直前に通れた位置へ戻す。
-    private bool TryRecoverFromWallPenetration()
+    private bool TryRecoverFromWallPenetration(
+        out (float normalX, Vector3 offset, bool wedged) recovery)
     {
+        recovery = default;
         if (!isActiveAndEnabled || IsImpactFrameFrozen || playerRigidbody.isKinematic)
             return false;
 
@@ -3433,7 +3446,7 @@ public class SensorPlayerController : MonoBehaviour
             if (Mathf.Abs(candidate.x - position.x) > maxPush)
                 break;
 
-            if (TryApplyWallRecovery(position, candidate, normalX, false))
+            if (TryApplyWallRecovery(position, candidate, normalX, false, out recovery))
                 return true;
 
             if (!TryFindWallPush(candidate, bodyBounds, terrainLayers, out pushX, out wedged) ||
@@ -3452,11 +3465,23 @@ public class SensorPlayerController : MonoBehaviour
             return false;
 
         Vector3 previousX = new Vector3(previous.x, position.y, position.z);
-        if (TryApplyWallRecovery(position, previousX, normalX, wedged))
+        if (TryApplyWallRecovery(position, previousX, normalX, wedged, out recovery))
             return true;
 
         return (constraints & RigidbodyConstraints.FreezePositionY) == 0 &&
-            TryApplyWallRecovery(position, previous, normalX, wedged);
+            TryApplyWallRecovery(position, previous, normalX, wedged, out recovery);
+    }
+
+    // 押し出しを打ち消す速度だけを取り除き、離れる向きや壁に沿う移動は残す。
+    private bool LimitMovementAfterWallRecovery(ref Vector3 velocity,
+        (float normalX, Vector3 offset, bool wedged) recovery)
+    {
+        bool blockedX = velocity.x != 0f && (recovery.wedged || recovery.normalX * velocity.x < 0f);
+        bool blockedY = recovery.offset.y * velocity.y < 0f;
+        if (blockedX) velocity.x = 0f;
+        if (blockedY) velocity.y = 0f;
+        if (recovery.wedged || recovery.normalX * currentSpeed < 0f) currentSpeed = 0f;
+        return blockedX || blockedY;
     }
 
     // 本体Colliderと周辺地形の実形状を確認し、左右それぞれに必要な押し出し量を集める。
@@ -3527,8 +3552,10 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     // 候補位置に本体が入ることを確認し、壁へ戻る成分だけを止めて復帰する。
-    private bool TryApplyWallRecovery(Vector3 position, Vector3 destination, float normalX, bool wedged)
+    private bool TryApplyWallRecovery(Vector3 position, Vector3 destination, float normalX, bool wedged,
+        out (float normalX, Vector3 offset, bool wedged) recovery)
     {
+        recovery = default;
         Vector3 offset = destination - position;
         if (offset.sqrMagnitude < WALL_RECOVERY_CLEARANCE * WALL_RECOVERY_CLEARANCE ||
             !IsPlayerBodyDestinationClear(destination))
@@ -3536,20 +3563,20 @@ public class SensorPlayerController : MonoBehaviour
 
         playerRigidbody.position = destination;
         wallRecoverySafePosition = destination;
+        recovery = (normalX, offset, wedged);
         pendingCornerCorrection = Vector3.zero;
         ceilingCornerJumpPending = false;
         Vector3 velocity = playerRigidbody.linearVelocity;
         debugVelocityBeforeWall = velocity;
-        if (wedged || normalX * velocity.x < 0f) velocity.x = 0f;
-        if (wedged || normalX * currentSpeed < 0f) currentSpeed = 0f;
+        bool cancelVerticalMotion = offset.y * velocity.y < 0f;
+        LimitMovementAfterWallRecovery(ref velocity, recovery);
         if (wedged || normalX * knockbackVelocity < 0f) knockbackVelocity = 0f;
         if (wedged || normalX * attackMoveDirection < 0f) ClearAttackMovement();
         if (wedged || normalX * wallJumpHorizontalVelocity < 0f) wallJumpDirectionHoldRemaining = 0f;
         if (wedged || normalX * diggingReleaseVelocity.x < 0f) ClearDiggingReleaseMomentum();
 
-        if (offset.y * velocity.y < 0f)
+        if (cancelVerticalMotion)
         {
-            velocity.y = 0f;
             ascentStartSpeed = 0f;
             fallElapsedTime = 0f;
         }

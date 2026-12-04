@@ -7,7 +7,7 @@ using UnityEngine;
 /// </summary>
 /// <remarks>
 /// 死亡原因AttackDataを確認し、通常攻撃死亡はMesh切断または既存モデルのPiece化をEnemyMeshCutterへ、
-/// くい込み攻撃死亡はEnemyDiggingMeshDeathEffectへ委譲する。
+/// くい込み攻撃死亡と通常Mesh切断失敗時はEnemyDiggingMeshDeathEffectへ委譲する。
 ///
 /// 死亡開始時にはEnemy本体と子階層に存在していたColliderを無効化し、
 /// 設定された追加死亡Pieceだけを本体Pieceと同じ飛散・縮小対象として再有効化する。
@@ -86,6 +86,8 @@ public sealed class StandardEnemyDeathStrategy :
 
     private EnemyHealth enemyHealth;
 
+    private EnemyHealthBarTarget enemyHealthBarTarget;
+
     private EnemyAttackHitReceiver
         enemyAttackHitReceiver;
 
@@ -161,6 +163,9 @@ public sealed class StandardEnemyDeathStrategy :
 
         enemyHealth =
             enemyObject.GetComponent<EnemyHealth>();
+
+        enemyHealthBarTarget =
+            enemyObject.GetComponent<EnemyHealthBarTarget>();
 
         enemyMeshCutter =
             enemyObject.GetComponent<
@@ -603,7 +608,7 @@ public sealed class StandardEnemyDeathStrategy :
     }
 
     /// <summary>
-    /// くい込み攻撃で死亡したEnemyをベイク済みの破片へ切り替える。
+    /// くい込み攻撃死亡時、または通常Mesh切断失敗時にEnemyをベイク済みの破片へ切り替える。
     /// チェンソー軌跡、通常攻撃用Cut Range、AttackVector、チェンソー回転数は使用しない。
     /// </summary>
     private void TryBeginDiggingDeathMesh()
@@ -757,12 +762,18 @@ public sealed class StandardEnemyDeathStrategy :
                 $"ReferencePath='{trajectoryProfile.TrajectoryReferencePath}'");
         }
 
+        // 分割後にAnchorが移動する可能性があるため、表示位置は切断前に確定する。
+        Vector3 healthBarWorldPosition = enemyHealthBarTarget != null
+            ? enemyHealthBarTarget.HealthBarWorldPosition
+            : Vector3.zero;
+
         // Profileは通常攻撃の識別にだけ使用する。既存モデル方式では
         // 軌跡の復元・Plane計算・Mesh切断を必要としない。
         if (useExistingModelsForNormalDeath)
         {
             if (enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels))
             {
+                EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
                 TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, false);
             }
 
@@ -872,8 +883,13 @@ public sealed class StandardEnemyDeathStrategy :
                 LogMeshCutDiagnosticWarning(
                     "Death-06 CutterResult",
                     $"{nameof(EnemyMeshCutter)}.TryCutがfalseを返しました。" +
+                    " ベイク済みの分割Pieceへ切り替えます。" +
                     " 詳細な停止地点は[Cutter-xx]ログとEnemyMeshCutterのfailureReasonを確認してください。");
             }
+
+            // TryCut失敗時は元Rendererが維持されているため、既存の8分割死亡演出へ切り替えられる。
+            // 飛散・縮小も既存経路に任せ、通常切断片用のEffectsは実行しない。
+            TryBeginDiggingDeathMesh();
             return;
         }
 
@@ -884,6 +900,7 @@ public sealed class StandardEnemyDeathStrategy :
                 "EnemyMeshCutter.TryCutが成功しました。切断片Effects開始へ進みます。");
         }
 
+        EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
         TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide);
 
         }

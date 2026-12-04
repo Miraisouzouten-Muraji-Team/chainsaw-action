@@ -38,6 +38,8 @@ public sealed class EnemyTriggerMovementMotor
     private Transform previousContactPlayer;
     private EnemyContactInfo previousPlayerContact;
     private int contactHistoryVersion;
+    private bool hasLastSafePosition;
+    private Vector3 lastSafePosition;
 
     public EnemyTriggerMovementMotor(Rigidbody enemyRigidbody)
     {
@@ -122,12 +124,12 @@ public sealed class EnemyTriggerMovementMotor
         currentContacts.Clear();
         if (!isStationary)
         {
-            if (!stageMovementHandledExternally)
+            if (PrepareStageMovement(stageMovementHandledExternally, out bool restored))
             {
-                RecoverStagePenetrations();
+                // 復帰したステップだけ共通Motorで接地と移動先を再確認する。
+                ConstrainMovement(stageMovementHandledExternally && !restored,
+                    allowPlayerPassThrough);
             }
-
-            ConstrainMovement(stageMovementHandledExternally, allowPlayerPassThrough);
         }
 
         // 通常移動は表面の手前で止まるため、移動停止用のSkinの分だけ照会形状を広げる。
@@ -198,8 +200,151 @@ public sealed class EnemyTriggerMovementMotor
     internal void StepStageOnly()
     {
         currentContacts.Clear();
-        RecoverStagePenetrations();
-        ConstrainMovement(stageMovementHandledExternally: false, allowPlayerPassThrough: true);
+        if (PrepareStageMovement(stageMovementHandledExternally: false, out _))
+        {
+            ConstrainMovement(stageMovementHandledExternally: false, allowPlayerPassThrough: true);
+        }
+    }
+
+    /// <summary>
+    /// 実際の物理更新後の位置を検証し、押し出しで解消できない侵入は
+    /// 直近の検証済み位置に戻す。予定位置は安全位置として保存しない。
+    /// </summary>
+    private bool PrepareStageMovement(bool stageMovementHandledExternally, out bool restored)
+    {
+        restored = false;
+        if (!bodyCollider.enabled || !bodyCollider.gameObject.activeInHierarchy ||
+            enemyRigidbody.isKinematic)
+        {
+            return false;
+        }
+
+        Vector3 originalPosition = enemyRigidbody.position;
+        Vector3 candidatePosition = originalPosition;
+        if (!stageMovementHandledExternally)
+        {
+            candidatePosition = RecoverStagePenetrations(originalPosition);
+        }
+
+        // 直近の安全位置からのSweepも確認する。MeshColliderの裏側では
+        // ComputePenetrationだけで侵入を検出できない場合がある。
+        if (IsStagePositionClear(candidatePosition) &&
+            !CrossedStageFromLastSafePosition(candidatePosition))
+        {
+            if (candidatePosition != originalPosition)
+            {
+                enemyRigidbody.position = candidatePosition;
+            }
+            lastSafePosition = candidatePosition;
+            hasLastSafePosition = true;
+            return true;
+        }
+
+        // 失敗した押し出しの仮接触を通知しない。復帰位置の接触は後続の処理で取得する。
+        currentContacts.Clear();
+        if (hasLastSafePosition &&
+            Mathf.Abs(lastSafePosition.z - originalPosition.z) <= MOVEMENT_SKIN)
+        {
+            Vector3 restorePosition = lastSafePosition;
+            restorePosition.z = originalPosition.z;
+            if (IsStagePositionClear(restorePosition, checkGroundWhileAscending: true) &&
+                !HasPlayerPenetration(restorePosition))
+            {
+                enemyRigidbody.position = restorePosition;
+                lastSafePosition = restorePosition;
+                // 攻撃やAIを初期化せず、復帰直後の再侵入だけを抑える。
+                enemyRigidbody.linearVelocity = Vector3.zero;
+                restored = true;
+                return true;
+            }
+        }
+
+        // 初回から埋まっている場合や、動く地形/Playerが復帰先を塞いでいる場合は
+        // 未検証の場所へテレポートしない。次の物理更新で再試行する。
+        // Trigger本体は重力でも侵入するため、このステップの重力も相殺する。
+        StopMovementForCurrentStep();
+        return false;
+    }
+
+    private bool IsStagePositionClear(Vector3 position, bool checkGroundWhileAscending = false)
+    {
+        if (HasStagePenetrationAtPosition(position))
+        {
+            return false;
+        }
+
+        // 地上Enemyでは既存の床面Rayで裏面への侵入も確認する。
+        // 接地そのものは必須にしない。ノックバック中の正常な空中位置も保存できる。
+        // 上昇中は既存の床補正と同様にRayによる床判定を適用しない。
+        // 上側の坂や足場に近づくだけで移動が止まることを避ける。
+        return !enemyRigidbody.useGravity ||
+            (!checkGroundWhileAscending && enemyRigidbody.linearVelocity.y > 0f) ||
+            !TryGetStageGroundSurface(position, position,
+                out RaycastHit ground, out float bottomHeight) ||
+            ground.point.y - bottomHeight <= MOVEMENT_SKIN * 0.5f;
+    }
+
+    private bool CrossedStageFromLastSafePosition(Vector3 position)
+    {
+        if (!hasLastSafePosition ||
+            Mathf.Abs(position.z - lastSafePosition.z) > MOVEMENT_SKIN)
+        {
+            return false;
+        }
+
+        Vector3 movement = position - lastSafePosition;
+        movement.z = 0f;
+        float distance = movement.magnitude;
+        if (distance <= MOVEMENT_SKIN)
+        {
+            return false;
+        }
+
+        Vector3 direction = movement / distance;
+        RaycastHit[] hits = CastBodyFromPosition(lastSafePosition, direction, distance,
+            1 << stageLayer, out int count);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            // 0距離の仮法線と終点の接触は通過と区別する。
+            if (IsBlocking(hit.collider) && hit.distance > MIN_MOVEMENT_DISTANCE &&
+                hit.distance < distance - MOVEMENT_SKIN &&
+                Vector3.Dot(direction, hit.normal) < -0.01f)
+            {
+                // 地形が動いて以前の位置を塞いだ場合は、そこからのSweepを根拠にしない。
+                // 異常候補があるときだけ再検証し、通常移動の照会回数を抑える。
+                return IsStagePositionClear(lastSafePosition);
+            }
+        }
+
+        return false;
+    }
+
+    private bool HasPlayerPenetration(Vector3 position)
+    {
+        Collider[] colliders = OverlapBody(position, 1 << playerLayer, out int count);
+        for (int i = 0; i < count; i++)
+        {
+            Collider obstacle = colliders[i];
+            if (IsBlocking(obstacle) && Physics.ComputePenetration(
+                    bodyCollider, GetColliderWorldPosition(position), bodyCollider.transform.rotation,
+                    obstacle, obstacle.transform.position, obstacle.transform.rotation,
+                    out _, out float distance) && distance > MOVEMENT_SKIN * 0.5f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void StopMovementForCurrentStep()
+    {
+        Vector3 velocity = enemyRigidbody.useGravity
+            ? -Physics.gravity * Time.fixedDeltaTime
+            : Vector3.zero;
+        velocity.z = 0f;
+        enemyRigidbody.linearVelocity = velocity;
     }
 
     private void ConstrainMovement(bool stageMovementHandledExternally, bool allowPlayerPassThrough)
@@ -389,6 +534,16 @@ public sealed class EnemyTriggerMovementMotor
         return true;
     }
 
+    /// <summary>
+    /// 休止・出現演出・Disableなどで以前の位置履歴を持ち越さない。
+    /// 次の物理更新で現在位置を再検証する。
+    /// </summary>
+    internal void ResetMovementHistory()
+    {
+        hasLastSafePosition = false;
+        ClearContacts();
+    }
+
     public void ClearContacts()
     {
         contactHistoryVersion++;
@@ -436,10 +591,13 @@ public sealed class EnemyTriggerMovementMotor
         }
     }
 
-    private void RecoverStagePenetrations()
+    private Vector3 RecoverStagePenetrations(Vector3 bodyPosition)
     {
-        Vector3 bodyPosition = enemyRigidbody.position;
-        bool changed = false;
+        Vector3 originalPosition = bodyPosition;
+        // 最小分離方向が奥行きに偏るとXY補正量が極端に大きくなる。
+        // 1ステップの押し出しは本体のXYサイズまでに制限し、安全位置への復帰に委ねる。
+        GetBodyBoundsForGroundRay(bodyPosition, out _, out _, out Vector2 extents);
+        float maxRecoveryDistance = 2f * Mathf.Max(extents.x, extents.y);
         for (int iteration = 0; iteration < MAX_RECOVERY_ITERATIONS; iteration++)
         {
             bool found = false;
@@ -465,12 +623,17 @@ public sealed class EnemyTriggerMovementMotor
                 }
 
                 separation /= magnitude;
-                bodyPosition += separation * ((distance / magnitude) + MOVEMENT_SKIN);
+                Vector3 candidate = bodyPosition + separation * ((distance / magnitude) + MOVEMENT_SKIN);
+                if ((candidate - originalPosition).sqrMagnitude > maxRecoveryDistance * maxRecoveryDistance)
+                {
+                    currentContacts.Clear();
+                    return originalPosition;
+                }
+                bodyPosition = candidate;
                 RecordContact(new EnemyContactInfo(
                     obstacle, obstacle.ClosestPoint(bodyCollider.bounds.center),
                     separation, enemyRigidbody.linearVelocity));
                 found = true;
-                changed = true;
             }
 
             if (!found)
@@ -490,14 +653,16 @@ public sealed class EnemyTriggerMovementMotor
             RecordContact(new EnemyContactInfo(
                 groundHit.collider, groundHit.point, groundHit.normal,
                 enemyRigidbody.linearVelocity));
-            changed = true;
         }
 
-        if (changed)
+        // 床補正も含めた候補は呼び出し元が再検証してから反映する。
+        if ((bodyPosition - originalPosition).sqrMagnitude > maxRecoveryDistance * maxRecoveryDistance)
         {
-            bodyPosition.z = enemyRigidbody.position.z;
-            enemyRigidbody.position = bodyPosition;
+            currentContacts.Clear();
+            return originalPosition;
         }
+        bodyPosition.z = originalPosition.z;
+        return bodyPosition;
     }
 
     /// <summary>
@@ -562,6 +727,16 @@ public sealed class EnemyTriggerMovementMotor
         // X方向や上昇速度は変更しない。物理更新で加算される重力を含む
         // 予測位置の下端だけが床上にとどまるよう、Y速度を引き上げる。
         velocity.y += penetrationDepth / Time.fixedDeltaTime;
+        Vector3 correctedMovement = velocity + gravityVelocityChange;
+        correctedMovement.z = 0f;
+        // 床への持ち上げで壁や天井へ侵入するなら、そのステップは移動しない。
+        if (HasStagePenetrationAtPosition(enemyRigidbody.position +
+                correctedMovement * Time.fixedDeltaTime))
+        {
+            velocity.x = -gravityVelocityChange.x;
+            velocity.y = -gravityVelocityChange.y;
+            return;
+        }
         RecordContact(new EnemyContactInfo(
             groundHit.collider, groundHit.point, groundHit.normal,
             predictedVelocity));
@@ -681,14 +856,13 @@ public sealed class EnemyTriggerMovementMotor
                     bodyCollider, GetColliderWorldPosition(bodyPosition),
                     bodyCollider.transform.rotation,
                     obstacle, obstacle.transform.position, obstacle.transform.rotation,
-                    out Vector3 direction, out float distance))
+                    out _, out float distance))
             {
                 continue;
             }
 
-            direction.z = 0f;
-            if (direction.sqrMagnitude > MIN_PLANAR_NORMAL * MIN_PLANAR_NORMAL &&
-                distance > MOVEMENT_SKIN * 0.5f)
+            // XYだけで解消できない奥行き方向の重なりも、安全位置の判定では除外しない。
+            if (distance > MOVEMENT_SKIN * 0.5f)
             {
                 return true;
             }
@@ -803,7 +977,14 @@ public sealed class EnemyTriggerMovementMotor
     private RaycastHit[] CastBody(Vector3 direction, float distance,
         int movementMask, out int count)
     {
-        GetGeometry(enemyRigidbody.position, out Vector3 center, out Vector3 halfExtents,
+        return CastBodyFromPosition(enemyRigidbody.position, direction, distance,
+            movementMask, out count);
+    }
+
+    private RaycastHit[] CastBodyFromPosition(Vector3 position, Vector3 direction, float distance,
+        int movementMask, out int count)
+    {
+        GetGeometry(position, out Vector3 center, out Vector3 halfExtents,
             out Quaternion rotation, out Vector3 capsuleA, out Vector3 capsuleB,
             out float capsuleRadius);
 

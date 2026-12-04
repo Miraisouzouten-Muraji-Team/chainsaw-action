@@ -1108,7 +1108,7 @@ public sealed class MeshPlaneSplitter
     /// </summary>
     /// <remarks>
     /// 境界検証はCutSegment生成後かつCap生成前に行う。通常攻撃のCut Rangeのような
-    /// 利用側固有ルールをMesh分割アルゴリズムへ依存させず、従来の失敗タイミングを維持するための内部入口。
+    /// 利用側固有ルールをMesh分割アルゴリズムへ依存させず、補正済みPlaneの実切断境界も検証するための内部入口。
     /// Plane上頂点fan対応は呼び出し側で必要な場合だけ有効にする。
     /// </remarks>
     internal bool TrySplit(
@@ -2431,7 +2431,7 @@ public sealed class MeshPlaneSplitter
         }
 
         // 切断境界に対する利用側固有の制約は、Mesh分割処理へ持ち込まず呼び出し側で検証する。
-        // 通常攻撃ではCut Range検証をここで差し込み、従来と同じくCap生成前に失敗させる。
+        // 通常攻撃では候補選定時のPlane補正後も、実切断境界がCut Range内かここで最終検証する。
         if (cutBoundaryValidator != null)
         {
             var cutBoundaryPoints =

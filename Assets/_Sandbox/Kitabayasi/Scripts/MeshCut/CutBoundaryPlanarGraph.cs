@@ -89,7 +89,7 @@ internal sealed class CutBoundaryPlanarGraph
     {
         graph = null; reason = null;
         if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
-        { reason = "制約辺数が安全範囲外です。"; return false; }
+        { reason = $"制約辺数が安全範囲外です。Count={source.Count}, Allowed=[3, {MAX_SOURCE_EDGES}]"; return false; }
         var g = new CutBoundaryPlanarGraph(source, axisU, axisV, epsilon);
         foreach (var edge in source)
         {
@@ -99,6 +99,9 @@ internal sealed class CutBoundaryPlanarGraph
             edge.Splits ??= new List<(double, int, int)>(2);
             edge.Splits.Clear(); edge.Splits.Add((0, a, edge.FirstId)); edge.Splits.Add((1, b, edge.SecondId));
         }
+        // 交差点で辺を細分しても各既存頂点の入出次数の差は変化しない。
+        // 開いた方向付き境界はCDTや交差探索を実行する前に棄却する。
+        if (!g.TryValidateEndpointBalance(out reason)) return false;
         if (!g.TryResolveIntersections(true, ref nextId, out reason)) return false;
         g.constraints = new Dictionary<long, Edge>(source.Count);
         var incoming = new int[g.Nodes.Count]; var outgoing = new int[g.Nodes.Count];
@@ -121,6 +124,33 @@ internal sealed class CutBoundaryPlanarGraph
         }
         graph = g;
         return true;
+    }
+
+    private bool TryValidateEndpointBalance(out string reason)
+    {
+        int nodeCount = Nodes.Count;
+        int[] balances = ArrayPool<int>.Shared.Rent(nodeCount);
+        try
+        {
+            Array.Clear(balances, 0, nodeCount);
+            foreach (var edge in SourceEdges)
+            {
+                balances[edge.Splits[0].Node]--;
+                balances[edge.Splits[1].Node]++;
+            }
+            for (int node = 0; node < nodeCount; node++)
+            {
+                if (balances[node] == 0) continue;
+                reason = $"方向付き境界が閉じていません（事前検証: Node={node}, In-Out={balances[node]}, Edges={SourceEdges.Count}）。";
+                return false;
+            }
+            reason = null;
+            return true;
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(balances);
+        }
     }
 
     internal static bool TryBuildSimple(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,

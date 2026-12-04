@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -25,6 +25,11 @@ public class EnemyHealthBar : MonoBehaviour
     [Tooltip("直前に受けたダメージを赤色で表示しておく時間。")]
     [SerializeField, Min(0f)]
     private float damageDisplayDuration = 0.5f;
+
+    // Slider全体の寸法を死亡演出に引き継ぐ。残HPで縮むFill Rectは使わない。
+    public RectTransform SplitDisplayRect => currentHealthSlider != null
+        ? (RectTransform)currentHealthSlider.transform
+        : (RectTransform)transform;
 
     private EnemyHealth enemyHealth;
     private Coroutine damageDisplayCoroutine;

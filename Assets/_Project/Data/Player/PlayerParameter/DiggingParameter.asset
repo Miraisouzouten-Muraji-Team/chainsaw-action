@@ -15,6 +15,7 @@ MonoBehaviour:
   inputMode: 1
   preparationCooldownSeconds: 0.3
   bonusThreshold: 0.8
+  bonusActiveSeconds: 1
   weakAttackSeparationGap: 0.1
   floorSpeedDivisor: 3
   floorDashPower: 15

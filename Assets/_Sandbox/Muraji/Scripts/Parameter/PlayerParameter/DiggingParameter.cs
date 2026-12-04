@@ -15,9 +15,13 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float preparationCooldownSeconds = 0.15f;
 
-    [Tooltip("開始ボーナスに必要な回転速度の割合")]
+    [Tooltip("ボーナスを発動できるアクセル値の割合です。再び食い込むか、一度この割合を下回ってから到達すると再発動できます。")]
     [Range(0f, 1f)]
     public float bonusThreshold = 0.8f;
+
+    [Tooltip("ボーナス発動から効果が切れるまでのゲーム内秒数です。時間切れではアクセル値を減らしません。0でボーナスを無効にします。")]
+    [Min(0f)]
+    public float bonusActiveSeconds = 3f;
 
     [Tooltip("弱攻撃の初段で本体が重なったとき、敵の当たり判定とプレイヤーの間に空ける横の距離です。")]
     [Min(0f)]

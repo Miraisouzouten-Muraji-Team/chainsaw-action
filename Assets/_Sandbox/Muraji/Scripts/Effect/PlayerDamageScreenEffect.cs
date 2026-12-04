@@ -2,29 +2,27 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-// 作成済みの被弾専用Volumeを、Weightだけで表示・非表示にする。
+// 残りHPが指定割合を下回っている間、HPに応じた濃さで赤い縁を表示する。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(Volume))]
 public sealed class PlayerDamageScreenEffect : MonoBehaviour
 {
-    [Tooltip("被弾後の残りHPがこの割合以下のときに赤い縁を表示します。20なら最大HPの20%以下、100なら生存中のすべての被弾が対象です。0なら表示しません。")]
-    [SerializeField, Range(0f, 100f)] private float lowHealthPercent = 20f;
+    [Tooltip("残りHPがこの割合未満の間、赤い縁を表示します。50ならHPが50%未満で表示し、50%以上に回復すると消えます。0なら表示しません。")]
+    [SerializeField, Range(0f, 100f)] private float persistentHealthPercent = 50f;
 
     [Tooltip("赤い縁の表示条件を判定するプレイヤーのPlayerHealthを指定します。未指定の場合は自分または親から取得します。独立したVolumeの場合は必ず指定してください。")]
     [SerializeField] private PlayerHealth playerHealth;
 
-    [Tooltip("被弾演出の維持時間と、消えるまでの時間を設定したアセットです。色・濃さ・ぼかしは専用VolumeのProfileで設定します。")]
+    [Tooltip("残りHPに応じた赤の濃さをカーブで設定するアセットです。")]
     [SerializeField] private PlayerDamageScreenData screenData;
 
     [Tooltip("被弾用Volumeの優先度です。通常のVolumeより大きくしてください。")]
     [SerializeField] private float volumePriority = 100f;
 
     private Volume damageVolume;
-    private float elapsedTime;
-    private float holdDuration;
-    private float fadeDuration;
+    private Vignette runtimeVignette;
+    private Color vignetteBaseColor;
     private bool initialized;
-    private bool isPlaying;
 
     // 作成済みのProfileとVignetteを確認し、専用Volumeを非表示で初期化する。
     private void Awake()
@@ -59,74 +57,78 @@ public sealed class PlayerDamageScreenEffect : MonoBehaviour
             return;
         }
 
-        // ProfileとOverrideの参照・値は変更しない。専用Volumeの影響度だけを制御する。
+        // このVolumeの実行時Profileだけに色を反映し、共有アセットの色を保持する。
+        if (vignette.color.overrideState &&
+            damageVolume.profile.TryGet<Vignette>(out Vignette instance))
+        {
+            runtimeVignette = instance;
+            vignetteBaseColor = instance.color.value;
+        }
+
         damageVolume.isGlobal = true;
         damageVolume.priority = volumePriority;
         damageVolume.weight = 0f;
         initialized = true;
     }
 
-    // 被ダメージ適用後に呼び、残りHPがInspectorの指定割合以下の場合だけ演出を開始する。
+    // 敵の攻撃でHPが変わった直後にも表示を同期する。
     public void PlayDamageEffect()
     {
-        if (!initialized || !isActiveAndEnabled || screenData == null ||
-            damageVolume == null || !damageVolume.isActiveAndEnabled)
-        {
-            return;
-        }
-
-        if (!CanShowDamageEffect())
-        {
-            ResetEffect();
-            return;
-        }
-
-        holdDuration = screenData.HoldDuration;
-        fadeDuration = screenData.FadeDuration;
-        elapsedTime = 0f;
-        isPlaying = true;
-        damageVolume.weight = 1f;
+        RefreshAppearance();
     }
 
-    // 有効なHP情報を使い、指定割合ちょうどを含む低HP状態か判定する。
-    private bool CanShowDamageEffect()
+    // 有効化された時点のHPで、赤い縁の表示を決める。
+    private void OnEnable()
     {
-        return playerHealth != null && playerHealth.isActiveAndEnabled &&
-            playerHealth.MaxHealth > 0f && !playerHealth.IsDead &&
-            playerHealth.CurrentHealth <= playerHealth.MaxHealth *
-                (Mathf.Clamp(lowHealthPercent, 0f, 100f) / 100f);
+        RefreshAppearance();
     }
 
-    // ゲーム内時間で表示とフェードを進め、回復・死亡・参照喪失時は表示を解除する。
+    // 被弾以外のHP変化や、回復・死亡・参照先の無効化も表示に反映する。
     private void FixedUpdate()
     {
-        if (!isPlaying || damageVolume == null) return;
-
-        if (!CanShowDamageEffect())
-        {
-            ResetEffect();
-            return;
-        }
-
-        elapsedTime += Time.fixedDeltaTime;
-        if (elapsedTime < holdDuration) return;
-
-        if (fadeDuration <= 0f || elapsedTime >= holdDuration + fadeDuration)
-        {
-            ResetEffect();
-            return;
-        }
-
-        damageVolume.weight = 1f - Mathf.Clamp01((elapsedTime - holdDuration) / fadeDuration);
+        RefreshAppearance();
     }
 
-    // 死亡・復活時などに表示と経過時間をリセットする。
+    // 閾値未満の生存中は赤い縁を表示し、残りHPに合わせて色を更新する。
+    private void RefreshAppearance()
+    {
+        if (!initialized || !isActiveAndEnabled || screenData == null ||
+            damageVolume == null || !damageVolume.isActiveAndEnabled ||
+            playerHealth == null || !playerHealth.isActiveAndEnabled ||
+            playerHealth.MaxHealth <= 0f || playerHealth.IsDead)
+        {
+            ResetEffect();
+            return;
+        }
+
+        float threshold = Mathf.Clamp01(persistentHealthPercent / 100f);
+        if (playerHealth.CurrentHealth >= playerHealth.MaxHealth * threshold)
+        {
+            ResetEffect();
+            return;
+        }
+
+        float healthRatio = playerHealth.CurrentHealth / playerHealth.MaxHealth;
+        float strength = screenData.EvaluateTint(healthRatio);
+        if (runtimeVignette != null)
+        {
+            // 赤の濃さだけを補間し、縁の広がりはVolume Profileの設定を使う。
+            runtimeVignette.color.value = Color.Lerp(Color.white, vignetteBaseColor, strength);
+            damageVolume.weight = strength > 0f ? 1f : 0f;
+            return;
+        }
+
+        // ColorのOverrideがないProfileでは、Weightに濃さを反映する。
+        damageVolume.weight = strength;
+    }
+
+    // 死亡・リスポーン・無効化の通知で表示を消し、実行時の色を初期値へ戻す。
     public void ResetEffect()
     {
-        isPlaying = false;
-        elapsedTime = 0f;
         if (initialized && damageVolume != null)
             damageVolume.weight = 0f;
+        if (runtimeVignette != null)
+            runtimeVignette.color.value = vignetteBaseColor;
     }
 
     // 無効化後に赤い縁取りを残さない。Profileの参照は維持する。

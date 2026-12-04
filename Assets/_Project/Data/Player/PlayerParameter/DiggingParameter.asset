@@ -15,6 +15,7 @@ MonoBehaviour:
   inputMode: 1
   preparationCooldownSeconds: 0.3
   bonusThreshold: 0.8
+  bonusActiveSeconds: 1
   weakAttackSeparationGap: 0.1
   floorSpeedDivisor: 3
   floorDashPower: 15
@@ -28,6 +29,11 @@ MonoBehaviour:
   ceilingSpeedDivisor: 5
   ceilingDashPower: 15
   ceilingEvadeTime: 0.35
+  wallAndCeilingTipInset: 1
+  movementEnemyDiggingBufferSeconds: 2
+  movementEnemyDiggingBufferExtraReach: 0.5
+  enemyTipInsetDistance: 1
+  enemyTipInsetSeconds: 0.5
   enemyAttackInterval: 0.15
   enemyConsumeAmount: 0
   bonusEnemyConsumeAmount: 0

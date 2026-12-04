@@ -15,9 +15,13 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float preparationCooldownSeconds = 0.15f;
 
-    [Tooltip("開始ボーナスに必要な回転速度の割合")]
+    [Tooltip("ボーナスを発動できるアクセル値の割合です。再び食い込むか、一度この割合を下回ってから到達すると再発動できます。")]
     [Range(0f, 1f)]
     public float bonusThreshold = 0.8f;
+
+    [Tooltip("ボーナス発動から効果が切れるまでのゲーム内秒数です。時間切れではアクセル値を減らしません。0でボーナスを無効にします。")]
+    [Min(0f)]
+    public float bonusActiveSeconds = 3f;
 
     [Tooltip("弱攻撃の初段で本体が重なったとき、敵の当たり判定とプレイヤーの間に空ける横の距離です。")]
     [Min(0f)]
@@ -74,7 +78,23 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float ceilingEvadeTime = 0.35f;
 
+    [Header("壁・天井の刃先")]
+    [Tooltip("壁登りと天井移動の姿勢が固定されたときに、刃先を接触面の内側へ入れる深さです。シーンの距離単位で、0なら表面に合わせます。")]
+    [Min(0f)] public float wallAndCeilingTipInset = 0.06f;
+
     [Header("敵：消費は攻撃1回ごと")]
+    [Tooltip("床・壁・天井への移動食い込みを開始してから、敵食い込みに派生できる秒数です。0で移動中の敵派生を無効にします。")]
+    [Min(0f)] public float movementEnemyDiggingBufferSeconds = 2f;
+
+    [Tooltip("予約済みの敵に接続できる距離の余裕です。中央センサーの中心から当たった場所までを測り、センサーの大きさにこの距離を加えます。")]
+    [Min(0f)] public float movementEnemyDiggingBufferExtraReach = 1f;
+
+    [Tooltip("通常の敵食い込みで、最初の刺し位置から刃先をさらに奥へ入れる最大距離です。0なら開始位置のまま追従します。")]
+    [Min(0f)] public float enemyTipInsetDistance = 0.22f;
+
+    [Tooltip("通常の敵食い込み姿勢が固定された後、刃先が最大の深さに達するまでの秒数です。0なら姿勢固定後すぐに最大深さを使います。")]
+    [Min(0f)] public float enemyTipInsetSeconds = 0.45f;
+
     [Tooltip("連続攻撃の間隔（秒）")]
     [Min(0.01f)]
     public float enemyAttackInterval = 0.1f;

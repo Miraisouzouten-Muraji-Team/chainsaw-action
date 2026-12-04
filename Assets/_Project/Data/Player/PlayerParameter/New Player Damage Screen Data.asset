@@ -12,8 +12,27 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 65c31e60e6b284441882b5122f20a926, type: 3}
   m_Name: New Player Damage Screen Data
   m_EditorClassIdentifier: Assembly-CSharp::PlayerDamageScreenData
-  vignetteColor: {r: 1, g: 0, b: 0, a: 1}
-  intensity: 0.4
-  smoothness: 0.3
-  holdDuration: 0.08
-  fadeDuration: 0.35
+  tintByRemainingHealth:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: -0.00007671118
+      value: 0.9999798
+      inSlope: -0.012850237
+      outSlope: -0.012850237
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0.14229524
+    - serializedVersion: 3
+      time: 0.7991333
+      value: -0.50064546
+      inSlope: -0.020110989
+      outSlope: -0.020110989
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.09876378
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4

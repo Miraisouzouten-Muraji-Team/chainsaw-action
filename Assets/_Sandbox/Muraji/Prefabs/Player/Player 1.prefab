@@ -559,7 +559,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 776dc5136991bf548905828379b952e4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerDamageScreenEffect
-  lowHealthPercent: 20
+  persistentHealthPercent: 50
   playerHealth: {fileID: 4650627760080565291}
   screenData: {fileID: 11400000, guid: 40da88de0547b0c459193a624d717edf, type: 2}
   volumePriority: 100
@@ -718,6 +718,37 @@ CapsuleCollider:
   m_Height: 0.024759492
   m_Direction: 1
   m_Center: {x: -0.00038057013, y: 0.0021032903, z: 1.344042e-13}
+--- !u!1 &5029978692411423022
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2272801477333297074}
+  m_Layer: 12
+  m_Name: EffectPoint
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2272801477333297074
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5029978692411423022}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.9, y: 1.1, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2710749393844264851}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &5408783177094120700
 GameObject:
   m_ObjectHideFlags: 0
@@ -945,7 +976,7 @@ Transform:
   m_GameObject: {fileID: 6525042271655962021}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0.876, y: 0.992, z: 0}
+  m_LocalPosition: {x: 1.35, y: 1.5, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1007,6 +1038,7 @@ Transform:
   - {fileID: 6721667708137078184}
   - {fileID: 73539903849341666}
   - {fileID: 8533930020195794940}
+  - {fileID: 2272801477333297074}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!54 &1407844629575893527
@@ -1181,6 +1213,7 @@ MonoBehaviour:
   chainsawAttack: {fileID: 3797053096475727516}
   diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
   enemyReboundAttackData: {fileID: 11400000, guid: b016c94d89eb1e94e9f81eacdb57a5f8, type: 2}
+  chainsawTip: {fileID: 0}
   weakAttackDiggingData: {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
   airWeakAttackDiggingData: {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
   movementContactKnockbackData: {fileID: 11400000, guid: 7cd2788a510bc254cb560322cba2f3ce, type: 2}
@@ -1505,7 +1538,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 48ab7d84ba210fd45b6eb7fe6df0655b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::DamagePopupPresenter
-  fontAsset: {fileID: 11400000, guid: 7301a8996796e8b49a93d223a26812b0, type: 2}
+  fontAsset: {fileID: 11400000, guid: 700f79825542c9b4196bd23a7aa257b4, type: 2}
   worldCamera: {fileID: 0}
   worldOffset: {x: 0, y: 0.45, z: 0}
   sortingOrder: 2000

@@ -22,6 +22,8 @@ MonoBehaviour:
   airJumpForce: 40
   coyoteTime: 0.15
   gravityScale: 7
+  airAscentGravityMultiplier: 1
+  airDescentGravityMultiplier: 1
   jumpStartGravityMultiplier: 0.162
   maxFallGravityMultiplier: 3
   fallGravityIncreaseTime: 1.5

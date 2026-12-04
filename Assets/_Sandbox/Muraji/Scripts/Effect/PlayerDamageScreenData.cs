@@ -1,15 +1,23 @@
 using UnityEngine;
 
-// 被弾演出の表示時間を管理する。色・濃さ・ぼかしは専用VolumeのProfileで設定する。
+// 残りHPに応じた画面の赤の濃さを設定する。
 [CreateAssetMenu(menuName = "Player/PlayerDamageScreenData")]
 public sealed class PlayerDamageScreenData : ScriptableObject
 {
-    [Tooltip("最大の強さを保つ秒数です。その後、徐々に消えます。")]
-    [SerializeField, Min(0f)] private float holdDuration = 0.08f;
+    [Tooltip("Xは残りHPの割合です。0がHP 0%、0.2が20%、1が100%です。Yは赤の濃さで、0が演出なし、1がVolume Profileに設定した色の濃さです。")]
+    [SerializeField]
+    private AnimationCurve tintByRemainingHealth = new AnimationCurve(
+        new Keyframe(0f, 1f, -1.75f, -1.75f),
+        new Keyframe(0.2f, 0.65f, -1.75f, -0.5625f),
+        new Keyframe(1f, 0.2f, -0.5625f, -0.5625f));
 
-    [Tooltip("最大の強さから完全に消えるまでの秒数です。0なら維持時間の終了時に消します。")]
-    [SerializeField, Min(0f)] private float fadeDuration = 0.35f;
+    // 残りHPの割合を、赤をかける強さへ変換する。
+    public float EvaluateTint(float remainingHealth)
+    {
+        if (tintByRemainingHealth == null || tintByRemainingHealth.length == 0)
+            return 1f;
 
-    public float HoldDuration => Mathf.Max(0f, holdDuration);
-    public float FadeDuration => Mathf.Max(0f, fadeDuration);
+        float strength = tintByRemainingHealth.Evaluate(Mathf.Clamp01(remainingHealth));
+        return float.IsNaN(strength) ? 1f : Mathf.Clamp01(strength);
+    }
 }

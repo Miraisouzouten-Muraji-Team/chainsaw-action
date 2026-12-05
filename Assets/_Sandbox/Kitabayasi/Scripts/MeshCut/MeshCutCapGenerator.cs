@@ -4,6 +4,7 @@ using UnityEngine;
 using CutSegment = MeshPlaneSplitter.CutSegment;
 using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
+using CapRegionSource = CutSurfaceEmissionData.CapRegionSource;
 
 /// <summary>通常分割の制約グラフ、CDT、境界整合性検証とCap追加を統括する。</summary>
 internal sealed class MeshCutCapGenerator
@@ -14,7 +15,7 @@ internal sealed class MeshCutCapGenerator
         float uvScale, float epsilon, int capSubMesh, int firstCutId, int nextId,
         Func<IReadOnlyList<Vector3>, string> boundaryValidator, bool diagnostics,
         bool useFastPath, bool hasDeferredSourceTriangles, out bool fastPathSucceeded, out string reason,
-        out List<CutBoundaryPlanarGraph> validatedGraphs, List<Vector4> emissionData)
+        out List<CutBoundaryPlanarGraph> validatedGraphs, List<CapRegionSource> emissionSources)
     {
         fastPathSucceeded = false;
         validatedGraphs = null;
@@ -28,7 +29,7 @@ internal sealed class MeshCutCapGenerator
         {
             if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
-                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason, emissionData))
+                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason, emissionSources))
             {
                 fastPathSucceeded = true;
                 if (diagnostics)
@@ -36,7 +37,7 @@ internal sealed class MeshCutCapGenerator
                 reason = null;
                 return true;
             }
-            emissionData?.Clear();
+            emissionSources?.Clear();
             if (diagnostics) Debug.Log($"[MeshCutBoundaryDiagnostic][CapFallback] Reason={fallbackReason}");
         }
 
@@ -93,7 +94,7 @@ internal sealed class MeshCutCapGenerator
                 refreshSurfaceOffsets |= interiorNodes != null;
             }
             if (!TryValidateCap(graph, selected, plane.normal, interiorNodes, ref nextId,
-                    out int[] cornerIds, out int[] emissionRegions, out reason, emissionData))
+                    out int[] cornerIds, out int[] emissionRegions, out reason, emissionSources))
                 return Fail(diagnostics, reason, out reason);
             if (repairedId < 0 && graph.IntersectionCount > 0)
             {
@@ -147,7 +148,7 @@ internal sealed class MeshCutCapGenerator
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, bool hasDeferredSourceTriangles,
         ref int nextId, ref int cdtRuns, ref int graphBuilds, ref int pairTests,
-        out List<CutBoundaryPlanarGraph> graphs, out string reason, List<Vector4> emissionData)
+        out List<CutBoundaryPlanarGraph> graphs, out string reason, List<CapRegionSource> emissionSources)
     {
         graphs = null;
         // 保留面は元頂点IDだけを使う。各制約辺に切断交点IDがあれば、面を追加後も
@@ -180,7 +181,7 @@ internal sealed class MeshCutCapGenerator
             var selected = new List<int>(all.Count);
             if (!graph.TryClassify(all, selected, out _, out reason) ||
                 !TryValidateCap(graph, selected, plane.normal, null, ref nextId,
-                    out int[] ids, out int[] emissionRegions, out reason, emissionData))
+                    out int[] ids, out int[] emissionRegions, out reason, emissionSources))
                 return false;
             plans.Add((graph, selected, ids, emissionRegions));
         }
@@ -313,7 +314,7 @@ internal sealed class MeshCutCapGenerator
 
     private static bool TryValidateCap(CutBoundaryPlanarGraph graph, List<int> triangles, Vector3 normal,
         HashSet<int> interiorNodes, ref int nextId, out int[] cornerIds, out int[] emissionRegions,
-        out string reason, List<Vector4> emissionData)
+        out string reason, List<CapRegionSource> emissionSources)
     {
         cornerIds = null; emissionRegions = null; reason = null;
         var required = graph.GetConstraints();
@@ -388,7 +389,7 @@ internal sealed class MeshCutCapGenerator
         if (!(expectedArea > 0) || Math.Abs(area - expectedArea) > Math.Max(Math.Abs(expectedArea) * 1e-8, 1e-14))
         { reason = "断面と境界の総面積が一致しません。"; return false; }
 
-        if (emissionData != null)
+        if (emissionSources != null)
         {
             // fan検証が終わった配列を再利用し、辺を共有する断面だけを同じ発光領域にする。
             // 同じ平面上に投影された別の島や、頂点だけで接する島の輪郭は混ぜない。
@@ -399,8 +400,19 @@ internal sealed class MeshCutCapGenerator
                 if (incidence.Count == 2)
                     Union(parents, incidence.FirstCorner / 3, incidence.SecondCorner / 3);
             }
-            for (int i = 0; i < triangleCount; i++) parents[i] = Find(parents, i);
-            CutSurfaceEmissionData.AppendRegions(graph, triangles, parents, seen, emissionData);
+            // 頂点fan用配列の空いた範囲を根から領域番号への対応表に使う。
+            // UV1の番号は候補内で 1 から連番にし、BVHの配置は最終Piece確定後に決める。
+            int firstRegion = emissionSources.Count == 0 ? 1 : emissionSources[emissionSources.Count - 1].NextRegion;
+            int nextRegion = firstRegion;
+            for (int i = 0; i < triangleCount; i++)
+            {
+                parents[i] = Find(parents, i);
+                if (parents[i] == i)
+                    parents[triangleCount + i] = nextRegion++;
+            }
+            for (int i = 0; i < triangleCount; i++)
+                parents[i] = parents[triangleCount + parents[i]];
+            emissionSources.Add(new CapRegionSource(graph, triangles, parents, seen, firstRegion, nextRegion));
             emissionRegions = parents;
         }
         return true;

@@ -309,7 +309,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 8649740849393938690}
   targetMeshFilter: {fileID: 0}
-  cutSurfaceMaterial: {fileID: 2100000, guid: 8fccef3da4d8bef458523fc0ccbdeb2c, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10

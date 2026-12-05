@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.Pool;
 
 /// <summary>
 /// チェンソー軌跡から切断Planeを決定し、共通Mesh分割処理へ切断を依頼する。
@@ -138,6 +139,7 @@ public sealed partial class ChainsawMeshCutProcessor
         {
         pieceMeshes = new List<Mesh>();
         failureReason = null;
+        cutEmissionData?.Clear();
 
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
         enableDiagnostics = false;
@@ -175,6 +177,7 @@ public sealed partial class ChainsawMeshCutProcessor
         float[] sourceVertexPlaneDistances = null;
         BvhBounds[] refitBounds = null;
         bool[] refitReferencedVertices = null;
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null;
 
         try
         {
@@ -324,6 +327,8 @@ public sealed partial class ChainsawMeshCutProcessor
             }
 
             Func<IReadOnlyList<Vector3>, string> validateCutBoundary = ValidateCutBoundary;
+            if (cutEmissionData != null)
+                cutEmissionSources = ListPool<CutSurfaceEmissionData.CapRegionSource>.Get();
 
             string TrySplitCandidate(Plane plane, bool hasPlaneTouchingEdges)
             {
@@ -355,7 +360,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     referencedVertices == null ? default :
                         (sourceVertexPlaneDistanceGenerations, planeDistanceGeneration, referencedVertices),
                     useCapFastPath,
-                    cutEmissionData);
+                    cutEmissionSources);
 
                 if (enableDiagnostics)
                 {
@@ -464,10 +469,15 @@ public sealed partial class ChainsawMeshCutProcessor
             }
 
             pieceMeshes = splitPieces;
+            if (cutEmissionSources != null)
+                CutSurfaceEmissionData.Build(cutEmissionSources, cutEmissionData);
             return true;
         }
         finally
         {
+            if (cutEmissionSources != null)
+                ListPool<CutSurfaceEmissionData.CapRegionSource>.Release(cutEmissionSources);
+
             if (sourceVertexPlaneDistances != null)
             {
                 ArrayPool<float>.Shared.Return(sourceVertexPlaneDistances, false);

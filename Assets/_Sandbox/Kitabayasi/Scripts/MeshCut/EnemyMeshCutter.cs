@@ -187,6 +187,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         new ChainsawMeshCutProcessor();
 
     private Texture2D cutBoundaryTexture;
+    // SetPropertyBlockは値をコピーする。Piece有効化中の再入でも使用中のBlockを共有しない。
+    private static readonly ObjectPool<MaterialPropertyBlock> cutPropertyBlockPool =
+        new ObjectPool<MaterialPropertyBlock>(() => new MaterialPropertyBlock(), actionOnRelease: block => block.Clear());
 
     private readonly List<Mesh> runtimePieceMeshes =
         new List<Mesh>();
@@ -327,6 +330,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         }
 
         List<Vector4> cutEmissionData = null;
+        MaterialPropertyBlock cutProperties = null;
         try
         {
             if (ShouldRunDiagnostics)
@@ -454,16 +458,32 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             runtimePieceMeshes.AddRange(finalPieceMeshes);
 
-            MaterialPropertyBlock cutProperties = null;
+            if (cutEmissionData != null && cutEmissionData.Count > 0)
+            {
+                try
+                {
+                    cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cutEmissionData);
+                    if (cutBoundaryTexture != null)
+                    {
+                        cutProperties = cutPropertyBlockPool.Get();
+                        cutProperties.SetTexture(CutSurfaceEmissionData.BoundaryTextureId, cutBoundaryTexture);
+                        cutProperties.SetFloat(CutSurfaceEmissionData.HasBoundaryDataId, 1f);
+                    }
+                }
+                catch (System.Exception exception)
+                {
+                    if (cutProperties != null)
+                        cutPropertyBlockPool.Release(cutProperties);
+                    cutProperties = null;
+                    ReleaseCutBoundaryTexture();
+                    Debug.LogException(exception, this);
+                }
+            }
+            // Apply後にパック済みListは不要。Piece有効化の前に次の切断へ再利用できるよう返す。
             if (cutEmissionData != null)
             {
-                cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cutEmissionData);
-                if (cutBoundaryTexture != null)
-                {
-                    cutProperties = new MaterialPropertyBlock();
-                    cutProperties.SetTexture(CutSurfaceEmissionData.BoundaryTextureId, cutBoundaryTexture);
-                    cutProperties.SetFloat(CutSurfaceEmissionData.HasBoundaryDataId, 1f);
-                }
+                ListPool<Vector4>.Release(cutEmissionData);
+                cutEmissionData = null;
             }
 
             if (ShouldRunDiagnostics)
@@ -530,6 +550,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         }
         finally
         {
+            if (cutProperties != null)
+                cutPropertyBlockPool.Release(cutProperties);
             if (cutEmissionData != null)
                 ListPool<Vector4>.Release(cutEmissionData);
             if (!hasCompletedCut)

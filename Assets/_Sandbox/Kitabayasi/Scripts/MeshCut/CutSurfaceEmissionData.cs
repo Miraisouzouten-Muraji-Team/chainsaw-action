@@ -1,3 +1,4 @@
+using System;
 using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
@@ -11,6 +12,28 @@ internal static class CutSurfaceEmissionData
     // シェーダーと共通のテクスチャ幅。索引0は境界データなしを表す。
     private const int TextureWidth = 256;
     private const int EdgesPerLeaf = 4;
+    private const int MaxExactTexelIndex = 1 << 24;
+
+    internal readonly struct CapRegionSource
+    {
+        internal readonly CutBoundaryPlanarGraph Graph;
+        internal readonly List<int> Triangles;
+        internal readonly int[] TriangleRegions;
+        internal readonly Dictionary<long, (int Count, int Balance, int FirstCorner, int SecondCorner)> Incidences;
+        internal readonly int FirstRegion, NextRegion;
+
+        internal CapRegionSource(CutBoundaryPlanarGraph graph, List<int> triangles, int[] triangleRegions,
+            Dictionary<long, (int Count, int Balance, int FirstCorner, int SecondCorner)> incidences,
+            int firstRegion, int nextRegion)
+        {
+            Graph = graph;
+            Triangles = triangles;
+            TriangleRegions = triangleRegions;
+            Incidences = incidences;
+            FirstRegion = firstRegion;
+            NextRegion = nextRegion;
+        }
+    }
 
     private struct Region
     {
@@ -19,21 +42,65 @@ internal static class CutSurfaceEmissionData
         public float TriangleRadius;
     }
 
-    internal static void AppendRegions(CutBoundaryPlanarGraph graph, List<int> triangles, int[] roots,
-        Dictionary<long, (int Count, int Balance, int FirstCorner, int SecondCorner)> incidences,
-        List<Vector4> data)
+    internal static void Build(List<CapRegionSource> sources, List<Vector4> data)
     {
-        int triangleCount = triangles.Count / 3;
-        Region[] regions = ArrayPool<Region>.Shared.Rent(triangleCount);
-        Vector4[] segments = ArrayPool<Vector4>.Shared.Rent(graph.Edges.Count);
+        if (sources.Count == 0)
+            return;
+
+        // 各領域の2テクセルを先に確保する。UV1の領域番号は木のサイズに依存しない。
         try
         {
-            System.Array.Clear(regions, 0, triangleCount);
+            int headerCount = checked(1 + 2 * (sources[sources.Count - 1].NextRegion - 1));
+            int edgeCount = 0;
+            foreach (var source in sources)
+                edgeCount = checked(edgeCount + source.Graph.Edges.Count);
+            // 分岐は必ず2子を持つので、葉・分岐・ヘッダーの合計は 1 + E + 3L テクセル。
+            int minimumLeafCount = checked((edgeCount + EdgesPerLeaf - 1) / EdgesPerLeaf);
+            int minimumCount = Mathf.Max(checked(headerCount + edgeCount), checked(1 + edgeCount + 3 * minimumLeafCount));
+            int texelLimit = Mathf.Min(SystemInfo.maxTextureSize, MaxExactTexelIndex / TextureWidth) * TextureWidth;
+            if (minimumCount > texelLimit)
+                return;
+
+            if (data.Capacity < minimumCount)
+                data.Capacity = Mathf.Min(Mathf.NextPowerOfTwo(minimumCount), texelLimit);
+            for (int i = 0; i < headerCount; i++)
+                data.Add(default);
+
+            foreach (var source in sources)
+            {
+                AppendRegions(source, data);
+                if (data.Count > texelLimit)
+                {
+                    data.Clear();
+                    return;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            // 表示用データの失敗は、確定済みのジオメトリ分割へ伝播させない。
+            data.Clear();
+            Debug.LogException(exception);
+        }
+    }
+
+    private static void AppendRegions(CapRegionSource source, List<Vector4> data)
+    {
+        CutBoundaryPlanarGraph graph = source.Graph;
+        List<int> triangles = source.Triangles;
+        int triangleCount = triangles.Count / 3;
+        int regionCount = source.NextRegion - source.FirstRegion;
+        Region[] regions = ArrayPool<Region>.Shared.Rent(regionCount);
+        Vector4[] segments = null;
+        try
+        {
+            segments = ArrayPool<Vector4>.Shared.Rent(graph.Edges.Count);
+            Array.Clear(regions, 0, regionCount);
             foreach (var edge in graph.Edges)
                 regions[Owner(edge)].Count++;
 
             int offset = 0;
-            for (int i = 0; i < triangleCount; i++)
+            for (int i = 0; i < regionCount; i++)
             {
                 regions[i].Start = offset;
                 offset += regions[i].Count;
@@ -50,7 +117,7 @@ internal static class CutSurfaceEmissionData
             // 最大の内接円を持つ三角形から探索を始めれば、穴の中や凹部の外に中心を置かない。
             for (int i = 0; i < triangleCount; i++)
             {
-                ref Region region = ref regions[roots[i]];
+                ref Region region = ref regions[source.TriangleRegions[i] - source.FirstRegion];
                 Vector2 a = ProjectedPoint(graph, triangles[i * 3]);
                 Vector2 b = ProjectedPoint(graph, triangles[i * 3 + 1]);
                 Vector2 c = ProjectedPoint(graph, triangles[i * 3 + 2]);
@@ -66,73 +133,72 @@ internal static class CutSurfaceEmissionData
                 }
             }
 
-            if (data.Count == 0)
-                data.Add(default);
-
             // 根ごとに独立した木を持つ。同じ3D表面に属する複数の島も別の温度分布を持てる。
-            for (int i = 0; i < triangleCount; i++)
+            for (int i = 0; i < regionCount; i++)
             {
                 ref Region region = ref regions[i];
                 if (region.Count == 0)
-                    continue;
+                    throw new InvalidOperationException("切断面の発光領域に境界がありません。");
 
-                int header = data.Count;
-                data.Add(default);
-                data.Add(default);
+                int header = 2 * (source.FirstRegion + i) - 1;
+                int treeStart = data.Count;
                 BuildTree(segments, region.Start, region.Start + region.Count, data,
                     out Vector2 min, out Vector2 max);
-                data[header + 1] = new Vector4(data.Count, 0f, 0f, 0f);
+                int treeEnd = data.Count;
+                data[header + 1] = new Vector4(treeStart, treeEnd, 0f, 0f);
 
                 Vector2 center = region.Center;
-                float depthSquared = DistanceSquared(data, header, center);
+                float depthSquared = DistanceSquared(data, treeStart, treeEnd, center);
                 for (int step = 0; step < 2; step++)
                 {
                     Vector2 start = center;
                     float radius = Mathf.Sqrt(depthSquared) * 0.5f;
-                    RefineCenter(data, header, start + Vector2.right * radius, ref center, ref depthSquared);
-                    RefineCenter(data, header, start - Vector2.right * radius, ref center, ref depthSquared);
-                    RefineCenter(data, header, start + Vector2.up * radius, ref center, ref depthSquared);
-                    RefineCenter(data, header, start - Vector2.up * radius, ref center, ref depthSquared);
+                    RefineCenter(data, treeStart, treeEnd, start + Vector2.right * radius, ref center, ref depthSquared);
+                    RefineCenter(data, treeStart, treeEnd, start - Vector2.right * radius, ref center, ref depthSquared);
+                    RefineCenter(data, treeStart, treeEnd, start + Vector2.up * radius, ref center, ref depthSquared);
+                    RefineCenter(data, treeStart, treeEnd, start - Vector2.up * radius, ref center, ref depthSquared);
                 }
 
                 float extent = Mathf.Max(max.x - min.x, max.y - min.y);
                 data[header] = new Vector4(center.x, center.y,
                     1f / Mathf.Max(Mathf.Sqrt(depthSquared), 1e-12f),
                     1f / Mathf.Max(extent, 1e-12f));
-                region.Start = header;
             }
-
-            for (int i = 0; i < triangleCount; i++)
-                roots[i] = regions[roots[i]].Start;
         }
         finally
         {
-            ArrayPool<Vector4>.Shared.Return(segments);
+            if (segments != null)
+                ArrayPool<Vector4>.Shared.Return(segments);
             ArrayPool<Region>.Shared.Return(regions);
         }
 
         int Owner(CutBoundaryPlanarGraph.Edge edge) =>
-            roots[incidences[CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B)].FirstCorner / 3];
+            source.TriangleRegions[source.Incidences[CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B)].FirstCorner / 3]
+            - source.FirstRegion;
     }
 
-    // 領域ヘッダーに探索の終了索引を持つ。分岐は境界箱とスキップ先、葉は線分を格納する。
+    // 領域ヘッダーに探索の開始・終了索引を持つ。分岐は境界箱とスキップ先、葉は線分を格納する。
     // 深さ優先順に並べることで、フラグメント側に探索スタックを持たせずに済む。
     private static void BuildTree(Vector4[] segments, int start, int end, List<Vector4> data,
-        out Vector2 minimum, out Vector2 maximum)
+        out Vector2 minimum, out Vector2 maximum, bool needLeafBounds = true)
     {
+        int count = end - start;
         minimum = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
         maximum = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
-        for (int i = start; i < end; i++)
+        // 境界箱を出力しない葉は、格納する際の線分読み取りだけで済む。
+        if (needLeafBounds || count > EdgesPerLeaf)
         {
-            Vector4 segment = segments[i];
-            minimum.x = Mathf.Min(minimum.x, Mathf.Min(segment.x, segment.z));
-            minimum.y = Mathf.Min(minimum.y, Mathf.Min(segment.y, segment.w));
-            maximum.x = Mathf.Max(maximum.x, Mathf.Max(segment.x, segment.z));
-            maximum.y = Mathf.Max(maximum.y, Mathf.Max(segment.y, segment.w));
+            for (int i = start; i < end; i++)
+            {
+                Vector4 segment = segments[i];
+                minimum.x = Mathf.Min(minimum.x, Mathf.Min(segment.x, segment.z));
+                minimum.y = Mathf.Min(minimum.y, Mathf.Min(segment.y, segment.w));
+                maximum.x = Mathf.Max(maximum.x, Mathf.Max(segment.x, segment.z));
+                maximum.y = Mathf.Max(maximum.y, Mathf.Max(segment.y, segment.w));
+            }
         }
 
         int node = data.Count;
-        int count = end - start;
         if (count <= EdgesPerLeaf)
         {
             data.Add(new Vector4(-count, 0f, 0f, 0f));
@@ -161,8 +227,8 @@ internal static class CutSurfaceEmissionData
 
         data.Add(default);
         data.Add(new Vector4(minimum.x, minimum.y, maximum.x, maximum.y));
-        BuildTree(segments, start, middle, data, out _, out _);
-        BuildTree(segments, middle, end, data, out _, out _);
+        BuildTree(segments, start, middle, data, out _, out _, false);
+        BuildTree(segments, middle, end, data, out _, out _, false);
         data[node] = new Vector4(data.Count, 0f, 0f, 0f);
     }
 
@@ -172,10 +238,10 @@ internal static class CutSurfaceEmissionData
         return new Vector2((float)point.x, (float)point.y);
     }
 
-    private static void RefineCenter(List<Vector4> data, int header, Vector2 sample,
+    private static void RefineCenter(List<Vector4> data, int treeStart, int treeEnd, Vector2 sample,
         ref Vector2 center, ref float depthSquared)
     {
-        float distance = DistanceSquared(data, header, sample);
+        float distance = DistanceSquared(data, treeStart, treeEnd, sample);
         if (distance > depthSquared)
         {
             center = sample;
@@ -183,10 +249,8 @@ internal static class CutSurfaceEmissionData
         }
     }
 
-    private static float DistanceSquared(List<Vector4> data, int header, Vector2 point)
+    private static float DistanceSquared(List<Vector4> data, int node, int end, Vector2 point)
     {
-        int node = header + 2;
-        int end = (int)data[header + 1].x;
         float best = float.PositiveInfinity;
         while (node < end)
         {
@@ -219,27 +283,32 @@ internal static class CutSurfaceEmissionData
         if (height == 0 || height > SystemInfo.maxTextureSize)
             return null;
 
-        var texture = new Texture2D(TextureWidth, height, TextureFormat.RGBAFloat, false, true)
-        {
-            name = "Cut Boundary Data",
-            filterMode = FilterMode.Point,
-            wrapMode = TextureWrapMode.Clamp
-        };
+        // 1行に収まる場合は、固定の256列アドレスでも同じ座標になる。
+        int width = height == 1 ? Mathf.NextPowerOfTwo(data.Count) : TextureWidth;
+        Texture2D texture = null;
         try
         {
+            texture = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true);
+            texture.name = "Cut Boundary Data";
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
             var pixels = texture.GetRawTextureData<Vector4>();
             for (int i = 0; i < data.Count; i++)
                 pixels[i] = data[i];
             texture.Apply(false, true);
             return texture;
         }
-        catch
+        catch (Exception exception)
         {
-            if (Application.isPlaying)
-                Object.Destroy(texture);
-            else
-                Object.DestroyImmediate(texture);
-            throw;
+            if (texture != null)
+            {
+                if (Application.isPlaying)
+                    UnityEngine.Object.Destroy(texture);
+                else
+                    UnityEngine.Object.DestroyImmediate(texture);
+            }
+            Debug.LogException(exception);
+            return null;
         }
     }
 }

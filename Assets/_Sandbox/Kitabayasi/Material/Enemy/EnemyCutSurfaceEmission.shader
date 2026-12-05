@@ -76,15 +76,17 @@ Shader "Kitabayasi/Enemy Cut Surface Emission"
 
             float4 ReadBoundary(uint index)
             {
-                // CutSurfaceEmissionData.TextureWidth = 256
+                // CutSurfaceEmissionData.TextureWidth = 256。小さい1行テクスチャでも論理索引は同じ。
                 return LOAD_TEXTURE2D(_CutBoundaryData, int2(index & 255u, index >> 8u));
             }
 
-            float BoundaryDistance(float2 planePosition, uint region)
+            float BoundaryDistance(float2 planePosition, uint2 treeRange, float distanceScale, float saturationDistance)
             {
-                uint node = region + 2u;
-                uint end = (uint)ReadBoundary(region + 1u).x;
-                float best = 1e30;
+                uint node = treeRange.x;
+                uint end = treeRange.y;
+                float planeLimit = saturationDistance / distanceScale;
+                // 二乗と正規化の丸めで閾値内の辺を落とさないよう、上限を外側へ広げる。
+                float best = min(1e30, max(1e-30, planeLimit * planeLimit) * 1.000002);
                 [loop]
                 while (node < end)
                 {
@@ -109,15 +111,13 @@ Shader "Kitabayasi/Enemy Cut Surface Emission"
                         best = min(best, dot(delta, delta));
                     }
                 }
-                return sqrt(best);
+                return min(saturationDistance, sqrt(best) * distanceScale);
             }
 
-            float2 NoiseGradient(float2 cell)
+            float2 NoiseGradient(float xHash, float y)
             {
                 // Shader GraphのGradient Noiseと同じ格子ハッシュを使う。
-                cell -= floor(cell / 289.0) * 289.0;
-                float hash = (34.0 * cell.x + 1.0) * cell.x;
-                hash = hash - floor(hash / 289.0) * 289.0 + cell.y;
+                float hash = xHash + y;
                 hash = (34.0 * hash + 1.0) * hash;
                 hash -= floor(hash / 289.0) * 289.0;
                 hash = frac(hash / 41.0) * 2.0 - 1.0;
@@ -127,24 +127,37 @@ Shader "Kitabayasi/Enemy Cut Surface Emission"
             float GradientNoise(float2 noisePosition)
             {
                 float2 cell = floor(noisePosition);
-                float2 local = frac(noisePosition);
+                float2 local = noisePosition - cell;
+                // 4隅で共有する2列・2行の折り返しと、列ごとの第1段ハッシュを先に求める。
+                float2 x = cell.xx + float2(0.0, 1.0);
+                float2 y = cell.yy + float2(0.0, 1.0);
+                x -= floor(x / 289.0) * 289.0;
+                y -= floor(y / 289.0) * 289.0;
+                float2 xHash = (34.0 * x + 1.0) * x;
+                xHash -= floor(xHash / 289.0) * 289.0;
                 float2 blend = local * local * local * (local * (local * 6.0 - 15.0) + 10.0);
-                float a = dot(NoiseGradient(cell), local);
-                float b = dot(NoiseGradient(cell + float2(1, 0)), local - float2(1, 0));
-                float c = dot(NoiseGradient(cell + float2(0, 1)), local - float2(0, 1));
-                float d = dot(NoiseGradient(cell + float2(1, 1)), local - float2(1, 1));
+                float a = dot(NoiseGradient(xHash.x, y.x), local);
+                float b = dot(NoiseGradient(xHash.y, y.x), local - float2(1, 0));
+                float c = dot(NoiseGradient(xHash.x, y.y), local - float2(0, 1));
+                float d = dot(NoiseGradient(xHash.y, y.y), local - float2(1, 1));
                 return lerp(lerp(a, b, blend.x), lerp(c, d, blend.x), blend.y);
             }
 
             float3 HeatGradient(float gradient)
             {
                 float stop = 5.0 * gradient;
-                float t = smoothstep(0.0, 1.0, frac(stop));
-                if (stop < 1.0) return lerp(_CenterColor.rgb, _InnerColor.rgb, t);
-                if (stop < 2.0) return lerp(_InnerColor.rgb, _HotColor.rgb, t);
-                if (stop < 3.0) return lerp(_HotColor.rgb, _MiddleColor.rgb, t);
-                if (stop < 4.0) return lerp(_MiddleColor.rgb, _OuterColor.rgb, t);
-                return lerp(_OuterColor.rgb, _BoundaryColor.rgb, smoothstep(4.0, 5.0, stop));
+                float t = smoothstep(0.0, 1.0, stop - min(floor(stop), 4.0));
+                if (stop < 2.0)
+                {
+                    if (stop < 1.0) return lerp(_CenterColor.rgb, _InnerColor.rgb, t);
+                    return lerp(_InnerColor.rgb, _HotColor.rgb, t);
+                }
+                if (stop < 4.0)
+                {
+                    if (stop < 3.0) return lerp(_HotColor.rgb, _MiddleColor.rgb, t);
+                    return lerp(_MiddleColor.rgb, _OuterColor.rgb, t);
+                }
+                return lerp(_OuterColor.rgb, _BoundaryColor.rgb, t);
             }
 
             void CutFragment(CutVaryings input, out float4 color : SV_Target0
@@ -161,8 +174,17 @@ Shader "Kitabayasi/Enemy Cut Surface Emission"
                 float3 heat = _OuterColor.rgb;
                 if (input.region != 0u && _HasCutBoundaryData > 0.5)
                 {
-                    float4 region = ReadBoundary(input.region);
-                    float distance = BoundaryDistance(input.planePosition, input.region) * region.z;
+                    uint header = input.region * 2u - 1u;
+                    float4 region = ReadBoundary(header);
+                    if (!isfinite(region.z) || region.z <= 0.0)
+                    {
+                        color = float4(heat, 1.0);
+                        return;
+                    }
+
+                    uint2 treeRange = (uint2)ReadBoundary(header + 1u).xy;
+                    float edgeWidth = max(_EdgeWidth, 1e-5);
+                    float distance = BoundaryDistance(input.planePosition, treeRange, region.z, max(1.0, edgeWidth));
                     float gradient = saturate(1.0 - distance);
                     float2 noiseUv = (input.planePosition - region.xy) * (region.w * _NoiseScale);
                     float noise = GradientNoise(noiseUv) + 0.45 * GradientNoise(noiseUv * 2.37 + float2(13.7, 4.1));
@@ -172,7 +194,7 @@ Shader "Kitabayasi/Enemy Cut Surface Emission"
                     float hot = 1.0 - gradient;
                     float emission = _EmissionIntensity * (0.02 + 0.98 * hot * hot * hot);
                     heat = HeatGradient(gradient) * (1.0 + emission * (1.0 + variation));
-                    float rim = _EdgeWidth > 0.0 ? 1.0 - smoothstep(0.0, max(_EdgeWidth, 1e-5), distance) : 0.0;
+                    float rim = _EdgeWidth > 0.0 ? 1.0 - smoothstep(0.0, edgeWidth, distance) : 0.0;
                     heat += _EdgeEmissionColor.rgb * (_EdgeEmissionIntensity * rim);
                 }
                 // HDR値を保持し、カメラの既存Bloomとトーンマッピングに渡す。

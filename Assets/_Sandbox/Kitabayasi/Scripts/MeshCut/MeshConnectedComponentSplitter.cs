@@ -1153,6 +1153,15 @@ public sealed class MeshConnectedComponentSplitter
             return null;
         }
 
+        // Component内はGlobal Triangle Indexの昇順で、発光断面は最後のSubMeshにある。
+        // 末尾がその手前なら、頂点をコピーする前にUV1を省略できる。
+        if (sourceEmissionUv != null &&
+            groupedTriangleIndices[componentStartIndex + componentTriangleCount - 1] <
+                firstTriangleIndexBySubMesh[sourceTrianglesBySubMesh.Count - 1])
+        {
+            sourceEmissionUv = null;
+        }
+
         vertices.Clear();
         normals.Clear();
         uv.Clear();

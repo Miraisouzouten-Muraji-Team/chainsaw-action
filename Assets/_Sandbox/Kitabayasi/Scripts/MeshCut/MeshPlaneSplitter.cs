@@ -1220,10 +1220,10 @@ public sealed class MeshPlaneSplitter
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = true,
-        List<Vector4> cutEmissionData = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
     {
         normalSplitProgress = default;
-        cutEmissionData?.Clear();
+        cutEmissionSources?.Clear();
         bool succeeded =
             TrySplitInternal(
                 sourceMesh,
@@ -1248,7 +1248,7 @@ public sealed class MeshPlaneSplitter
                 getSourceSurfaceComponents,
                 sourcePlaneDistanceCache,
                 useCapFastPath,
-                cutEmissionData);
+                cutEmissionSources);
 
         if (!succeeded && pieceMeshes == null)
         {
@@ -1281,7 +1281,7 @@ public sealed class MeshPlaneSplitter
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false,
-        List<Vector4> cutEmissionData = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
     {
         {
         firstPieceMesh = null;
@@ -1363,7 +1363,7 @@ public sealed class MeshPlaneSplitter
             getSourceSurfaceComponents,
             sourcePlaneDistanceCache,
             useCapFastPath,
-            cutEmissionData);
+            cutEmissionSources);
 
         }
     }
@@ -1534,7 +1534,7 @@ public sealed class MeshPlaneSplitter
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false,
-        List<Vector4> cutEmissionData = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
     {
         {
         firstPieceMesh = null;
@@ -2483,7 +2483,7 @@ public sealed class MeshPlaneSplitter
                         firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                         geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
                         cutBoundaryValidator, enableDiagnostics, useCapFastPath, deferUncutTriangles,
-                        out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionData))
+                        out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionSources))
                 {
                     return false;
                 }

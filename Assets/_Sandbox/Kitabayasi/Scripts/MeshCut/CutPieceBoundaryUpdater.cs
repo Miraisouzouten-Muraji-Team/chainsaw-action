@@ -248,8 +248,12 @@ internal sealed class CutPieceBoundaryUpdater
 
     private static VertexData ReadVertex(PieceMeshBuilder builder, int index)
     {
-        return new VertexData(builder.Vertices[index], builder.Normals[index], builder.Uv[index],
+        var vertex = new VertexData(builder.Vertices[index], builder.Normals[index], builder.Uv[index],
             builder.HasTangents ? builder.Tangents[index] : default, builder.ConnectivityVertexIds[index]);
+#if UNITY_EDITOR
+        vertex = vertex.WithEmissionUv(builder.ReadEmissionUv(index));
+#endif
+        return vertex;
     }
 
     private static bool ApplyOne(PieceMeshBuilder builder, SurfaceEdge surface,
@@ -263,7 +267,11 @@ internal sealed class CutPieceBoundaryUpdater
             var split = edge.Splits[reverse ? edge.Splits.Count - 1 - i : i];
             var node = graph.Nodes[split.Node];
             var v = VertexData.Lerp(first, second, (float)(reverse ? 1.0 - split.T : split.T), split.Id);
-            inserted.Add(new VertexData(node.Position, v.Normal, v.Uv, v.Tangent, split.Id));
+            var vertex = new VertexData(node.Position, v.Normal, v.Uv, v.Tangent, split.Id);
+#if UNITY_EDITOR
+            vertex = vertex.WithEmissionUv(v.EmissionUv);
+#endif
+            inserted.Add(vertex);
         }
         return builder.TrySplitCapBoundaryEdge(surface.SubMesh, surface.Offset, surface.Slot, inserted);
     }

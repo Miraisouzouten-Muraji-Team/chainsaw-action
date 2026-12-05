@@ -178,6 +178,8 @@ MonoBehaviour:
         - {fileID: 11400000, guid: e2dc96d5bbd2d8746a2fe4f25ccf2bae, type: 2}
         - {fileID: 11400000, guid: 61602f79a95b44545aeaaa498e3d0c4b, type: 2}
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
+        useExistingModelsForNormalDeath: 0
+        existingNormalDeathModels: []
         additionalDeathPieces: []
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
@@ -228,6 +230,7 @@ MonoBehaviour:
   targetSkinnedMeshRenderer: {fileID: 7874372429969065876}
   targetMeshFilter: {fileID: 0}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
+  pieceScaleMultiplier: 1.2
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
@@ -373,7 +376,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 7874372429969065876}
   targetMeshFilter: {fileID: 0}
-  cutSurfaceMaterial: {fileID: 2100000, guid: 8fccef3da4d8bef458523fc0ccbdeb2c, type: 2}
+  secondaryTargetMeshFilter: {fileID: 0}
+  primaryPieceCount: 0
+  secondaryPieceCount: 4
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 4e19c1a4d7ae85b468526a997912329c, type: 2}
@@ -384,7 +390,14 @@ MonoBehaviour:
   - {fileID: 4300000, guid: 73f806a9f13a4004a8a50cfcca1e87a2, type: 2}
   - {fileID: 4300000, guid: 702d56a2d10f30d41948faf54761a170, type: 2}
   - {fileID: 4300000, guid: f7fa35a8a2ccaa942b69a2625d3e3899, type: 2}
+  bakedCutBoundaryTexture: {fileID: -5613020523317884999, guid: 4e19c1a4d7ae85b468526a997912329c, type: 2}
   bakedSkinnedSourceScale: {x: 1.5, y: 1.5, z: 1.5}
+  bakedSourceCount: 1
+  bakedPrimarySourceMesh: {fileID: 0}
+  bakedSecondarySourceMesh: {fileID: 0}
+  bakedPrimaryPieceCount: 8
+  bakedSecondaryPieceCount: 0
+  pieceScaleMultiplier: 1.5
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10

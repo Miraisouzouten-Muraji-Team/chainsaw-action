@@ -466,8 +466,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     if (cutBoundaryTexture != null)
                     {
                         cutProperties = cutPropertyBlockPool.Get();
-                        cutProperties.SetTexture(CutSurfaceEmissionData.BoundaryTextureId, cutBoundaryTexture);
-                        cutProperties.SetFloat(CutSurfaceEmissionData.HasBoundaryDataId, 1f);
+                        CutSurfaceEmissionData.SetBoundaryProperties(cutProperties, cutBoundaryTexture);
                     }
                 }
                 catch (System.Exception exception)

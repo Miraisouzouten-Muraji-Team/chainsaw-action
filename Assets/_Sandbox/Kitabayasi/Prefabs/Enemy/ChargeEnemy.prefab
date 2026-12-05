@@ -310,6 +310,7 @@ MonoBehaviour:
   targetSkinnedMeshRenderer: {fileID: 8649740849393938690}
   targetMeshFilter: {fileID: 0}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
+  pieceScaleMultiplier: 1.2
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
@@ -431,7 +432,7 @@ MonoBehaviour:
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
-  cutSurfaceMaterial: {fileID: 2100000, guid: efba80df10aeb624e82f4d1d32902613, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 96af10c339db0bd4a835277a35006340, type: 2}
@@ -442,12 +443,14 @@ MonoBehaviour:
   - {fileID: 4300000, guid: 5b4c1fdef3647da438779e18b1578c50, type: 2}
   - {fileID: 4300000, guid: d14f808d7a545154ab7c0aeb535b425e, type: 2}
   - {fileID: 4300000, guid: 410141805ffb4d64999763f6877b6657, type: 2}
+  bakedCutBoundaryTexture: {fileID: -2409819863891530178, guid: 96af10c339db0bd4a835277a35006340, type: 2}
   bakedSkinnedSourceScale: {x: 100, y: 100, z: 100}
-  bakedSourceCount: 0
+  bakedSourceCount: 1
   bakedPrimarySourceMesh: {fileID: 0}
   bakedSecondarySourceMesh: {fileID: 0}
-  bakedPrimaryPieceCount: 0
+  bakedPrimaryPieceCount: 8
   bakedSecondaryPieceCount: 0
+  pieceScaleMultiplier: 1.5
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10

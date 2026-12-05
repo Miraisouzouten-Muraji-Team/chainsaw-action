@@ -121,16 +121,7 @@ internal static class CutSurfaceEmissionData
                 Vector2 a = ProjectedPoint(graph, triangles[i * 3]);
                 Vector2 b = ProjectedPoint(graph, triangles[i * 3 + 1]);
                 Vector2 c = ProjectedPoint(graph, triangles[i * 3 + 2]);
-                float sideA = Vector2.Distance(b, c);
-                float sideB = Vector2.Distance(c, a);
-                float sideC = Vector2.Distance(a, b);
-                float perimeter = sideA + sideB + sideC;
-                float radius = Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / perimeter;
-                if (radius > region.TriangleRadius)
-                {
-                    region.Center = (sideA * a + sideB * b + sideC * c) / perimeter;
-                    region.TriangleRadius = radius;
-                }
+                ConsiderCenterTriangle(a, b, c, ref region.Center, ref region.TriangleRadius);
             }
 
             // 根ごとに独立した木を持つ。同じ3D表面に属する複数の島も別の温度分布を持てる。
@@ -140,29 +131,7 @@ internal static class CutSurfaceEmissionData
                 if (region.Count == 0)
                     throw new InvalidOperationException("切断面の発光領域に境界がありません。");
 
-                int header = 2 * (source.FirstRegion + i) - 1;
-                int treeStart = data.Count;
-                BuildTree(segments, region.Start, region.Start + region.Count, data,
-                    out Vector2 min, out Vector2 max);
-                int treeEnd = data.Count;
-                data[header + 1] = new Vector4(treeStart, treeEnd, 0f, 0f);
-
-                Vector2 center = region.Center;
-                float depthSquared = DistanceSquared(data, treeStart, treeEnd, center);
-                for (int step = 0; step < 2; step++)
-                {
-                    Vector2 start = center;
-                    float radius = Mathf.Sqrt(depthSquared) * 0.5f;
-                    RefineCenter(data, treeStart, treeEnd, start + Vector2.right * radius, ref center, ref depthSquared);
-                    RefineCenter(data, treeStart, treeEnd, start - Vector2.right * radius, ref center, ref depthSquared);
-                    RefineCenter(data, treeStart, treeEnd, start + Vector2.up * radius, ref center, ref depthSquared);
-                    RefineCenter(data, treeStart, treeEnd, start - Vector2.up * radius, ref center, ref depthSquared);
-                }
-
-                float extent = Mathf.Max(max.x - min.x, max.y - min.y);
-                data[header] = new Vector4(center.x, center.y,
-                    1f / Mathf.Max(Mathf.Sqrt(depthSquared), 1e-12f),
-                    1f / Mathf.Max(extent, 1e-12f));
+                AppendRegion(segments, region.Start, region.Count, region.Center, source.FirstRegion + i, data);
             }
         }
         finally
@@ -175,6 +144,47 @@ internal static class CutSurfaceEmissionData
         int Owner(CutBoundaryPlanarGraph.Edge edge) =>
             source.TriangleRegions[source.Incidences[CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B)].FirstCorner / 3]
             - source.FirstRegion;
+    }
+
+    internal static void ConsiderCenterTriangle(Vector2 a, Vector2 b, Vector2 c,
+        ref Vector2 center, ref float triangleRadius)
+    {
+        float sideA = Vector2.Distance(b, c);
+        float sideB = Vector2.Distance(c, a);
+        float sideC = Vector2.Distance(a, b);
+        float perimeter = sideA + sideB + sideC;
+        float radius = Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / perimeter;
+        if (radius > triangleRadius)
+        {
+            center = (sideA * a + sideB * b + sideC * c) / perimeter;
+            triangleRadius = radius;
+        }
+    }
+
+    internal static void AppendRegion(Vector4[] segments, int start, int count, Vector2 center,
+        int region, List<Vector4> data)
+    {
+        int header = 2 * region - 1;
+        int treeStart = data.Count;
+        BuildTree(segments, start, start + count, data, out Vector2 min, out Vector2 max);
+        int treeEnd = data.Count;
+        data[header + 1] = new Vector4(treeStart, treeEnd, 0f, 0f);
+
+        float depthSquared = DistanceSquared(data, treeStart, treeEnd, center);
+        for (int step = 0; step < 2; step++)
+        {
+            Vector2 sampleOrigin = center;
+            float radius = Mathf.Sqrt(depthSquared) * 0.5f;
+            RefineCenter(data, treeStart, treeEnd, sampleOrigin + Vector2.right * radius, ref center, ref depthSquared);
+            RefineCenter(data, treeStart, treeEnd, sampleOrigin - Vector2.right * radius, ref center, ref depthSquared);
+            RefineCenter(data, treeStart, treeEnd, sampleOrigin + Vector2.up * radius, ref center, ref depthSquared);
+            RefineCenter(data, treeStart, treeEnd, sampleOrigin - Vector2.up * radius, ref center, ref depthSquared);
+        }
+
+        float extent = Mathf.Max(max.x - min.x, max.y - min.y);
+        data[header] = new Vector4(center.x, center.y,
+            1f / Mathf.Max(Mathf.Sqrt(depthSquared), 1e-12f),
+            1f / Mathf.Max(extent, 1e-12f));
     }
 
     // 領域ヘッダーに探索の開始・終了索引を持つ。分岐は境界箱とスキップ先、葉は線分を格納する。
@@ -277,10 +287,16 @@ internal static class CutSurfaceEmissionData
         return best;
     }
 
-    internal static Texture2D CreateTexture(List<Vector4> data)
+    private static int GetTextureSizeLimit(bool forAsset) =>
+        forAsset && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null
+            ? 16384
+            : SystemInfo.maxTextureSize;
+
+    internal static Texture2D CreateTexture(List<Vector4> data, bool forAsset = false)
     {
         int height = (data.Count + TextureWidth - 1) / TextureWidth;
-        if (height == 0 || height > SystemInfo.maxTextureSize)
+        if (height == 0 || height > GetTextureSizeLimit(forAsset) ||
+            (forAsset && data.Count > MaxExactTexelIndex))
             return null;
 
         // 1行に収まる場合は、固定の256列アドレスでも同じ座標になる。
@@ -295,7 +311,7 @@ internal static class CutSurfaceEmissionData
             var pixels = texture.GetRawTextureData<Vector4>();
             for (int i = 0; i < data.Count; i++)
                 pixels[i] = data[i];
-            texture.Apply(false, true);
+            texture.Apply(false, !forAsset);
             return texture;
         }
         catch (Exception exception)
@@ -310,5 +326,11 @@ internal static class CutSurfaceEmissionData
             Debug.LogException(exception);
             return null;
         }
+    }
+
+    internal static void SetBoundaryProperties(MaterialPropertyBlock properties, Texture texture)
+    {
+        properties.SetTexture(BoundaryTextureId, texture);
+        properties.SetFloat(HasBoundaryDataId, 1f);
     }
 }

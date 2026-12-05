@@ -9,6 +9,7 @@ using Object = UnityEngine.Object;
 public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
 {
     private const string MeshArrayField = "bakedPieceMeshes";
+    private const string BoundaryTextureField = "bakedCutBoundaryTexture";
     private const string BakeScaleField = "bakedSkinnedSourceScale";
     private const string SOURCE_COUNT_FIELD = "bakedSourceCount";
     private const string PRIMARY_SOURCE_MESH_FIELD = "bakedPrimarySourceMesh";
@@ -27,6 +28,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
     private bool[] ownsSourceMeshes;
     private Material[][] sourceMaterials;
     private Material cutMaterial;
+    private MaterialPropertyBlock cutProperties;
     private Matrix4x4[] sourceMatrices;
     private Matrix4x4[] pieceMatrices;
     private Bounds sourceBounds;
@@ -107,6 +109,15 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
 
         if (pieces != null)
         {
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button("Rebuild Emission from Saved Meshes"))
+                    BakeSelectedPrefab(rebuildSavedEmission: true);
+            }
+        }
+
+        if (pieces != null)
+        {
             previewMode = GUILayout.Toolbar(previewMode, PreviewModes);
             if (previewMode == 3)
             {
@@ -125,11 +136,11 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
         DrawPreview(GUILayoutUtility.GetRect(1f, 1f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true)));
     }
 
-    private void BakeSelectedPrefab()
+    private void BakeSelectedPrefab(bool rebuildSavedEmission = false)
     {
         try
         {
-            string outputFolder = Bake(prefab, out int savedPieceCount);
+            string outputFolder = Bake(prefab, out int savedPieceCount, rebuildSavedEmission);
             ReloadPreview();
             SetStatus($"Saved {savedPieceCount} meshes and verified the prefab references.\n{outputFolder}", MessageType.Info);
             Debug.Log(status, prefab);
@@ -141,7 +152,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
         }
     }
 
-    private static string Bake(GameObject prefabAsset, out int savedPieceCount)
+    private static string Bake(GameObject prefabAsset, out int savedPieceCount, bool rebuildSavedEmission)
     {
         string prefabPath = AssetDatabase.GetAssetPath(prefabAsset);
         if (GetComponentFromPrefab(prefabAsset) == null)
@@ -161,6 +172,9 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
         string outputFolder = $"{parentFolder}/{name}/DiggingPieces";
         GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
         var generated = new List<Mesh>();
+        Mesh[] inputs = null;
+        bool[] ownsInputs = null;
+        Texture2D boundaryTexture = null;
         try
         {
             var effect = root.GetComponent<EnemyDiggingMeshDeathEffect>();
@@ -169,52 +183,63 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
                 throw new InvalidOperationException(countIssue);
             }
             generated.Capacity = effect.EditorTotalPieceCount;
+            inputs = new Mesh[effect.EditorSourceCount];
+            ownsInputs = new bool[inputs.Length];
+            int[] targetCounts = new int[inputs.Length];
             Vector3 bakeScale = Vector3.zero;
-            for (int sourceIndex = 0; sourceIndex < effect.EditorSourceCount; sourceIndex++)
+            for (int sourceIndex = 0; sourceIndex < inputs.Length; sourceIndex++)
             {
-                Mesh input = null;
-                bool ownsInput = false;
-                try
+                if (!effect.TryGetEditorBakeSource(sourceIndex, out inputs[sourceIndex], out Renderer renderer, out _,
+                        out ownsInputs[sourceIndex], out string reason))
                 {
-                    if (!effect.TryGetEditorBakeSource(sourceIndex, out input, out Renderer renderer, out _,
-                            out ownsInput, out string reason))
-                    {
-                        throw new InvalidOperationException(reason);
-                    }
-
-                    int targetPieceCount = sourceIndex == 0 ? effect.EditorPrimaryPieceCount : effect.EditorSecondaryPieceCount;
-                    if (!new MeshTargetCountSplitter().TrySplit(input, targetPieceCount,
-                            effect.EditorCutSurfaceUvScale, out List<Mesh> sourcePieces, out reason))
-                    {
-                        throw new InvalidOperationException($"Split failed for {renderer.name}. {reason}");
-                    }
-
-                    // 保存順序は実行時と共通。どちらか一方が失敗した場合は保存しない。
-                    generated.AddRange(sourcePieces);
-                    if (sourcePieces.Count != targetPieceCount)
-                    {
-                        throw new InvalidOperationException($"{renderer.name}: Expected {targetPieceCount} pieces, got {sourcePieces.Count}.");
-                    }
-                    if (ownsInput)
-                    {
-                        bakeScale = renderer.transform.lossyScale;
-                    }
+                    throw new InvalidOperationException(reason);
                 }
-                finally
+                targetCounts[sourceIndex] = sourceIndex == 0 ? effect.EditorPrimaryPieceCount : effect.EditorSecondaryPieceCount;
+                if (ownsInputs[sourceIndex])
                 {
-                    if (ownsInput && input != null)
-                    {
-                        DestroyImmediate(input);
-                    }
+                    bakeScale = renderer.transform.lossyScale;
                 }
             }
 
-            SavePieces(root, effect, prefabPath, outputFolder, name, generated, bakeScale);
+            if (rebuildSavedEmission)
+            {
+                if (!effect.TryValidateEditorBakedPieces(out string reason))
+                    throw new InvalidOperationException(reason);
+
+                using var serialized = new SerializedObject(effect);
+                SerializedProperty references = serialized.FindProperty(MeshArrayField);
+                bakeScale = serialized.FindProperty(BakeScaleField).vector3Value;
+                var originalSubMeshCounts = new int[references.arraySize];
+                for (int i = 0; i < references.arraySize; i++)
+                {
+                    var mesh = (Mesh)references.GetArrayElementAtIndex(i).objectReferenceValue;
+                    var source = inputs[i < targetCounts[0] ? 0 : 1];
+                    originalSubMeshCounts[i] = source.subMeshCount;
+                    generated.Add(Instantiate(mesh));
+                }
+                boundaryTexture = MeshTargetCountSplitter.RebuildBakedCutEmission(generated, originalSubMeshCounts);
+            }
+            else if (!new MeshTargetCountSplitter().TrySplitForBake(inputs, targetCounts,
+                         effect.EditorCutSurfaceUvScale, generated, out boundaryTexture, out string splitIssue))
+            {
+                throw new InvalidOperationException(splitIssue);
+            }
+
+            // 全分割元が成功してから、Mesh・境界テクスチャ・Prefabをまとめて保存する。
+            SavePieces(root, effect, prefabPath, outputFolder, name, generated, bakeScale, boundaryTexture);
             savedPieceCount = generated.Count;
             return outputFolder;
         }
         finally
         {
+            if (inputs != null && ownsInputs != null)
+            {
+                for (int sourceIndex = 0; sourceIndex < inputs.Length; sourceIndex++)
+                    if (ownsInputs[sourceIndex] && inputs[sourceIndex] != null)
+                        DestroyImmediate(inputs[sourceIndex]);
+            }
+            if (boundaryTexture != null && !EditorUtility.IsPersistent(boundaryTexture))
+                DestroyImmediate(boundaryTexture);
             foreach (Mesh mesh in generated)
             {
                 if (mesh != null && !EditorUtility.IsPersistent(mesh))
@@ -228,10 +253,12 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
     }
 
     private static void SavePieces(GameObject root, EnemyDiggingMeshDeathEffect effect, string prefabPath,
-        string outputFolder, string prefabName, IReadOnlyList<Mesh> generated, Vector3 bakeScale)
+        string outputFolder, string prefabName, IReadOnlyList<Mesh> generated, Vector3 bakeScale,
+        Texture2D boundaryTexture)
     {
         using var serialized = new SerializedObject(effect);
         SerializedProperty references = serialized.FindProperty(MeshArrayField);
+        SerializedProperty boundaryReference = serialized.FindProperty(BoundaryTextureField);
         SerializedProperty scale = serialized.FindProperty(BakeScaleField);
         SerializedProperty sourceCount = serialized.FindProperty(SOURCE_COUNT_FIELD);
         SerializedProperty primarySourceMesh = serialized.FindProperty(PRIMARY_SOURCE_MESH_FIELD);
@@ -250,6 +277,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
         Mesh expectedSecondaryMesh = expectedSourceCount == 2 ? effect.EditorSecondarySourceMesh : null;
         var paths = new string[pieceCount];
         var saved = new Mesh[pieceCount];
+        var identities = new (string Guid, long FileId)[pieceCount];
         for (int index = 0; index < pieceCount; index++)
         {
             generated[index].name = $"{prefabName}_DiggingPiece_{index + 1:D2}";
@@ -286,10 +314,28 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
             }
 
             saved[index] = existing as Mesh;
+            if (existing != null && !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(existing,
+                    out identities[index].Guid, out identities[index].FileId))
+                throw new IOException($"Could not read the current mesh identity at {paths[index]}.");
         }
 
         EnsureFolder(Path.GetDirectoryName(outputFolder).Replace('\\', '/'));
         EnsureFolder(outputFolder);
+
+        Texture2D existingBoundary = null;
+        if (boundaryTexture != null && saved[0] != null)
+        {
+            foreach (Object asset in AssetDatabase.LoadAllAssetsAtPath(paths[0]))
+            {
+                if (asset is Texture2D texture && texture.name == boundaryTexture.name)
+                {
+                    if (EditorUtility.IsDirty(texture))
+                        throw new IOException($"The boundary texture at {paths[0]} has unsaved edits.");
+                    existingBoundary = texture;
+                    break;
+                }
+            }
+        }
 
         var previousFiles = new Dictionary<string, byte[]>();
         try
@@ -317,9 +363,15 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
                 {
                     throw new IOException($"Could not save the mesh at {path}.");
                 }
+                if (identities[index].Guid != null &&
+                    (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(saved[index], out string guid, out long fileId) ||
+                     (guid, fileId) != identities[index]))
+                    throw new IOException($"The existing mesh identity changed at {path}.");
             }
 
-            if (!ReferencesMatch(references, saved) || !scale.vector3Value.Equals(bakeScale) ||
+            Texture2D savedBoundary = SaveBoundaryTexture(boundaryTexture, existingBoundary, saved[0], paths[0]);
+            if (!ReferencesMatch(references, saved) || boundaryReference.objectReferenceValue != savedBoundary ||
+                !scale.vector3Value.Equals(bakeScale) ||
                 sourceCount.intValue != expectedSourceCount || primarySourceMesh.objectReferenceValue != expectedPrimaryMesh ||
                 secondarySourceMesh.objectReferenceValue != expectedSecondaryMesh ||
                 bakedPrimaryCount.intValue != expectedPrimaryCount || bakedSecondaryCount.intValue != expectedSecondaryCount)
@@ -330,6 +382,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
                 {
                     references.GetArrayElementAtIndex(index).objectReferenceValue = saved[index];
                 }
+                boundaryReference.objectReferenceValue = savedBoundary;
                 scale.vector3Value = bakeScale;
                 sourceCount.intValue = expectedSourceCount;
                 primarySourceMesh.objectReferenceValue = expectedPrimaryMesh;
@@ -351,6 +404,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
                 var reloadedEffect = reopened.GetComponent<EnemyDiggingMeshDeathEffect>();
                 using var reloaded = new SerializedObject(reloadedEffect);
                 if (!ReferencesMatch(reloaded.FindProperty(MeshArrayField), saved) ||
+                    reloaded.FindProperty(BoundaryTextureField).objectReferenceValue != savedBoundary ||
                     !reloaded.FindProperty(BakeScaleField).vector3Value.Equals(bakeScale) ||
                     reloaded.FindProperty(SOURCE_COUNT_FIELD).intValue != expectedSourceCount ||
                     reloaded.FindProperty(PRIMARY_SOURCE_MESH_FIELD).objectReferenceValue != expectedPrimaryMesh ||
@@ -375,6 +429,54 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
             RestoreFiles(previousFiles, prefabPath);
             throw;
         }
+    }
+
+    private static Texture2D SaveBoundaryTexture(Texture2D generated, Texture2D saved, Mesh owner, string path)
+    {
+        if (generated == null)
+            return null;
+
+        if (saved == null)
+        {
+            saved = generated;
+            AssetDatabase.AddObjectToAsset(saved, owner);
+        }
+        else
+        {
+            EditorUtility.CopySerialized(generated, saved);
+        }
+
+        EditorUtility.SetDirty(saved);
+        AssetDatabase.SaveAssetIfDirty(saved);
+        if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(saved, out string _, out long localId) ||
+            EditorUtility.IsDirty(saved))
+            throw new IOException($"Could not save the boundary texture at {path}.");
+
+        // Prefabを開き直すだけでは、AssetDatabaseが保存前のTextureインスタンスを返す。
+        // 実際に保存された浮動小数点データを再インポートしてから参照を確定する。
+        int width = generated.width;
+        int height = generated.height;
+        var expected = generated.GetRawTextureData<Vector4>().ToArray();
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+        foreach (Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
+        {
+            if (asset is not Texture2D texture ||
+                !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out string _, out long candidateId) ||
+                candidateId != localId)
+                continue;
+
+            if (!texture.isReadable || texture.format != TextureFormat.RGBAFloat ||
+                texture.width != width || texture.height != height)
+                throw new IOException($"The saved boundary texture data changed at {path}.");
+            var actual = texture.GetRawTextureData<Vector4>();
+            if (actual.Length != expected.Length)
+                throw new IOException($"The saved boundary texture size changed at {path}.");
+            for (int i = 0; i < actual.Length; i++)
+                if (!actual[i].Equals(expected[i]))
+                    throw new IOException($"The saved boundary texture data changed at {path}.");
+            return texture;
+        }
+        throw new IOException($"Could not reload the saved boundary texture at {path}.");
     }
 
     private static void RestoreFiles(Dictionary<string, byte[]> previousFiles, string prefabPath)
@@ -518,6 +620,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
                 }
             }
             cutMaterial = effect.EditorCutSurfaceMaterial;
+            cutProperties = effect.EditorGetCutSurfaceProperties();
 
             using var serialized = new SerializedObject(effect);
             SerializedProperty references = serialized.FindProperty(MeshArrayField);
@@ -668,7 +771,8 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
             Material material = index < materials.Length ? materials[index] : cutMaterial;
             if (material != null && mesh.GetIndexCount(index) > 0)
             {
-                preview.DrawMesh(mesh, matrix, material, index, null, null, false);
+                preview.DrawMesh(mesh, matrix, material, index,
+                    index < materials.Length ? null : cutProperties, null, false);
             }
         }
     }
@@ -700,6 +804,7 @@ public sealed class EnemyDiggingPieceMeshBaker : EditorWindow
         ownsSourceMeshes = null;
         sourceMeshes = null;
         sourceMaterials = null;
+        cutProperties = null;
         sourceMatrices = null;
         pieceMatrices = null;
         pieces = null;

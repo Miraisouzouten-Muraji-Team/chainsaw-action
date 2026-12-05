@@ -6,7 +6,7 @@ using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
 using CapRegionSource = CutSurfaceEmissionData.CapRegionSource;
 
-/// <summary>通常分割の制約グラフ、CDT、境界整合性検証とCap追加を統括する。</summary>
+/// <summary>切断境界の制約グラフ、CDT、境界整合性検証とCap追加を統括する。</summary>
 internal sealed class MeshCutCapGenerator
 {
 
@@ -27,6 +27,7 @@ internal sealed class MeshCutCapGenerator
         List<CutBoundaryPlanarGraph> simpleGraphs = null;
         if (useFastPath)
         {
+            int firstEmissionSource = emissionSources?.Count ?? 0;
             if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
                     ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason, emissionSources))
@@ -37,7 +38,7 @@ internal sealed class MeshCutCapGenerator
                 reason = null;
                 return true;
             }
-            emissionSources?.Clear();
+            emissionSources?.RemoveRange(firstEmissionSource, emissionSources.Count - firstEmissionSource);
             if (diagnostics) Debug.Log($"[MeshCutBoundaryDiagnostic][CapFallback] Reason={fallbackReason}");
         }
 
@@ -129,7 +130,7 @@ internal sealed class MeshCutCapGenerator
             triangleCount += selected.Count / 3; intersectionCount += graph.IntersectionCount; constraintCount += graph.Edges.Count;
         }
         if (triangleCount == 0) return Fail(diagnostics, "CDT断面が空です。", out reason);
-        if (diagnostics) Debug.Log($"[MeshCutBoundaryDiagnostic][CapSummary] Path={(useFastPath ? "Fallback" : "Legacy")}, FastAttempts={(useFastPath ? 1 : 0)}, FastSuccesses=0, Fallbacks={(useFastPath ? 1 : 0)}, FallbackReason={fallbackReason ?? "Disabled"}, Edges={edges.Count}, SourceComponents={groups.Count}, PairTests={pairTests}, GraphBuilds={graphBuilds}, BoundaryRepairs={intersectionCount + overlapRepairs}, SurfaceRepairs={surfaceRepairs}, CDTRuns={cdtRuns}, Constraints={constraintCount}, CapTrianglesPerSide={triangleCount}, BoundaryMatch=True");
+        if (diagnostics) Debug.Log($"[MeshCutBoundaryDiagnostic][CapSummary] Path={(useFastPath ? "Fallback" : "Full")}, FastAttempts={(useFastPath ? 1 : 0)}, FastSuccesses=0, Fallbacks={(useFastPath ? 1 : 0)}, FallbackReason={fallbackReason ?? "Disabled"}, Edges={edges.Count}, SourceComponents={groups.Count}, PairTests={pairTests}, GraphBuilds={graphBuilds}, BoundaryRepairs={intersectionCount + overlapRepairs}, SurfaceRepairs={surfaceRepairs}, CDTRuns={cdtRuns}, Constraints={constraintCount}, CapTrianglesPerSide={triangleCount}, BoundaryMatch=True");
         reason = null; return true;
     }
 

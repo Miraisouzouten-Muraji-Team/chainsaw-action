@@ -262,6 +262,8 @@ MonoBehaviour:
     - rid: 2559746894314340429
       type: {class: OldDroneEnemyAttackStrategy, ns: , asm: Assembly-CSharp}
       data:
+        chargeDistance: 10
+        chargeDecelerationDistance: 3
         chargeEffectPrefab: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
         chargeEffectOrigin: {fileID: 1040800081416682372}
     - rid: 2559746894314340430
@@ -296,6 +298,7 @@ MonoBehaviour:
   targetSkinnedMeshRenderer: {fileID: 0}
   targetMeshFilter: {fileID: 9141602656570420839}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
+  pieceScaleMultiplier: 1.2
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
@@ -451,7 +454,7 @@ MonoBehaviour:
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
-  cutSurfaceMaterial: {fileID: 2100000, guid: efba80df10aeb624e82f4d1d32902613, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 71aab7a7000fec74e80f6f09520bc10d, type: 2}
@@ -462,12 +465,14 @@ MonoBehaviour:
   - {fileID: 4300000, guid: 8ec37a23413de9443858a505210d4bb3, type: 2}
   - {fileID: 4300000, guid: c6b2914bcb93f164f92202c101738a98, type: 2}
   - {fileID: 4300000, guid: 27d435b6af49e71409d617aac315fcf0, type: 2}
+  bakedCutBoundaryTexture: {fileID: -3631163170632087563, guid: 71aab7a7000fec74e80f6f09520bc10d, type: 2}
   bakedSkinnedSourceScale: {x: 0, y: 0, z: 0}
-  bakedSourceCount: 0
+  bakedSourceCount: 1
   bakedPrimarySourceMesh: {fileID: 0}
   bakedSecondarySourceMesh: {fileID: 0}
-  bakedPrimaryPieceCount: 0
+  bakedPrimaryPieceCount: 8
   bakedSecondaryPieceCount: 0
+  pieceScaleMultiplier: 1.5
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10

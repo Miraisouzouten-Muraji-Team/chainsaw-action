@@ -870,13 +870,14 @@ MonoBehaviour:
   secondaryTargetMeshFilter: {fileID: 5174840079365341896}
   primaryPieceCount: 2
   secondaryPieceCount: 2
-  cutSurfaceMaterial: {fileID: 2100000, guid: efba80df10aeb624e82f4d1d32902613, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 3acb538f54093a2498558a4b449ee17d, type: 2}
   - {fileID: 4300000, guid: 0a04c6c6e3508da47a63bd709395812a, type: 2}
   - {fileID: 4300000, guid: 3f17fb844174f8c4c8af0d7f5b5e6e20, type: 2}
   - {fileID: 4300000, guid: 5de2c8d877a4a8a46a20dce199f4a410, type: 2}
+  bakedCutBoundaryTexture: {fileID: 919153041823595183, guid: 3acb538f54093a2498558a4b449ee17d, type: 2}
   bakedSkinnedSourceScale: {x: 0, y: 0, z: 0}
   bakedSourceCount: 2
   bakedPrimarySourceMesh: {fileID: -3248078894193821410, guid: 875a3c81d6d30c641a71ab758bd01582, type: 3}

@@ -1219,9 +1219,11 @@ public sealed class MeshPlaneSplitter
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
-        bool useCapFastPath = true)
+        bool useCapFastPath = true,
+        List<Vector4> cutEmissionData = null)
     {
         normalSplitProgress = default;
+        cutEmissionData?.Clear();
         bool succeeded =
             TrySplitInternal(
                 sourceMesh,
@@ -1245,7 +1247,8 @@ public sealed class MeshPlaneSplitter
                 out failureReason,
                 getSourceSurfaceComponents,
                 sourcePlaneDistanceCache,
-                useCapFastPath);
+                useCapFastPath,
+                cutEmissionData);
 
         if (!succeeded && pieceMeshes == null)
         {
@@ -1277,7 +1280,8 @@ public sealed class MeshPlaneSplitter
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
-        bool useCapFastPath = false)
+        bool useCapFastPath = false,
+        List<Vector4> cutEmissionData = null)
     {
         {
         firstPieceMesh = null;
@@ -1358,7 +1362,8 @@ public sealed class MeshPlaneSplitter
             out failureReason,
             getSourceSurfaceComponents,
             sourcePlaneDistanceCache,
-            useCapFastPath);
+            useCapFastPath,
+            cutEmissionData);
 
         }
     }
@@ -1528,7 +1533,8 @@ public sealed class MeshPlaneSplitter
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
-        bool useCapFastPath = false)
+        bool useCapFastPath = false,
+        List<Vector4> cutEmissionData = null)
     {
         {
         firstPieceMesh = null;
@@ -2477,7 +2483,7 @@ public sealed class MeshPlaneSplitter
                         firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                         geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
                         cutBoundaryValidator, enableDiagnostics, useCapFastPath, deferUncutTriangles,
-                        out capFastPathSucceeded, out failureReason, out validatedCapGraphs))
+                        out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionData))
                 {
                     return false;
                 }
@@ -2675,7 +2681,8 @@ public sealed class MeshPlaneSplitter
                     firstBuilder.BuilderBounds,
                     firstPieceMeshName,
                     out List<Mesh> firstSideComponents,
-                    out string firstSideFailureReason))
+                    out string firstSideFailureReason,
+                    firstBuilder.GetEmissionUv()))
             {
                 failureReason =
                     "Positive側のConnected Component判定に失敗しました。" +
@@ -2695,7 +2702,8 @@ public sealed class MeshPlaneSplitter
                     secondBuilder.BuilderBounds,
                     secondPieceMeshName,
                     out List<Mesh> secondSideComponents,
-                    out string secondSideFailureReason))
+                    out string secondSideFailureReason,
+                    secondBuilder.GetEmissionUv()))
             {
                 DestroyMeshes(firstSideComponents);
 
@@ -10102,7 +10110,10 @@ public sealed class MeshPlaneSplitter
         Vector3 desiredNormal,
         Vector3 planeAxisU,
         Vector3 planeAxisV,
-        float cutSurfaceUvScale)
+        float cutSurfaceUvScale,
+        Vector3 emissionA = default,
+        Vector3 emissionB = default,
+        Vector3 emissionC = default)
     {
         Vector3 actualNormal =
             Vector3.Cross(
@@ -10130,6 +10141,8 @@ public sealed class MeshPlaneSplitter
 
             connectivityVertexIdC =
                 temporaryConnectivityVertexId;
+
+            (emissionB, emissionC) = (emissionC, emissionB);
         }
 
         Vector4 tangent =
@@ -10175,6 +10188,9 @@ public sealed class MeshPlaneSplitter
             vertexC,
             cutSurfaceSubMeshIndex,
             true);
+
+        if (emissionA.z > 0f)
+            builder.AppendCapEmissionUv(emissionA, emissionB, emissionC);
     }
 
     private static VertexData CreateCapVertex(
@@ -10631,6 +10647,7 @@ public sealed class MeshPlaneSplitter
         private readonly List<Vector3> normals;
 
         private readonly List<Vector2> uv;
+        private List<Vector3> emissionUv;
 
         private readonly List<Vector4> tangents;
 
@@ -10904,6 +10921,7 @@ public sealed class MeshPlaneSplitter
             vertices.Clear();
             normals.Clear();
             uv.Clear();
+            emissionUv?.Clear();
             tangents.Clear();
             connectivityVertexIds.Clear();
 
@@ -11069,6 +11087,7 @@ public sealed class MeshPlaneSplitter
             vertices.Clear();
             normals.Clear();
             uv.Clear();
+            emissionUv?.Clear();
             tangents.Clear();
             connectivityVertexIds.Clear();
             foreach (List<int> triangles in trianglesBySubMesh)
@@ -11653,6 +11672,32 @@ public sealed class MeshPlaneSplitter
             return totalArea;
         }
 
+        internal void AppendCapEmissionUv(Vector3 a, Vector3 b, Vector3 c)
+        {
+            // 断面頂点は外装と共有せず、追加順で末尾の3頂点に対応する。
+            // 外装の頂点生成ループに発光データ処理を持ち込まず、間の要素だけ0で埋める。
+            emissionUv ??= new List<Vector3>();
+            if (emissionUv.Count == 0 && emissionUv.Capacity < vertices.Capacity)
+                emissionUv.Capacity = vertices.Capacity;
+            while (emissionUv.Count < vertices.Count - 3)
+                emissionUv.Add(default);
+            emissionUv.Add(a);
+            emissionUv.Add(b);
+            emissionUv.Add(c);
+        }
+
+        internal List<Vector3> GetEmissionUv()
+        {
+            if (emissionUv == null || emissionUv.Count == 0)
+                return null;
+
+            if (emissionUv.Capacity < vertices.Count)
+                emissionUv.Capacity = vertices.Count;
+            while (emissionUv.Count < vertices.Count)
+                emissionUv.Add(default);
+            return emissionUv;
+        }
+
         public Mesh BuildMesh(
             string meshName)
         {
@@ -11684,6 +11729,10 @@ public sealed class MeshPlaneSplitter
             mesh.SetUVs(
                 0,
                 uv);
+
+            List<Vector3> cutUv = GetEmissionUv();
+            if (cutUv != null)
+                mesh.SetUVs(1, cutUv);
 
             if (hasTangents)
             {

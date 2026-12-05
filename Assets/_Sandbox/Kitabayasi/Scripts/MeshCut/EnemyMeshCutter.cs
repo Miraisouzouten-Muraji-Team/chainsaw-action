@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 
 /// <summary>
 /// Enemy死亡時に切断対象Meshを取得し、
@@ -185,6 +186,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private readonly ChainsawMeshCutProcessor cutProcessor =
         new ChainsawMeshCutProcessor();
 
+    private Texture2D cutBoundaryTexture;
+
     private readonly List<Mesh> runtimePieceMeshes =
         new List<Mesh>();
 
@@ -323,6 +326,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
+        List<Vector4> cutEmissionData = null;
         try
         {
             if (ShouldRunDiagnostics)
@@ -386,6 +390,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             }
 
             Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
+            if (cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId) &&
+                SystemInfo.SupportsTextureFormat(TextureFormat.RGBAFloat))
+            {
+                cutEmissionData = ListPool<Vector4>.Get();
+            }
             bool succeeded = cutProcessor.TryCut(
                 sourceMesh,
                 usePrebuiltConnectivity,
@@ -405,7 +414,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 useTriangleBvh,
                 skinnedSharedMesh,
                 skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
-                useCapFastPath);
+                useCapFastPath,
+                cutEmissionData);
 
             if (!succeeded)
             {
@@ -444,6 +454,18 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             runtimePieceMeshes.AddRange(finalPieceMeshes);
 
+            MaterialPropertyBlock cutProperties = null;
+            if (cutEmissionData != null)
+            {
+                cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cutEmissionData);
+                if (cutBoundaryTexture != null)
+                {
+                    cutProperties = new MaterialPropertyBlock();
+                    cutProperties.SetTexture(CutSurfaceEmissionData.BoundaryTextureId, cutBoundaryTexture);
+                    cutProperties.SetFloat(CutSurfaceEmissionData.HasBoundaryDataId, 1f);
+                }
+            }
+
             if (ShouldRunDiagnostics)
             {
                 LogDiagnostic(
@@ -476,7 +498,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     $"Piece_{pieceIndex:D2}",
                     pieceMesh,
                     pieceMaterials,
-                    sourceRenderer);
+                    sourceRenderer,
+                    cutProperties: cutProperties);
 
                 pieceObjects.Add(
                     pieceObject);
@@ -507,6 +530,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         }
         finally
         {
+            if (cutEmissionData != null)
+                ListPool<Vector4>.Release(cutEmissionData);
+            if (!hasCompletedCut)
+                ReleaseCutBoundaryTexture();
+
             if (destroySourceMeshAfterCut)
             {
                 {
@@ -1113,7 +1141,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Mesh mesh,
         Material[] materials,
         Renderer sourceRenderer,
-        bool detachFromSourceHierarchy = false)
+        bool detachFromSourceHierarchy = false,
+        MaterialPropertyBlock cutProperties = null)
     {
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
@@ -1187,6 +1216,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
         meshRenderer.sharedMaterials =
             materials;
+
+        if (cutProperties != null && mesh.GetIndexCount(materials.Length - 1) > 0)
+            meshRenderer.SetPropertyBlock(cutProperties, materials.Length - 1);
 
         Bounds meshBounds =
             mesh.bounds;
@@ -1706,12 +1738,24 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     private void OnDestroy()
     {
+        ReleaseCutBoundaryTexture();
         DestroyRuntimeMeshes(
             runtimePieceMeshes);
 
         runtimePieceMeshes.Clear();
         pieceObjects.Clear();
         preGeneratedPieceObjects.Clear();
+    }
+
+    private void ReleaseCutBoundaryTexture()
+    {
+        if (cutBoundaryTexture == null)
+            return;
+        if (Application.isPlaying)
+            Destroy(cutBoundaryTexture);
+        else
+            DestroyImmediate(cutBoundaryTexture);
+        cutBoundaryTexture = null;
     }
 
     private static void DestroyRuntimeMeshes(

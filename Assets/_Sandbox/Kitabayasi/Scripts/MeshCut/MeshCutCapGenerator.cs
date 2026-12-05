@@ -14,7 +14,7 @@ internal sealed class MeshCutCapGenerator
         float uvScale, float epsilon, int capSubMesh, int firstCutId, int nextId,
         Func<IReadOnlyList<Vector3>, string> boundaryValidator, bool diagnostics,
         bool useFastPath, bool hasDeferredSourceTriangles, out bool fastPathSucceeded, out string reason,
-        out List<CutBoundaryPlanarGraph> validatedGraphs)
+        out List<CutBoundaryPlanarGraph> validatedGraphs, List<Vector4> emissionData)
     {
         fastPathSucceeded = false;
         validatedGraphs = null;
@@ -28,7 +28,7 @@ internal sealed class MeshCutCapGenerator
         {
             if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
-                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason))
+                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason, emissionData))
             {
                 fastPathSucceeded = true;
                 if (diagnostics)
@@ -36,6 +36,7 @@ internal sealed class MeshCutCapGenerator
                 reason = null;
                 return true;
             }
+            emissionData?.Clear();
             if (diagnostics) Debug.Log($"[MeshCutBoundaryDiagnostic][CapFallback] Reason={fallbackReason}");
         }
 
@@ -91,7 +92,8 @@ internal sealed class MeshCutCapGenerator
                 }
                 refreshSurfaceOffsets |= interiorNodes != null;
             }
-            if (!TryValidateCap(graph, selected, plane.normal, interiorNodes, ref nextId, out int[] cornerIds, out reason))
+            if (!TryValidateCap(graph, selected, plane.normal, interiorNodes, ref nextId,
+                    out int[] cornerIds, out int[] emissionRegions, out reason, emissionData))
                 return Fail(diagnostics, reason, out reason);
             if (repairedId < 0 && graph.IntersectionCount > 0)
             {
@@ -115,7 +117,7 @@ internal sealed class MeshCutCapGenerator
                  !CutPieceBoundaryUpdater.ValidateSurface(negative, graph, capSubMesh, true)))
                 return Fail(diagnostics, "更新後のSurfaceとCapの境界が一致しません。", out reason);
             if (graph.IntersectionCount > 0 || repairedId >= 0) reuseSimpleGraphs = false;
-            AppendCap(graph, selected, cornerIds, positive, negative, capSubMesh, plane.normal, axisU, axisV, uvScale);
+            AppendCap(graph, selected, cornerIds, emissionRegions, positive, negative, capSubMesh, plane.normal, axisU, axisV, uvScale);
             if (repairedId >= 0) surfaceRepairs++;
             if (repairedId >= 0 && !CutPieceBoundaryUpdater.ValidateRepairedVertex(positive, negative, graph, capSubMesh, repairedId))
                 return Fail(diagnostics, "修復後のSurfaceまたはCapに開放辺か非多様体辺があります。", out reason);
@@ -145,7 +147,7 @@ internal sealed class MeshCutCapGenerator
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, bool hasDeferredSourceTriangles,
         ref int nextId, ref int cdtRuns, ref int graphBuilds, ref int pairTests,
-        out List<CutBoundaryPlanarGraph> graphs, out string reason)
+        out List<CutBoundaryPlanarGraph> graphs, out string reason, List<Vector4> emissionData)
     {
         graphs = null;
         // 保留面は元頂点IDだけを使う。各制約辺に切断交点IDがあれば、面を追加後も
@@ -169,7 +171,7 @@ internal sealed class MeshCutCapGenerator
             if (!simple) return false;
             graphs.Add(graph);
         }
-        var plans = new List<(CutBoundaryPlanarGraph Graph, List<int> Selected, int[] Ids)>(groups.Count);
+        var plans = new List<(CutBoundaryPlanarGraph Graph, List<int> Selected, int[] Ids, int[] EmissionRegions)>(groups.Count);
         foreach (var graph in graphs)
         {
             var all = new List<int>(graph.Nodes.Count * 6);
@@ -177,28 +179,34 @@ internal sealed class MeshCutCapGenerator
             if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out reason)) return false;
             var selected = new List<int>(all.Count);
             if (!graph.TryClassify(all, selected, out _, out reason) ||
-                !TryValidateCap(graph, selected, plane.normal, null, ref nextId, out int[] ids, out reason))
+                !TryValidateCap(graph, selected, plane.normal, null, ref nextId,
+                    out int[] ids, out int[] emissionRegions, out reason, emissionData))
                 return false;
-            plans.Add((graph, selected, ids));
+            plans.Add((graph, selected, ids, emissionRegions));
         }
         // 全SurfaceのWinding、面積、境界と頂点fanを検証するまではBuilderへ書き込まない。
         foreach (var plan in plans)
-            AppendCap(plan.Graph, plan.Selected, plan.Ids, positive, negative, capSubMesh, plane.normal, axisU, axisV, uvScale);
+            AppendCap(plan.Graph, plan.Selected, plan.Ids, plan.EmissionRegions,
+                positive, negative, capSubMesh, plane.normal, axisU, axisV, uvScale);
         reason = null;
         return true;
     }
 
-    private static void AppendCap(CutBoundaryPlanarGraph graph, List<int> selected, int[] cornerIds,
+    private static void AppendCap(CutBoundaryPlanarGraph graph, List<int> selected, int[] cornerIds, int[] emissionRegions,
         PieceMeshBuilder positive, PieceMeshBuilder negative, int capSubMesh,
         Vector3 normal, Vector3 axisU, Vector3 axisV, float uvScale)
     {
         for (int i = 0; i < selected.Count; i += 3)
         {
             var a = graph.Nodes[selected[i]]; var b = graph.Nodes[selected[i + 1]]; var c = graph.Nodes[selected[i + 2]];
+            int region = emissionRegions == null ? 0 : emissionRegions[i / 3];
+            Vector3 emissionA = new Vector3((float)a.Point.x, (float)a.Point.y, region);
+            Vector3 emissionB = new Vector3((float)b.Point.x, (float)b.Point.y, region);
+            Vector3 emissionC = new Vector3((float)c.Point.x, (float)c.Point.y, region);
             MeshPlaneSplitter.AddCapTriangle(positive, capSubMesh, a.Position, b.Position, c.Position,
-                cornerIds[i], cornerIds[i + 1], cornerIds[i + 2], -normal, axisU, axisV, uvScale);
+                cornerIds[i], cornerIds[i + 1], cornerIds[i + 2], -normal, axisU, axisV, uvScale, emissionA, emissionB, emissionC);
             MeshPlaneSplitter.AddCapTriangle(negative, capSubMesh, a.Position, b.Position, c.Position,
-                cornerIds[i], cornerIds[i + 1], cornerIds[i + 2], normal, axisU, axisV, uvScale);
+                cornerIds[i], cornerIds[i + 1], cornerIds[i + 2], normal, axisU, axisV, uvScale, emissionA, emissionB, emissionC);
         }
     }
 
@@ -304,9 +312,10 @@ internal sealed class MeshCutCapGenerator
     }
 
     private static bool TryValidateCap(CutBoundaryPlanarGraph graph, List<int> triangles, Vector3 normal,
-        HashSet<int> interiorNodes, ref int nextId, out int[] cornerIds, out string reason)
+        HashSet<int> interiorNodes, ref int nextId, out int[] cornerIds, out int[] emissionRegions,
+        out string reason, List<Vector4> emissionData)
     {
-        cornerIds = null; reason = null;
+        cornerIds = null; emissionRegions = null; reason = null;
         var required = graph.GetConstraints();
         double expectedArea = 0;
         foreach (var edge in graph.Edges)
@@ -378,6 +387,22 @@ internal sealed class MeshCutCapGenerator
         }
         if (!(expectedArea > 0) || Math.Abs(area - expectedArea) > Math.Max(Math.Abs(expectedArea) * 1e-8, 1e-14))
         { reason = "断面と境界の総面積が一致しません。"; return false; }
+
+        if (emissionData != null)
+        {
+            // fan検証が終わった配列を再利用し、辺を共有する断面だけを同じ発光領域にする。
+            // 同じ平面上に投影された別の島や、頂点だけで接する島の輪郭は混ぜない。
+            int triangleCount = triangles.Count / 3;
+            for (int i = 0; i < triangleCount; i++) parents[i] = i;
+            foreach (var incidence in seen.Values)
+            {
+                if (incidence.Count == 2)
+                    Union(parents, incidence.FirstCorner / 3, incidence.SecondCorner / 3);
+            }
+            for (int i = 0; i < triangleCount; i++) parents[i] = Find(parents, i);
+            CutSurfaceEmissionData.AppendRegions(graph, triangles, parents, seen, emissionData);
+            emissionRegions = parents;
+        }
         return true;
     }
 

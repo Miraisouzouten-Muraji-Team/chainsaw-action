@@ -132,7 +132,8 @@ public sealed partial class ChainsawMeshCutProcessor
         bool useTriangleBvh = false,
         Mesh skinnedSharedMesh = null,
         TextAsset skinnedConnectivityAsset = null,
-        bool useCapFastPath = true)
+        bool useCapFastPath = true,
+        List<Vector4> cutEmissionData = null)
     {
         {
         pieceMeshes = new List<Mesh>();
@@ -353,7 +354,8 @@ public sealed partial class ChainsawMeshCutProcessor
                     getSourceSurfaceComponents,
                     referencedVertices == null ? default :
                         (sourceVertexPlaneDistanceGenerations, planeDistanceGeneration, referencedVertices),
-                    useCapFastPath);
+                    useCapFastPath,
+                    cutEmissionData);
 
                 if (enableDiagnostics)
                 {

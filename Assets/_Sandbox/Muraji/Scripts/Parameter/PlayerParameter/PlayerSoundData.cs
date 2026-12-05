@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 [CreateAssetMenu(fileName = "PlayerSoundData", menuName = "Player/Player Sound Data")]
 public sealed class PlayerSoundData : ScriptableObject
@@ -43,8 +44,11 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField, Range(0.1f, 3f)] private float maxEnginePitch = 1.6f;
 
     [Header("攻撃・被弾・衝突")]
-    [Tooltip("地上または空中の弱攻撃が開始したときに鳴らす音です。")]
-    [SerializeField] private Cue weakAttack = new(1f);
+    [Tooltip("地上・空中の弱攻撃で、敵への食い込みダメージが入るたびに鳴らす単発音です。")]
+    [FormerlySerializedAs("weakAttack")]
+    [SerializeField] private Cue weakAttackDiggingHit = new(1f);
+    [Tooltip("弱攻撃の最後の振り抜きで、敵にダメージが入ったときに鳴らす単発音です。")]
+    [SerializeField] private Cue weakAttackFinisher = new(1f);
     [Tooltip("実際にHPが減ったときに鳴らす音です。")]
     [SerializeField] private Cue damage = new(1f);
     [Tooltip("ダメージ床などで被ダメ音が重ならないようにする、最短の再生間隔です。")]
@@ -53,11 +57,17 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField] private Cue collision = new(1f);
 
     [Header("食い込み")]
+    [Tooltip("食い込みモーションの開始から、刃先が床・壁・天井に接触する既存のアニメーションイベントまで流す音です。ループ用の素材を指定してください。")]
+    [SerializeField] private Cue terrainDiggingApproach = new(1f);
     [Tooltip("床・壁・天井への食い込みモーションで、既存の姿勢停止イベントと同時に鳴らす単発音です。")]
     [SerializeField] private Cue terrainTipContact = new(1f);
-    [Tooltip("床・壁・天井に食い込んでいる間に流すループ音です。")]
+    [Tooltip("床・壁・天井への食い込み時に、接触音と同じタイミングで重ねて鳴らす単発音です。")]
+    [SerializeField] private Cue terrainTipContactSecondary = new(1f);
+    [Tooltip("床・壁・天井への食い込み中と、弱攻撃で敵に食い込んでいる間に流すループ音です。")]
     [SerializeField] private Cue terrainDigging = new(1f);
-    [Tooltip("敵に食い込んでいる間に流すループ音です。")]
+    [Tooltip("通常の敵食い込みが始まったときに一度だけ鳴らす音です。")]
+    [SerializeField] private Cue enemyDiggingStart = new(1f);
+    [Tooltip("通常の敵食い込みの開始時に開始音と同時に再生し、接続中に流し続けるループ音です。")]
     [SerializeField] private Cue enemyDigging = new(1f);
 
     public Cue Walk => walk;
@@ -68,11 +78,15 @@ public sealed class PlayerSoundData : ScriptableObject
     public Cue RevEngine => revEngine;
     public float IdleEnginePitch => idleEnginePitch;
     public float MaxEnginePitch => maxEnginePitch;
-    public Cue WeakAttack => weakAttack;
+    public Cue WeakAttackDiggingHit => weakAttackDiggingHit;
+    public Cue WeakAttackFinisher => weakAttackFinisher;
     public Cue Damage => damage;
     public float DamageInterval => Mathf.Max(0f, damageInterval);
     public Cue Collision => collision;
+    public Cue TerrainDiggingApproach => terrainDiggingApproach;
     public Cue TerrainTipContact => terrainTipContact;
+    public Cue TerrainTipContactSecondary => terrainTipContactSecondary;
     public Cue TerrainDigging => terrainDigging;
+    public Cue EnemyDiggingStart => enemyDiggingStart;
     public Cue EnemyDigging => enemyDigging;
 }

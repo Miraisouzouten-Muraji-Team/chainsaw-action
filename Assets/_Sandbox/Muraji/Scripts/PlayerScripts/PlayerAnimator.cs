@@ -305,6 +305,13 @@ public class PlayerAnimator : MonoBehaviour
     public bool IsDiggingAnimationActive =>
         diggingAnimationPhase != DiggingAnimationPhase.None;
 
+    // 空中で構えを止めても、接触を待っている間は接触前SEを続ける。
+    internal bool IsDiggingApproachActive(bool waitingForContact) =>
+        isActiveAndEnabled && animator != null && animator.isActiveAndEnabled &&
+        (diggingAnimationPhase == DiggingAnimationPhase.Starting ||
+         diggingAnimationPhase == DiggingAnimationPhase.Playing ||
+         (waitingForContact && diggingAnimationPhase == DiggingAnimationPhase.Holding));
+
 
     // 食い込み開始時にControllerから呼ぶ。
     public bool StartDiggingAnimation()

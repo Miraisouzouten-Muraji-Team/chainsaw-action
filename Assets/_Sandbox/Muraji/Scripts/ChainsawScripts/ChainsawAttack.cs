@@ -6,6 +6,7 @@ using UnityEngine;
 public class ChainsawAttack : MonoBehaviour
 {
     private PlayerAnimator weakAttackAnimator;
+    private PlayerSoundPlayer weakAttackSound;
     private bool weakAttackStartedInAir;
     private MonoBehaviour weakDigTarget;
     private Collider weakDigCollider;
@@ -38,6 +39,7 @@ public class ChainsawAttack : MonoBehaviour
     public void ConfigureWeakAttack(PlayerAnimator owner, bool isAirAttack = false)
     {
         weakAttackAnimator = owner;
+        weakAttackSound = owner != null ? owner.GetComponent<PlayerSoundPlayer>() : null;
         weakAttackController = owner != null ? owner.GetComponent<SensorPlayerController>() : null;
         weakAttackStartedInAir = isAirAttack;
         weakAttackDigging = owner != null ? owner.GetComponent<SensorChainsawDigging>() : null;
@@ -437,7 +439,8 @@ public class ChainsawAttack : MonoBehaviour
             return false;
         }
 
-        AttackData sendData = GetScaledDiggingData(data, scaledDamage, weakDigHolding || receiver == null);
+        bool isWeakDiggingHit = weakDigHolding;
+        AttackData sendData = GetScaledDiggingData(data, scaledDamage, isWeakDiggingHit || receiver == null);
         // 専用ReceiverにはHP取得APIがないため、有効な接続先への送信を1撃として数える。
         if (receiver == null)
         {
@@ -448,6 +451,9 @@ public class ChainsawAttack : MonoBehaviour
         {
             return false;
         }
+
+        if (isWeakDiggingHit && lastHitDealtDamage)
+            weakAttackSound?.PlayWeakAttackDiggingHit();
 
         // 食い込みも、呼び出し元が渡した攻撃SOの演出設定を使用する。
         PlayHitEffects(
@@ -637,11 +643,12 @@ public class ChainsawAttack : MonoBehaviour
         int attackDamage = Mathf.Max(0, Mathf.RoundToInt(
             sourceData.damage * GetAttackDamageMultiplier(sourceData)));
         AttackData attackData = GetScaledDiggingData(sourceData, attackDamage, regular == null);
+        bool dealtDamage;
         if (regular == null)
         {
             // 専用Receiverの反動は、従来どおり敵固有の処理に任せる。
             ((IAttackHitReceiver)receiver).ReceiveAttackHit(new PlayerAttackHitData(attackData));
-            if (attackDamage > 0) GrantWeakFinisherAccelerator();
+            dealtDamage = attackDamage > 0;
         }
         else
         {
@@ -649,7 +656,13 @@ public class ChainsawAttack : MonoBehaviour
             if (TryGetSlashKnockbackVector(regular, sourceData, out _))
                 ProtectPlayerFromKnockback(targetCollider);
             if (!SendAttackHit(regular, attackData, point)) return true;
-            if (lastHitDealtDamage) GrantWeakFinisherAccelerator();
+            dealtDamage = lastHitDealtDamage;
+        }
+
+        if (dealtDamage)
+        {
+            GrantWeakFinisherAccelerator();
+            weakAttackSound?.PlayWeakAttackFinisher();
         }
 
         PlayHitEffects(point, hitStopTime, true, shakeMagnitude);

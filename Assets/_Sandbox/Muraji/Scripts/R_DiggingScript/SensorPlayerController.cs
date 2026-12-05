@@ -4038,7 +4038,6 @@ public class SensorPlayerController : MonoBehaviour
         BeginAttackMovement(data);
 
         IsAttacking = true;
-        playerSound?.PlayWeakAttack();
         CapturePostAttackDiggingInput();
         nextSlashReserved = false;
 

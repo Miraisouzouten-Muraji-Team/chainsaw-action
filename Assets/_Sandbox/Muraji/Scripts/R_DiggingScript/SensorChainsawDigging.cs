@@ -255,6 +255,9 @@ public class SensorChainsawDigging : MonoBehaviour
     /// <summary>床・壁・天井に新しく食い込んだときに増える番号。接触音を一度だけ鳴らすために使う。</summary>
     public uint TerrainDiggingEntryVersion { get; private set; }
 
+    // 通常の敵食い込みに入るたびに更新し、SEの開始と継続を区別する。
+    internal uint EnemyDiggingEntryVersion { get; private set; }
+
     /// <summary>ボーナスの期限内だけ回避する。解除後の回避は技ごとの期限でも制限する。</summary>
     public bool IsEvading =>
         isActiveAndEnabled && IsTimedBonusActive && (IsDigging || Time.time < evadeUntil);
@@ -1594,6 +1597,10 @@ public class SensorChainsawDigging : MonoBehaviour
         if (IsMovementDigging)
         {
             unchecked { TerrainDiggingEntryVersion++; }
+        }
+        else if (Surface == ChainsawSurface.Enemy)
+        {
+            unchecked { EnemyDiggingEntryVersion++; }
         }
 
         LogDiggingContact();

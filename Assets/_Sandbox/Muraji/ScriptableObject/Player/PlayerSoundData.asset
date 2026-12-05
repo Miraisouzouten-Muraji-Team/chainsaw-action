@@ -30,8 +30,11 @@ MonoBehaviour:
     volume: 1
   idleEnginePitch: 1
   maxEnginePitch: 1.6
-  weakAttack:
-    clip: {fileID: 0}
+  weakAttackDiggingHit:
+    clip: {fileID: 8300000, guid: 80eb42ea07869ce42b9d1c21b8dddcd8, type: 3}
+    volume: 1
+  weakAttackFinisher:
+    clip: {fileID: 8300000, guid: 1b839272a44332f45aa1d4beb5b891bb, type: 3}
     volume: 1
   damage:
     clip: {fileID: 0}
@@ -40,12 +43,21 @@ MonoBehaviour:
   collision:
     clip: {fileID: 0}
     volume: 1
+  terrainDiggingApproach:
+    clip: {fileID: 8300000, guid: f5a0cefc8ab3d0a409d2a7d1f512c39c, type: 3}
+    volume: 1
   terrainTipContact:
     clip: {fileID: 8300000, guid: 70335c596210b1c4c9150f64bac332b7, type: 3}
+    volume: 1
+  terrainTipContactSecondary:
+    clip: {fileID: 0}
     volume: 1
   terrainDigging:
     clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
     volume: 1
+  enemyDiggingStart:
+    clip: {fileID: 8300000, guid: 672e3bd2409459e4d98f9792a201b85e, type: 3}
+    volume: 0.5
   enemyDigging:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 075c4aa83f06eb64d9e941aac551a658, type: 3}
     volume: 1

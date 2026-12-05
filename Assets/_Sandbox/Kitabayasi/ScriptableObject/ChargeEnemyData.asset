@@ -23,7 +23,7 @@ MonoBehaviour:
   hitTiltRecoveryDuration: 0.15
   hitTiltRecoveryGroundDistance: 0.75
   hitTiltAngle: 0
-  deathShrinkDelay: 3
+  deathShrinkDelay: 300
   deathShrinkDuration: 1
   patrolDistance: 2
   patrolMoveSpeed: 3

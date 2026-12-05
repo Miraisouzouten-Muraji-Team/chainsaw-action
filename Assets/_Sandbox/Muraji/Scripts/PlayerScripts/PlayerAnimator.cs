@@ -175,6 +175,7 @@ public class PlayerAnimator : MonoBehaviour
     }
 
     Animator animator;
+    private PlayerSoundPlayer playerSound;
 
     [SerializeField] ChainsawAttack attackHitBox;
 
@@ -648,6 +649,7 @@ public class PlayerAnimator : MonoBehaviour
     void Awake()
     {
         animator = GetComponent<Animator>();
+        playerSound = GetComponent<PlayerSoundPlayer>();
     }
 
     public void SetSpeed(float speed)
@@ -813,6 +815,8 @@ public class PlayerAnimator : MonoBehaviour
         }
 
         HoldDiggingAnimationImmediately();
+        // 床・壁・天井への食い込みでは、姿勢を止める既存イベントと同時に単発SEも鳴らす。
+        playerSound?.PlayTerrainTipContact();
         return true;
     }
 

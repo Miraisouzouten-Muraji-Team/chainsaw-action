@@ -252,6 +252,9 @@ public class SensorChainsawDigging : MonoBehaviour
     /// <summary>壁食い込みへ新しく入るたびに増える識別番号。移動制御側の壁進入検出に使用する。</summary>
     public uint WallEntryVersion { get; private set; }
 
+    /// <summary>床・壁・天井に新しく食い込んだときに増える番号。接触音を一度だけ鳴らすために使う。</summary>
+    public uint TerrainDiggingEntryVersion { get; private set; }
+
     /// <summary>ボーナスの期限内だけ回避する。解除後の回避は技ごとの期限でも制限する。</summary>
     public bool IsEvading =>
         isActiveAndEnabled && IsTimedBonusActive && (IsDigging || Time.time < evadeUntil);
@@ -1586,6 +1589,12 @@ public class SensorChainsawDigging : MonoBehaviour
         isWaitingForContact = false;
         IsWaitingForTerrainReattach = false;
         attackResumeContactWaitUntil = 0f;
+
+        // 同じ面の継続では更新せず、新しく地形に接続したときだけ接触音を解禁する。
+        if (IsMovementDigging)
+        {
+            unchecked { TerrainDiggingEntryVersion++; }
+        }
 
         LogDiggingContact();
 

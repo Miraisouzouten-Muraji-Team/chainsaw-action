@@ -21,6 +21,7 @@ public sealed class PlayerHealth : MonoBehaviour
 
     private Rigidbody playerBody;
     private SensorChainsawDigging chainsawDigging;
+    private PlayerSoundPlayer playerSound;
 
     // 敵・床・その他のダメージ経路で、現在のボーナス食い込みによる無敵を共有する。
     private bool IsBonusInvulnerable =>
@@ -69,6 +70,7 @@ public sealed class PlayerHealth : MonoBehaviour
         playerBody = controller.GetComponent<Rigidbody>();
         // 食い込み側の80%条件をそのまま使い、HP側に別の閾値や無敵時間を作らない。
         chainsawDigging = controller.GetComponent<SensorChainsawDigging>();
+        playerSound = controller.GetComponent<PlayerSoundPlayer>();
 
         if (healthData == null || playerBody == null)
         {
@@ -238,7 +240,9 @@ public sealed class PlayerHealth : MonoBehaviour
         if (!initialized || IsDead || IsBonusInvulnerable || amount <= 0f ||
             float.IsNaN(amount) || float.IsInfinity(amount)) return;
 
+        float previousHealth = currentHealth;
         currentHealth = Mathf.Max(0f, currentHealth - amount);
+        if (currentHealth < previousHealth) playerSound?.PlayDamage();
         // 敵の攻撃とダメージ床のどちらでも、受けた時点で回復待ち時間を数え直す。
         ResetRecoveryTimer();
         bool died = IsDead;

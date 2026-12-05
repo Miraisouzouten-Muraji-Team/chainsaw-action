@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dfde437ab0d119943b100a4e5296009e, type: 3}
+  m_Name: PlayerSoundData
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundData
+  walk:
+    clip: {fileID: 0}
+    volume: 1
+  walkInterval: 0.3
+  jump:
+    clip: {fileID: 0}
+    volume: 1
+  doubleJump:
+    clip: {fileID: 0}
+    volume: 1
+  idleEngine:
+    clip: {fileID: 8300000, guid: 4d621770a659304489d5845a8424e2d4, type: 3}
+    volume: 1
+  revEngine:
+    clip: {fileID: 0}
+    volume: 1
+  idleEnginePitch: 1
+  maxEnginePitch: 1.6
+  weakAttack:
+    clip: {fileID: 0}
+    volume: 1
+  damage:
+    clip: {fileID: 0}
+    volume: 1
+  damageInterval: 0.18
+  collision:
+    clip: {fileID: 0}
+    volume: 1
+  terrainTipContact:
+    clip: {fileID: 8300000, guid: 70335c596210b1c4c9150f64bac332b7, type: 3}
+    volume: 1
+  terrainDigging:
+    clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
+    volume: 1
+  enemyDigging:
+    clip: {fileID: 0}
+    volume: 1

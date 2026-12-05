@@ -412,6 +412,7 @@ public class SensorPlayerController : MonoBehaviour
         {
             velocity = ceilingJumpReleaseVelocity;
             ceilingJumpLaunchPending = false;
+            playerSound?.PlayJump(inAir: true);
         }
         if (ceilingJumpReleaseRemaining <= 0f) return;
         velocity.y = Mathf.Min(velocity.y, -Mathf.Max(0.01f, playerParameter.ceilingJumpReleaseSpeed));
@@ -460,6 +461,7 @@ public class SensorPlayerController : MonoBehaviour
     private int MaxJumpCount => Mathf.Max(2, playerParameter.maxJumpCount);
 
     private Rigidbody playerRigidbody;
+    private PlayerSoundPlayer playerSound;
 
 
     [Header("見た目の向き")]
@@ -688,6 +690,7 @@ public class SensorPlayerController : MonoBehaviour
         attackHitReceiver = GetComponentInChildren<PlayerAttackHitReceiver>(true);
         movementEffectAnimator = GetComponent<Animator>();
         playerRigidbody = GetComponent<Rigidbody>();
+        playerSound = GetComponent<PlayerSoundPlayer>();
 
         // Rayの発射位置は専用Transformのみで決める。物理Colliderは参照しない。
         if (groundCheckTransform == null)
@@ -1205,6 +1208,7 @@ public class SensorPlayerController : MonoBehaviour
         if (isEnemyReleaseFlying && enemyReleaseBoost.sqrMagnitude > 0f)
         {
             playerAnimator.PlayEnemyDiggingJump(false);
+            playerSound?.PlayJump(inAir: false);
         }
 
         // 空中攻撃中は、直前までの移動処理で管理していた横速度を保持する。
@@ -1339,6 +1343,7 @@ public class SensorPlayerController : MonoBehaviour
                 ? playerParameter.airJumpLaunchImpulse : playerParameter.jumpLaunchImpulse;
             pendingJumpPower += Mathf.Max(0f, impulse) / Mathf.Max(0.0001f, playerRigidbody.mass);
             velocity.y = pendingJumpPower;
+            playerSound?.PlayJump(inAir: pendingJumpCount > 1);
             variableJumpActive = true;
             jumpReleased = false;
             jumpHoldElapsed = 0f;
@@ -1399,6 +1404,7 @@ public class SensorPlayerController : MonoBehaviour
             jumpPending = false;
             velocity.x = pendingWallJumpVelocity.x;
             velocity.y = pendingWallJumpVelocity.y;
+            playerSound?.PlayJump(inAir: false);
             wallJumpHorizontalVelocity = velocity.x;
             wallJumpDirectionHoldRemaining = playerParameter.surfaceStickJumpNoOverrideTime;
             ClearJumpGroundState();
@@ -4032,6 +4038,7 @@ public class SensorPlayerController : MonoBehaviour
         BeginAttackMovement(data);
 
         IsAttacking = true;
+        playerSound?.PlayWeakAttack();
         CapturePostAttackDiggingInput();
         nextSlashReserved = false;
 
@@ -4496,6 +4503,7 @@ public class SensorPlayerController : MonoBehaviour
 
         impactStunRemaining =
             Mathf.Max(0.01f, playerParameter.diggingImpactStunDuration);
+        playerSound?.PlayCollision();
 
         // 床→壁の場合は、硬直終了後に既存ののけぞりを行う。
         impactBounceDirection = bounceDirection;
@@ -4924,15 +4932,17 @@ public class SensorPlayerController : MonoBehaviour
         }
     }
 
-    // 登録した歩行クリップが再生され、地面上を移動している間だけ一定間隔で生成する。
+    // 接地移動中の足音を鳴らし、歩行クリップ登録時は従来の視覚効果も生成する。
     private void TickWalkEffect(float deltaTime)
     {
-        bool canEmit = !IsAttacking && !IsDamageStunned && !IsImpactStunned &&
+        bool movingOnGround = !IsAttacking && !IsDamageStunned && !IsImpactStunned &&
             wallJumpStunRemaining <= 0f && !wallJumpLaunchPending && !jumpPending &&
             chainsawDigging != null && !chainsawDigging.IsDigging &&
             HasJumpGroundSupport() && Time.time >= ignoreGroundUntil &&
-            Mathf.Abs(playerRigidbody.linearVelocity.x) > 0.01f && IsWalkEffectAnimationPlaying();
-        if (!canEmit)
+            Mathf.Abs(playerRigidbody.linearVelocity.x) > 0.01f;
+        playerSound?.TickFootstep(movingOnGround && !enemyReboundActive && knockbackVelocity == 0f &&
+            !knockbackHopPending && wallTopTimeRemaining <= 0f && ReadHorizontalMoveInput() != 0f);
+        if (!movingOnGround || !IsWalkEffectAnimationPlaying())
         {
             walkEffectRemaining = 0f;
             return;

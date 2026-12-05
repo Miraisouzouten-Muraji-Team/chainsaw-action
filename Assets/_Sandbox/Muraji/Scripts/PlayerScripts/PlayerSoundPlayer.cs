@@ -63,7 +63,9 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         uint entry = digging.TerrainDiggingEntryVersion;
         if (lastPlayedTerrainContactEntry == entry) return;
 
-        if (TryPlayOneShot(soundData.TerrainTipContact))
+        bool playedPrimary = TryPlayOneShot(soundData.TerrainTipContact);
+        bool playedSecondary = TryPlayOneShot(soundData.TerrainTipContactSecondary);
+        if (playedPrimary || playedSecondary)
             lastPlayedTerrainContactEntry = entry;
     }
 

@@ -55,6 +55,8 @@ public sealed class PlayerSoundData : ScriptableObject
     [Header("食い込み")]
     [Tooltip("床・壁・天井への食い込みモーションで、既存の姿勢停止イベントと同時に鳴らす単発音です。")]
     [SerializeField] private Cue terrainTipContact = new(1f);
+    [Tooltip("床・壁・天井への食い込み時に、接触音と同じタイミングで重ねて鳴らす単発音です。")]
+    [SerializeField] private Cue terrainTipContactSecondary = new(1f);
     [Tooltip("床・壁・天井に食い込んでいる間に流すループ音です。")]
     [SerializeField] private Cue terrainDigging = new(1f);
     [Tooltip("敵に食い込んでいる間に流すループ音です。")]
@@ -73,6 +75,7 @@ public sealed class PlayerSoundData : ScriptableObject
     public float DamageInterval => Mathf.Max(0f, damageInterval);
     public Cue Collision => collision;
     public Cue TerrainTipContact => terrainTipContact;
+    public Cue TerrainTipContactSecondary => terrainTipContactSecondary;
     public Cue TerrainDigging => terrainDigging;
     public Cue EnemyDigging => enemyDigging;
 }

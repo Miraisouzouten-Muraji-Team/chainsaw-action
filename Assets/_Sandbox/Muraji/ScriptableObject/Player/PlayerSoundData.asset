@@ -43,6 +43,9 @@ MonoBehaviour:
   terrainTipContact:
     clip: {fileID: 8300000, guid: 70335c596210b1c4c9150f64bac332b7, type: 3}
     volume: 1
+  terrainTipContactSecondary:
+    clip: {fileID: 0}
+    volume: 1
   terrainDigging:
     clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
     volume: 1

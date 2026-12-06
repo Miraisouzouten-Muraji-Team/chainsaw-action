@@ -6,6 +6,9 @@ public static class GameplayCursor
     private const string Title_PATH   = "Assets/_Project/Scenes/TitleScene.unity";
     private const string STAGE_1_PATH = "Assets/_Project/Scenes/Stage1.unity";
     private const string STAGE_2_PATH = "Assets/_Project/Scenes/Stage2.unity";
+    private const string SELECTSCENE_PATH = "Assets/_Sandbox/Yonekura/Scenes/SelectScene.unity";
+    private const string STORYSCENE_PATH = "Assets/_Sandbox/Yonekura/Scenes/StoryScene.unity";
+    private const string LOADSCENE_PATH = "Assets/_Sandbox/Honjo/LoadSystem/LoadScene.unity";
 
     // 最初のシーンに表示状態を適用し、以降のシーン切り替えと終了を監視する。
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -28,7 +31,7 @@ public static class GameplayCursor
     // プレイ用のシーンではカーソルを隠し、タイトルなどでは操作できる状態に戻す。
     private static void ApplySceneCursor(Scene scene)
     {
-        bool isGameplay = scene.path == Title_PATH || scene.path== STAGE_1_PATH || scene.path == STAGE_2_PATH;
+        bool isGameplay = scene.path == Title_PATH || scene.path== STAGE_1_PATH || scene.path == STAGE_2_PATH||scene.path==SELECTSCENE_PATH||scene.path==STORYSCENE_PATH||scene.path==LOADSCENE_PATH;
 
         if (!isGameplay)
             Cursor.lockState = CursorLockMode.None;

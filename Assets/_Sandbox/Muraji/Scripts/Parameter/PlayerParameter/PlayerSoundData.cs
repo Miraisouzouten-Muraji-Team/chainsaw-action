@@ -49,6 +49,8 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField] private Cue weakAttackDiggingHit = new(1f);
     [Tooltip("SE_Player_LightAttackFinishHit。弱攻撃の最後の振り抜きで、敵にダメージが入ったときに鳴らす単発音です。")]
     [SerializeField] private Cue weakAttackFinisher = new(1f);
+    [Tooltip("インパクトフレームの最初のコマを表示したときに一度だけ鳴らす音です。")]
+    [SerializeField] private Cue impactFrameStart = new(1f);
     [Tooltip("SE_Player_Hurt。実際にHPが減ったときに鳴らす音です。")]
     [SerializeField] private Cue damage = new(1f);
     [Tooltip("ダメージ床などで被ダメ音が重ならないようにする、最短の再生間隔です。")]
@@ -191,6 +193,7 @@ public sealed class PlayerSoundData : ScriptableObject
     public float MaxEnginePitch => maxEnginePitch;
     public Cue WeakAttackDiggingHit => weakAttackDiggingHit;
     public Cue WeakAttackFinisher => weakAttackFinisher;
+    public Cue ImpactFrameStart => impactFrameStart;
     public Cue Damage => damage;
     public float DamageInterval => Mathf.Max(0f, damageInterval);
     public Cue Collision => collision;

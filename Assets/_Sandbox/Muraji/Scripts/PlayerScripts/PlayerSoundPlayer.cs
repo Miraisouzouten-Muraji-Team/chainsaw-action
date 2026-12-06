@@ -192,6 +192,11 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null) TryPlayOneShot(soundData.WeakAttackFinisher);
     }
 
+    internal void PlayImpactFrameStart()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.ImpactFrameStart);
+    }
+
     // 実際にHPが減ったとき、短時間の連続ダメージを間引いて音を鳴らす。
     public void PlayDamage()
     {

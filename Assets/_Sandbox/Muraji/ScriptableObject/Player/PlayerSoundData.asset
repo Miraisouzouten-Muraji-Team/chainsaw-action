@@ -24,7 +24,7 @@ MonoBehaviour:
     volume: 1
   idleEngine:
     clip: {fileID: 8300000, guid: 4d621770a659304489d5845a8424e2d4, type: 3}
-    volume: 1
+    volume: 0.5
   revEngine:
     clip: {fileID: 0}
     volume: 1
@@ -35,6 +35,9 @@ MonoBehaviour:
     volume: 1
   weakAttackFinisher:
     clip: {fileID: 8300000, guid: 1b839272a44332f45aa1d4beb5b891bb, type: 3}
+    volume: 1
+  impactFrameStart:
+    clip: {fileID: 8300000, guid: 56bfecc237114074db88a1f6eb6e8210, type: 3}
     volume: 1
   damage:
     clip: {fileID: 0}
@@ -88,6 +91,7 @@ MonoBehaviour:
   biteRelease:
     clip: {fileID: 0}
     volume: 1
+  biteReleaseFadeSeconds: 0.5
   biteBonus:
     clip: {fileID: 0}
     volume: 1

@@ -543,6 +543,7 @@ GameObject:
   - component: {fileID: 7617143687324325149}
   - component: {fileID: 4504115460102594204}
   - component: {fileID: 8037833556101895257}
+  - component: {fileID: 5033719024681232373}
   m_Layer: 6
   m_Name: NewDroneEnemy
   m_TagString: Enemy
@@ -941,6 +942,21 @@ MonoBehaviour:
   playerPushMinimumSideOverlapRatio: 0.25
   playerPushRollingLeverArmRatio: 0.1
   playerPushInitialDelay: 0.15
+--- !u!114 &5033719024681232373
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5561362133186013732}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 99cdbd694e2f0f24eb50b69fb8de7b59, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathEffect
+  enemyHealth: {fileID: 7811617060220595970}
+  deathEffectPrefab: {fileID: 2518324709142629219, guid: ff9d5baa37b6cf9429c2739b164cd7fa, type: 3}
+  effectLifetime: 5
 --- !u!1 &5578213921471467004
 GameObject:
   m_ObjectHideFlags: 0

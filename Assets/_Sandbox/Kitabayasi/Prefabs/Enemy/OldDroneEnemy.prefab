@@ -116,6 +116,7 @@ GameObject:
   - component: {fileID: 5154018025018334176}
   - component: {fileID: 7012175472877919712}
   - component: {fileID: 7995974081439090800}
+  - component: {fileID: 53333832917618609}
   m_Layer: 6
   m_Name: OldDroneEnemy
   m_TagString: Enemy
@@ -499,6 +500,21 @@ MonoBehaviour:
   playerPushMinimumSideOverlapRatio: 0.25
   playerPushRollingLeverArmRatio: 0.1
   playerPushInitialDelay: 0.15
+--- !u!114 &53333832917618609
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4656271209163700965}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 99cdbd694e2f0f24eb50b69fb8de7b59, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathEffect
+  enemyHealth: {fileID: 4111352456279293313}
+  deathEffectPrefab: {fileID: 2518324709142629219, guid: ff9d5baa37b6cf9429c2739b164cd7fa, type: 3}
+  effectLifetime: 5
 --- !u!1 &6137697147329595320
 GameObject:
   m_ObjectHideFlags: 0

@@ -119,6 +119,7 @@ GameObject:
   - component: {fileID: 4435205662285071390}
   - component: {fileID: 2400979624633459438}
   - component: {fileID: 3509794673822183511}
+  - component: {fileID: 1916198067662340591}
   m_Layer: 6
   m_Name: ChargeEnemy
   m_TagString: Untagged
@@ -295,6 +296,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6385a7a35ba2b894d983a10eb04e4e4e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackHitReceiver
+  logReceivedPlayerHits: 0
 --- !u!114 &9216148983277125041
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -534,6 +536,21 @@ MonoBehaviour:
   maximumPushDistance: 0.6
   pushSpeed: 2.5
   returnSpeed: 1.5
+--- !u!114 &1916198067662340591
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 99cdbd694e2f0f24eb50b69fb8de7b59, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathEffect
+  enemyHealth: {fileID: 7311387851396604318}
+  deathEffectPrefab: {fileID: 8477330435731155599, guid: 5c90876764cf7c14ab4a85682c95225b, type: 3}
+  effectLifetime: 5
 --- !u!1001 &302273918742294937
 PrefabInstance:
   m_ObjectHideFlags: 0

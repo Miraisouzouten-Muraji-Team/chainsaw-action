@@ -36,6 +36,9 @@ public sealed class MeshConnectedComponentSplitter
     private static readonly List<Vector2> componentUvScratch =
         new List<Vector2>();
 
+    private static readonly List<Vector3> componentEmissionUvScratch =
+        new List<Vector3>();
+
     private static readonly List<Vector4> componentTangentsScratch =
         new List<Vector4>();
 
@@ -54,6 +57,7 @@ public sealed class MeshConnectedComponentSplitter
         componentVerticesScratch.Clear();
         componentNormalsScratch.Clear();
         componentUvScratch.Clear();
+        componentEmissionUvScratch.Clear();
         componentTangentsScratch.Clear();
 
         // 初回Enemy死亡フレームへ集中していたBacking Arrayの拡張Allocationを
@@ -141,7 +145,8 @@ public sealed class MeshConnectedComponentSplitter
         Bounds sourceBounds,
         string meshNamePrefix,
         out List<Mesh> componentMeshes,
-        out string failureReason)
+        out string failureReason,
+        List<Vector3> sourceEmissionUv = null)
     {
         {
         componentMeshes = new List<Mesh>();
@@ -163,6 +168,12 @@ public sealed class MeshConnectedComponentSplitter
             return false;
         }
 
+        if (sourceEmissionUv != null && sourceEmissionUv.Count != sourceVertices.Count)
+        {
+            failureReason = "発光用UVと頂点の要素数が一致しません。";
+            return false;
+        }
+
         return TrySplitReadData(
             meshNamePrefix,
             sourceBounds,
@@ -176,7 +187,8 @@ public sealed class MeshConnectedComponentSplitter
             connectedVertexIds,
             true,
             out componentMeshes,
-            out failureReason);
+            out failureReason,
+            sourceEmissionUv);
 
         }
     }
@@ -194,7 +206,8 @@ public sealed class MeshConnectedComponentSplitter
         IReadOnlyList<int> precomputedConnectedVertexIds,
         bool isTrustedWorkingData,
         out List<Mesh> componentMeshes,
-        out string failureReason)
+        out string failureReason,
+        List<Vector3> sourceEmissionUv = null)
     {
         {
         componentMeshes = new List<Mesh>();
@@ -377,7 +390,8 @@ public sealed class MeshConnectedComponentSplitter
                             workingTangents,
                             hasTangents,
                             workingTrianglesBySubMesh,
-                            sourceBounds);
+                            sourceBounds,
+                            sourceEmissionUv);
 
                     if (componentMesh == null)
                     {
@@ -487,7 +501,8 @@ public sealed class MeshConnectedComponentSplitter
                         componentTangents,
                         componentTrianglesBySubMesh,
                         destinationVertexIndexBySourceVertexIndex,
-                        destinationVertexGenerationBySourceVertexIndex);
+                        destinationVertexGenerationBySourceVertexIndex,
+                        sourceEmissionUv);
 
                 if (componentMesh == null)
                 {
@@ -1062,7 +1077,8 @@ public sealed class MeshConnectedComponentSplitter
         List<Vector4> tangents,
         bool hasTangents,
         List<List<int>> trianglesBySubMesh,
-        Bounds sourceBounds)
+        Bounds sourceBounds,
+        List<Vector3> emissionUv)
     {
         if (vertices.Count == 0)
         {
@@ -1082,6 +1098,8 @@ public sealed class MeshConnectedComponentSplitter
         mesh.SetVertices(vertices);
         mesh.SetNormals(normals);
         mesh.SetUVs(0, uv);
+        if (emissionUv != null)
+            mesh.SetUVs(1, emissionUv);
 
         if (hasTangents)
         {
@@ -1126,7 +1144,8 @@ public sealed class MeshConnectedComponentSplitter
         List<Vector4> tangents,
         List<List<int>> trianglesBySubMesh,
         int[] destinationVertexIndexBySourceVertexIndex,
-        int[] destinationVertexGenerationBySourceVertexIndex)
+        int[] destinationVertexGenerationBySourceVertexIndex,
+        List<Vector3> sourceEmissionUv)
     {
         if (groupedTriangleIndices == null ||
             componentTriangleCount <= 0)
@@ -1134,9 +1153,19 @@ public sealed class MeshConnectedComponentSplitter
             return null;
         }
 
+        // Component内はGlobal Triangle Indexの昇順で、発光断面は最後のSubMeshにある。
+        // 末尾がその手前なら、頂点をコピーする前にUV1を省略できる。
+        if (sourceEmissionUv != null &&
+            groupedTriangleIndices[componentStartIndex + componentTriangleCount - 1] <
+                firstTriangleIndexBySubMesh[sourceTrianglesBySubMesh.Count - 1])
+        {
+            sourceEmissionUv = null;
+        }
+
         vertices.Clear();
         normals.Clear();
         uv.Clear();
+        componentEmissionUvScratch.Clear();
 
         tangents.Clear();
 
@@ -1196,6 +1225,7 @@ public sealed class MeshConnectedComponentSplitter
                     normals,
                     uv,
                     tangents,
+                    sourceEmissionUv,
                     ref hasBounds,
                     ref minimum,
                     ref maximum));
@@ -1215,6 +1245,7 @@ public sealed class MeshConnectedComponentSplitter
                     normals,
                     uv,
                     tangents,
+                    sourceEmissionUv,
                     ref hasBounds,
                     ref minimum,
                     ref maximum));
@@ -1234,6 +1265,7 @@ public sealed class MeshConnectedComponentSplitter
                     normals,
                     uv,
                     tangents,
+                    sourceEmissionUv,
                     ref hasBounds,
                     ref minimum,
                     ref maximum));
@@ -1255,6 +1287,8 @@ public sealed class MeshConnectedComponentSplitter
         mesh.SetVertices(vertices);
         mesh.SetNormals(normals);
         mesh.SetUVs(0, uv);
+        if (sourceEmissionUv != null)
+            mesh.SetUVs(1, componentEmissionUvScratch);
 
         if (hasTangents)
         {
@@ -1296,6 +1330,7 @@ public sealed class MeshConnectedComponentSplitter
         List<Vector3> destinationNormals,
         List<Vector2> destinationUv,
         List<Vector4> destinationTangents,
+        List<Vector3> sourceEmissionUv,
         ref bool hasBounds,
         ref Vector3 minimum,
         ref Vector3 maximum)
@@ -1315,6 +1350,8 @@ public sealed class MeshConnectedComponentSplitter
         destinationVertices.Add(position);
         destinationNormals.Add(sourceNormals[sourceVertexIndex]);
         destinationUv.Add(sourceUv[sourceVertexIndex]);
+        if (sourceEmissionUv != null)
+            componentEmissionUvScratch.Add(sourceEmissionUv[sourceVertexIndex]);
 
         if (hasTangents)
         {

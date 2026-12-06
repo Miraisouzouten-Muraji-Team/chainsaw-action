@@ -1625,7 +1625,7 @@ public sealed class StandardEnemyDeathStrategy :
 
     private void TryBeginCutPieceEffects(
         PlayerAttackHitData lethalHit,
-        bool useWeakAttackRotationRatio,
+        bool isWeakAttackDigging,
         bool includeAdditionalDeathPieces = true)
     {
         var cutPieceTransforms =
@@ -1653,6 +1653,7 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
+        int meshPieceCount = cutPieceTransforms.Count;
         // 既存2モデル方式では指定された2つだけを使用する。
         // 追加死亡Pieceは従来の切断方式とくい込み死亡時に限り従来どおり扱う。
         if (includeAdditionalDeathPieces)
@@ -1678,17 +1679,16 @@ public sealed class StandardEnemyDeathStrategy :
         }
         else
         {
-            bool useResolvedRotationRatio = useWeakAttackRotationRatio &&
-                enemyAttackHitReceiver.HasLastWeakAttackRotationRatio;
-            bool hasRotationRatio = useResolvedRotationRatio ||
-                lethalHit.HasChainsawRotationRatio;
-            float chainsawRotationRatio = useResolvedRotationRatio
-                ? enemyAttackHitReceiver.LastWeakAttackRotationRatio
-                : lethalHit.HasChainsawRotationRatio
-                    ? lethalHit.ChainsawRotationRatio
-                    : 0f;
+            float? capturedRatio = ReferenceEquals(enemyAttackHitReceiver.LastPlayerAttackHitData, lethalHit)
+                ? enemyAttackHitReceiver.LastChainsawRotationRatio
+                : null;
+            if (!capturedRatio.HasValue && lethalHit.HasChainsawRotationRatio &&
+                !float.IsNaN(lethalHit.ChainsawRotationRatio))
+            {
+                capturedRatio = lethalHit.ChainsawRotationRatio;
+            }
 
-            if (!hasRotationRatio)
+            if (!capturedRatio.HasValue)
             {
                 Debug.LogWarning(
                     $"{nameof(StandardEnemyDeathStrategy)}: " +
@@ -1696,6 +1696,7 @@ public sealed class StandardEnemyDeathStrategy :
                     "切断片は最低回転速度で回転させます。");
             }
 
+            float chainsawRotationRatio = capturedRatio.GetValueOrDefault();
             bool burstStarted =
                 enemyCutPieceBurst.BeginBurst(
                     cutPieceTransforms,
@@ -1703,7 +1704,9 @@ public sealed class StandardEnemyDeathStrategy :
                         .LastResolvedKnockbackVelocity,
                     enemyAttackHitReceiver
                         .LastHitSourceDirectionSign,
-                    chainsawRotationRatio);
+                    chainsawRotationRatio,
+                    meshPieceCount,
+                    useLegacyBurst: isWeakAttackDigging);
 
             if (ShouldRunMeshCutDiagnostics)
             {

@@ -262,6 +262,8 @@ MonoBehaviour:
     - rid: 2559746894314340429
       type: {class: OldDroneEnemyAttackStrategy, ns: , asm: Assembly-CSharp}
       data:
+        chargeDistance: 10
+        chargeDecelerationDistance: 3
         chargeEffectPrefab: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
         chargeEffectOrigin: {fileID: 1040800081416682372}
     - rid: 2559746894314340430
@@ -295,7 +297,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 0}
   targetMeshFilter: {fileID: 9141602656570420839}
-  cutSurfaceMaterial: {fileID: 2100000, guid: 37406dd2378320f469ad8b012b3e22d9, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
+  pieceScaleMultiplier: 1.2
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
@@ -333,6 +336,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e30ac8f3642ae644aaef5e508071758b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyCutPieceBurst
+  burstMode: 2
+  enhanceStandardBurst: 0
   burstImpulse: 8
   burstVelocityDecayDuration: 0.8
   burstVelocityDecayCurve:
@@ -361,6 +366,19 @@ MonoBehaviour:
     m_RotationOrder: 4
   minimumTorqueImpulse: 0.1
   maximumTorqueImpulse: 0.4
+  launchImpulse: 7
+  launchAngle: 24
+  upwardImpulse: 0.5
+  maximumLaunchSpeed: 16
+  toppleAngularSpeed: 1
+  facingRoot: {fileID: 2952497546087976549}
+  minimumAngularSpeed: 9
+  maximumAngularSpeed: 23
+  angularSpeedLimit: 28
+  launchAngleVariation: 10
+  launchImpulseVariation: 0.15
+  angularSpeedVariation: 0.2
+  spinAxisVariation: 10
 --- !u!114 &1252833059687128332
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -451,7 +469,7 @@ MonoBehaviour:
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
-  cutSurfaceMaterial: {fileID: 2100000, guid: efba80df10aeb624e82f4d1d32902613, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 71aab7a7000fec74e80f6f09520bc10d, type: 2}
@@ -462,12 +480,14 @@ MonoBehaviour:
   - {fileID: 4300000, guid: 8ec37a23413de9443858a505210d4bb3, type: 2}
   - {fileID: 4300000, guid: c6b2914bcb93f164f92202c101738a98, type: 2}
   - {fileID: 4300000, guid: 27d435b6af49e71409d617aac315fcf0, type: 2}
+  bakedCutBoundaryTexture: {fileID: -3631163170632087563, guid: 71aab7a7000fec74e80f6f09520bc10d, type: 2}
   bakedSkinnedSourceScale: {x: 0, y: 0, z: 0}
-  bakedSourceCount: 0
+  bakedSourceCount: 1
   bakedPrimarySourceMesh: {fileID: 0}
   bakedSecondarySourceMesh: {fileID: 0}
-  bakedPrimaryPieceCount: 0
+  bakedPrimaryPieceCount: 8
   bakedSecondaryPieceCount: 0
+  pieceScaleMultiplier: 1.5
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10

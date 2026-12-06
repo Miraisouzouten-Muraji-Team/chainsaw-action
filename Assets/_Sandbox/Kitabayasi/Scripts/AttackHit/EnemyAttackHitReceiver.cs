@@ -27,6 +27,8 @@ public sealed class EnemyAttackHitReceiver :
     private EnemyHealth enemyHealth;
     private EnemyStateMachine enemyStateMachine;
     private Transform playerTransform;
+    private Transform acceleratorPlayerRoot;
+    private ChainsawAccelerator chainsawAccelerator;
 
     /// <summary>
     /// このEnemyが最後に受けた有効なPlayer攻撃の命中情報。
@@ -45,10 +47,9 @@ public sealed class EnemyAttackHitReceiver :
     public bool LastHitWasWeakAttackDigging { get; private set; }
 
     /// <summary>
-    /// 弱攻撃食い込み命中時のチェンソー回転率。取得できた場合のみ有効。
+    /// 最後に成立した命中時のチェンソー回転率。取得できなければnull。
     /// </summary>
-    public bool HasLastWeakAttackRotationRatio { get; private set; }
-    public float LastWeakAttackRotationRatio { get; private set; }
+    public float? LastChainsawRotationRatio { get; private set; }
 
     /// <summary>
     /// 最後に受けたPlayer攻撃について、左右判定まで反映した初速度。
@@ -149,9 +150,8 @@ public sealed class EnemyAttackHitReceiver :
 
         // Playerの送信データは変更しない。弱攻撃の食い込み中だけ、敵側で
         // 通常攻撃用AttackDataを選び直してから同期的な死亡通知へ進める。
-        bool isWeakAttackDiggingHit = TryResolveWeakAttackDigging(
-            out AttackData weakAttackData,
-            out float? weakAttackRotationRatio);
+        TryGetPlayerTransform(out Transform playerRoot);
+        bool isWeakAttackDiggingHit = TryResolveWeakAttackDigging(playerRoot, out AttackData weakAttackData);
         AttackData effectiveAttackData = isWeakAttackDiggingHit
             ? weakAttackData
             : playerAttackData;
@@ -160,8 +160,14 @@ public sealed class EnemyAttackHitReceiver :
             playerAttackHitData;
         LastEffectiveAttackData = effectiveAttackData;
         LastHitWasWeakAttackDigging = isWeakAttackDiggingHit;
-        HasLastWeakAttackRotationRatio = weakAttackRotationRatio.HasValue;
-        LastWeakAttackRotationRatio = weakAttackRotationRatio ?? 0f;
+        float? hitRatio = playerAttackHitData.HasChainsawRotationRatio &&
+            !float.IsNaN(playerAttackHitData.ChainsawRotationRatio)
+            ? Mathf.Clamp01(playerAttackHitData.ChainsawRotationRatio)
+            : null;
+        // 弱攻撃食い込みでは従来どおり、命中時のPlayerのアクセル値を優先する。
+        LastChainsawRotationRatio = isWeakAttackDiggingHit
+            ? ReadChainsawRotationRatio(playerRoot) ?? hitRatio
+            : hitRatio ?? ReadChainsawRotationRatio(playerRoot);
         LastHitSourceDirectionSign = hitSourceDirectionSign;
 
         // 食い込み中は本体をノックバックさせないが、死亡後の切断片は
@@ -200,14 +206,11 @@ public sealed class EnemyAttackHitReceiver :
     /// 既存のPlayer状態だけで、通常弱攻撃に含まれる食い込みを識別する。
     /// 通常のRキー食い込みはIsWeakEnemyAttack=falseなので従来どおり処理する。
     /// </summary>
-    private bool TryResolveWeakAttackDigging(
-        out AttackData normalAttackData,
-        out float? chainsawRotationRatio)
+    private static bool TryResolveWeakAttackDigging(Transform playerRoot, out AttackData normalAttackData)
     {
         normalAttackData = null;
-        chainsawRotationRatio = null;
 
-        if (!TryGetPlayerTransform(out Transform playerRoot))
+        if (playerRoot == null)
         {
             return false;
         }
@@ -222,13 +225,29 @@ public sealed class EnemyAttackHitReceiver :
         }
 
         normalAttackData = controller.CurrentAttackData;
-        ChainsawAccelerator accelerator =
-            playerRoot.GetComponentInChildren<ChainsawAccelerator>(true);
-        if (accelerator != null)
-        {
-            chainsawRotationRatio = Mathf.Clamp01(accelerator.PowerRatio);
-        }
         return true;
+    }
+
+    private float? ReadChainsawRotationRatio(Transform playerRoot)
+    {
+        if (playerRoot == null)
+        {
+            return null;
+        }
+
+        if (acceleratorPlayerRoot != playerRoot)
+        {
+            acceleratorPlayerRoot = playerRoot;
+            chainsawAccelerator = playerRoot.GetComponentInChildren<ChainsawAccelerator>(true);
+        }
+
+        if (chainsawAccelerator == null || !chainsawAccelerator.isActiveAndEnabled)
+        {
+            return null;
+        }
+
+        float ratio = chainsawAccelerator.PowerRatio;
+        return float.IsNaN(ratio) ? null : Mathf.Clamp01(ratio);
     }
 
     /// <summary>

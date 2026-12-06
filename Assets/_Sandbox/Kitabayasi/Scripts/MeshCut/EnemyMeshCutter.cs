@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 
 /// <summary>
 /// Enemy死亡時に切断対象Meshを取得し、
@@ -185,6 +186,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private readonly ChainsawMeshCutProcessor cutProcessor =
         new ChainsawMeshCutProcessor();
 
+    private Texture2D cutBoundaryTexture;
+    // SetPropertyBlockは値をコピーする。Piece有効化中の再入でも使用中のBlockを共有しない。
+    private static readonly ObjectPool<MaterialPropertyBlock> cutPropertyBlockPool =
+        new ObjectPool<MaterialPropertyBlock>(() => new MaterialPropertyBlock(), actionOnRelease: block => block.Clear());
+
     private readonly List<Mesh> runtimePieceMeshes =
         new List<Mesh>();
 
@@ -323,6 +329,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
+        List<Vector4> cutEmissionData = null;
+        MaterialPropertyBlock cutProperties = null;
         try
         {
             if (ShouldRunDiagnostics)
@@ -386,6 +394,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             }
 
             Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
+            if (cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId) &&
+                SystemInfo.SupportsTextureFormat(TextureFormat.RGBAFloat))
+            {
+                cutEmissionData = ListPool<Vector4>.Get();
+            }
             bool succeeded = cutProcessor.TryCut(
                 sourceMesh,
                 usePrebuiltConnectivity,
@@ -405,7 +418,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 useTriangleBvh,
                 skinnedSharedMesh,
                 skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
-                useCapFastPath);
+                useCapFastPath,
+                cutEmissionData);
 
             if (!succeeded)
             {
@@ -444,6 +458,33 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             runtimePieceMeshes.AddRange(finalPieceMeshes);
 
+            if (cutEmissionData != null && cutEmissionData.Count > 0)
+            {
+                try
+                {
+                    cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cutEmissionData);
+                    if (cutBoundaryTexture != null)
+                    {
+                        cutProperties = cutPropertyBlockPool.Get();
+                        CutSurfaceEmissionData.SetBoundaryProperties(cutProperties, cutBoundaryTexture);
+                    }
+                }
+                catch (System.Exception exception)
+                {
+                    if (cutProperties != null)
+                        cutPropertyBlockPool.Release(cutProperties);
+                    cutProperties = null;
+                    ReleaseCutBoundaryTexture();
+                    Debug.LogException(exception, this);
+                }
+            }
+            // Apply後にパック済みListは不要。Piece有効化の前に次の切断へ再利用できるよう返す。
+            if (cutEmissionData != null)
+            {
+                ListPool<Vector4>.Release(cutEmissionData);
+                cutEmissionData = null;
+            }
+
             if (ShouldRunDiagnostics)
             {
                 LogDiagnostic(
@@ -476,7 +517,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     $"Piece_{pieceIndex:D2}",
                     pieceMesh,
                     pieceMaterials,
-                    sourceRenderer);
+                    sourceRenderer,
+                    cutProperties: cutProperties);
 
                 pieceObjects.Add(
                     pieceObject);
@@ -507,6 +549,13 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         }
         finally
         {
+            if (cutProperties != null)
+                cutPropertyBlockPool.Release(cutProperties);
+            if (cutEmissionData != null)
+                ListPool<Vector4>.Release(cutEmissionData);
+            if (!hasCompletedCut)
+                ReleaseCutBoundaryTexture();
+
             if (destroySourceMeshAfterCut)
             {
                 {
@@ -1113,7 +1162,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Mesh mesh,
         Material[] materials,
         Renderer sourceRenderer,
-        bool detachFromSourceHierarchy = false)
+        bool detachFromSourceHierarchy = false,
+        MaterialPropertyBlock cutProperties = null)
     {
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
@@ -1188,6 +1238,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         meshRenderer.sharedMaterials =
             materials;
 
+        if (cutProperties != null && mesh.GetIndexCount(materials.Length - 1) > 0)
+            meshRenderer.SetPropertyBlock(cutProperties, materials.Length - 1);
+
         Bounds meshBounds =
             mesh.bounds;
 
@@ -1254,7 +1307,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
         // 分割後Pieceはゲームプレイ上の奥行き移動だけを固定する。
         // 回転は制限せず、床・壁との衝突で倒れる、傾く、転がる挙動をUnity Physicsへ任せる。
-        // EnemyCutPieceBurstが与えるZ軸Torqueも、この自然な物理回転へ追加される。
+        // EnemyCutPieceBurstで設定する初期回転にも、床・壁との衝突が反映される。
         pieceRigidbody.constraints =
             RigidbodyConstraints.FreezePositionZ;
 
@@ -1706,12 +1759,24 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     private void OnDestroy()
     {
+        ReleaseCutBoundaryTexture();
         DestroyRuntimeMeshes(
             runtimePieceMeshes);
 
         runtimePieceMeshes.Clear();
         pieceObjects.Clear();
         preGeneratedPieceObjects.Clear();
+    }
+
+    private void ReleaseCutBoundaryTexture()
+    {
+        if (cutBoundaryTexture == null)
+            return;
+        if (Application.isPlaying)
+            Destroy(cutBoundaryTexture);
+        else
+            DestroyImmediate(cutBoundaryTexture);
+        cutBoundaryTexture = null;
     }
 
     private static void DestroyRuntimeMeshes(

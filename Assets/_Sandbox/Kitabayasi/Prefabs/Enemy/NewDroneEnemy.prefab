@@ -695,12 +695,13 @@ MonoBehaviour:
         - {fileID: 11400000, guid: e2dc96d5bbd2d8746a2fe4f25ccf2bae, type: 2}
         - {fileID: 11400000, guid: 61602f79a95b44545aeaaa498e3d0c4b, type: 2}
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
+        useExistingModelsForNormalDeath: 0
+        existingNormalDeathModels: []
         additionalDeathPieces: []
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
         - {fileID: 11400000, guid: 0ff38655cd9be3643a633c1a45c07f96, type: 2}
-        enableMeshCutDiagnosticLogs: 1
         enableTrajectoryCoordinateValidation: 1
         drawReconstructedTrajectory: 1
         reconstructedTrajectoryDrawDuration: 10
@@ -745,10 +746,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 0}
   targetMeshFilter: {fileID: 2142591561785936369}
-  cutSurfaceMaterial: {fileID: 2100000, guid: fd9c9ee73e2d66143b28564b9e869f9a, type: 2}
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
+  pieceScaleMultiplier: 1.2
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.5
   preGeneratedPieceCount: 0
   keepCutSidesAsSinglePieces: 1
@@ -757,6 +766,11 @@ MonoBehaviour:
   cutRangeMinimumNormalized: 0.3
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
+  usePrebuiltConnectivity: 1
+  skinnedConnectivityAsset: {fileID: 0}
+  skinnedConnectivitySource: {fileID: 0}
+  useCapFastPath: 1
+  useTriangleBvh: 1
   showCutRangeGizmo: 1
   enableDiagnosticLogs: 1
 --- !u!114 &6224665993170532202
@@ -771,6 +785,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e30ac8f3642ae644aaef5e508071758b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyCutPieceBurst
+  burstMode: 2
+  enhanceStandardBurst: 0
   burstImpulse: 8
   burstVelocityDecayDuration: 0.8
   burstVelocityDecayCurve:
@@ -799,6 +815,19 @@ MonoBehaviour:
     m_RotationOrder: 4
   minimumTorqueImpulse: 0.1
   maximumTorqueImpulse: 0.4
+  launchImpulse: 9
+  launchAngle: 28
+  upwardImpulse: 0.8
+  maximumLaunchSpeed: 18
+  toppleAngularSpeed: 1
+  facingRoot: {fileID: 8268815077929578589}
+  minimumAngularSpeed: 10
+  maximumAngularSpeed: 25
+  angularSpeedLimit: 30
+  launchAngleVariation: 10
+  launchImpulseVariation: 0.15
+  angularSpeedVariation: 0.2
+  spinAxisVariation: 10
 --- !u!114 &1492141346897192558
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -864,12 +893,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ecfa225638ba7754481e634c345171a6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
-  burstOrigin: {fileID: 6745841539385718071}
-  upperBurstForce: 8
-  upperTorqueStrength: 0.3
-  lowerBurstForce: 10
-  lowerDownwardBias: 1
-  directionSpread: 10
+  burstSpeed: 8
 --- !u!114 &8037833556101895257
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -884,7 +908,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 0}
   targetMeshFilter: {fileID: 2142591561785936369}
-  cutSurfaceMaterial: {fileID: 2100000, guid: fd9c9ee73e2d66143b28564b9e869f9a, type: 2}
+  secondaryTargetMeshFilter: {fileID: 0}
+  primaryPieceCount: 0
+  secondaryPieceCount: 4
+  cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   cutSurfaceUvScale: 1
   bakedPieceMeshes:
   - {fileID: 4300000, guid: 98bfc33333338a04b9bc46dbd63c621d, type: 2}
@@ -895,9 +922,24 @@ MonoBehaviour:
   - {fileID: 4300000, guid: a834d3c1a47089b428d5f40ea4bfc41e, type: 2}
   - {fileID: 4300000, guid: 7a23201c3ba683344941fc0560c470f2, type: 2}
   - {fileID: 4300000, guid: 4c16a9fc43e97864694b1c767a2f28ba, type: 2}
+  bakedCutBoundaryTexture: {fileID: -2299474282492698493, guid: 98bfc33333338a04b9bc46dbd63c621d, type: 2}
+  bakedSkinnedSourceScale: {x: 0, y: 0, z: 0}
+  bakedSourceCount: 1
+  bakedPrimarySourceMesh: {fileID: 0}
+  bakedSecondarySourceMesh: {fileID: 0}
+  bakedPrimaryPieceCount: 8
+  bakedSecondaryPieceCount: 0
+  pieceScaleMultiplier: 1.5
   densityScale: 1
   minimumPieceMass: 0.1
   maximumPieceMass: 10
+  playerPushReactionDistance: 0.08
+  playerPushSpeedMultiplier: 0.85
+  playerPushMaximumSpeed: 4
+  playerPushMaximumVelocityChangePerStep: 1.5
+  playerPushMinimumSideOverlapRatio: 0.25
+  playerPushRollingLeverArmRatio: 0.1
+  playerPushInitialDelay: 0.15
 --- !u!1 &5578213921471467004
 GameObject:
   m_ObjectHideFlags: 0

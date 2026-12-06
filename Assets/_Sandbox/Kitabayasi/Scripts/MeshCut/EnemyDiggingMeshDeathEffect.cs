@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -58,6 +59,10 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     [Tooltip("Editorで生成した食い込み死亡用MeshをPiece番号順に参照する。")]
     [SerializeField]
     private Mesh[] bakedPieceMeshes;
+
+    [Tooltip("切断面シェーダーが使用する、ベイク済みの境界テクスチャ。")]
+    [SerializeField]
+    private Texture2D bakedCutBoundaryTexture;
 
     [SerializeField, HideInInspector]
     private Vector3 bakedSkinnedSourceScale;
@@ -147,6 +152,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     // 同じ分割元のPiece間でMaterial配列を共有する。分割元が変わるたびにキャッシュを破棄する。
     private readonly Dictionary<int, Material[]> pieceMaterialsBySubMeshCount =
         new Dictionary<int, Material[]>();
+    private static MaterialPropertyBlock cutBoundaryProperties;
 
     private int SourceCount => secondaryTargetMeshFilter != null ? 2 : 1;
     private int PrimaryPieceCount => primaryPieceCount == 0
@@ -186,6 +192,16 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 #if UNITY_EDITOR
     public float EditorCutSurfaceUvScale => cutSurfaceUvScale;
     public Material EditorCutSurfaceMaterial => cutSurfaceMaterial;
+    public MaterialPropertyBlock EditorGetCutSurfaceProperties()
+    {
+        if (bakedCutBoundaryTexture == null || cutSurfaceMaterial == null ||
+            !cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId))
+            return null;
+
+        var properties = new MaterialPropertyBlock();
+        CutSurfaceEmissionData.SetBoundaryProperties(properties, bakedCutBoundaryTexture);
+        return properties;
+    }
     public Vector3 EditorGetBakedSkinnedPieceScale(Vector3 liveScale) => GetBakedSkinnedPieceScale(liveScale);
 
     public int EditorSourceCount => SourceCount;
@@ -561,12 +577,13 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             return false;
         }
 
+        bool needsBoundaryData = cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId);
         for (int index = 0; index < pieceCount; index++)
         {
             Mesh mesh = bakedPieceMeshes[index];
             // ベイクと同じ順序で、第1モデルのPieceに続けて第2モデルのPieceを保存する。
             int sourceMaterialCount = index < PrimaryPieceCount ? sourceMaterials.Length : secondaryMaterials.Length;
-            if (mesh == null || mesh.vertexCount < 3 || mesh.subMeshCount <= sourceMaterialCount ||
+            if (mesh == null || mesh.vertexCount < 3 || mesh.subMeshCount < sourceMaterialCount ||
                 System.Array.IndexOf(bakedPieceMeshes, mesh, 0, index) >= 0)
             {
                 reason = $"Baked Piece MeshesのPiece {index + 1:D2}に有効で重複のないMeshを設定してください。";
@@ -590,9 +607,16 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
                 hasCutSurface |= subMesh >= sourceMaterialCount;
             }
 
-            if (!hasCutSurface)
+            if (mesh.subMeshCount > sourceMaterialCount && !hasCutSurface)
             {
                 reason = $"Piece {index + 1:D2}に切断面がありません。";
+                return false;
+            }
+
+            if (needsBoundaryData && hasCutSurface &&
+                (bakedCutBoundaryTexture == null || mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord1) != 3))
+            {
+                reason = $"Piece {index + 1:D2} の断面発光データを Digging Piece Mesh Baker で再生成してください。";
                 return false;
             }
 
@@ -627,6 +651,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
         try
         {
+            bool applyCutBoundary = bakedCutBoundaryTexture != null &&
+                cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId);
             for (int index = 0; index < TotalPieceCount; index++)
             {
                 Mesh mesh = bakedPieceMeshes[index];
@@ -635,11 +661,11 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
                 {
                     pieceMaterialsBySubMeshCount.Clear();
                 }
-                Material[] materials = BuildPieceMaterials(
-                    isSecondary ? secondaryMaterials : sourceMaterials, mesh.subMeshCount);
+                Material[] originalMaterials = isSecondary ? secondaryMaterials : sourceMaterials;
+                Material[] materials = BuildPieceMaterials(originalMaterials, mesh.subMeshCount);
                 GameObject piece = GetOrCreatePieceObject(index);
                 pieceObjects.Add(piece);
-                ConfigurePieceObject(piece, index, mesh, materials,
+                ConfigurePieceObject(piece, index, mesh, materials, originalMaterials.Length, applyCutBoundary,
                     isSecondary ? secondaryRenderer : sourceRenderer, playerRoot);
             }
         }
@@ -655,8 +681,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     }
 
     /// <summary>
-    /// 反復分割では切断のたびに切断面SubMeshが追加されるため、
-    /// 元SubMesh以降の全Material Slotへ切断面Materialを割り当てる。
+    /// 元SubMeshの順序を維持し、追加の断面Slotへ切断面Materialを割り当てる。
     /// </summary>
     private Material[] BuildPieceMaterials(
         IReadOnlyList<Material> sourceMaterials,
@@ -768,6 +793,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         int pieceIndex,
         Mesh mesh,
         Material[] materials,
+        int originalMaterialCount,
+        bool applyCutBoundary,
         Renderer sourceRenderer,
         Transform playerRoot)
     {
@@ -831,6 +858,15 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
         meshRenderer.sharedMaterials =
             materials;
+
+        if (applyCutBoundary && materials.Length > originalMaterialCount)
+        {
+            cutBoundaryProperties ??= new MaterialPropertyBlock();
+            CutSurfaceEmissionData.SetBoundaryProperties(cutBoundaryProperties, bakedCutBoundaryTexture);
+            for (int slot = originalMaterialCount; slot < materials.Length; slot++)
+                meshRenderer.SetPropertyBlock(cutBoundaryProperties, slot);
+            cutBoundaryProperties.Clear();
+        }
 
         Bounds meshBounds =
             mesh.bounds;
@@ -1039,6 +1075,12 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
                 if (meshFilter != null)
                 {
+                    if (bakedCutBoundaryTexture != null && meshFilter.sharedMesh != null)
+                    {
+                        MeshRenderer meshRenderer = pieceObject.GetComponent<MeshRenderer>();
+                        for (int slot = 0; slot < meshFilter.sharedMesh.subMeshCount; slot++)
+                            meshRenderer.SetPropertyBlock(null, slot);
+                    }
                     meshFilter.sharedMesh =
                         null;
                 }

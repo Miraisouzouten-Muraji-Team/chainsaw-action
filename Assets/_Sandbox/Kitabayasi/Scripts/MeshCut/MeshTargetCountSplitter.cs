@@ -65,7 +65,68 @@ public sealed class MeshTargetCountSplitter
         int targetPieceCount,
         float cutSurfaceUvScale,
         out List<Mesh> pieceMeshes,
-        out string failureReason)
+        out string failureReason) =>
+        TrySplit(sourceMesh, targetPieceCount, cutSurfaceUvScale, out pieceMeshes, out failureReason, null);
+
+#if UNITY_EDITOR
+    public bool TrySplitForBake(IReadOnlyList<Mesh> sources, IReadOnlyList<int> pieceCounts, float cutSurfaceUvScale,
+        List<Mesh> pieces, out Texture2D boundaryTexture, out string failureReason)
+    {
+        boundaryTexture = null;
+        var bakedEmission = new BakedCutSurfaceEmission();
+        var emissionSources = new List<CutSurfaceEmissionData.CapRegionSource>();
+        for (int sourceIndex = 0; sourceIndex < sources.Count; sourceIndex++)
+        {
+            emissionSources.Clear();
+            if (!TrySplit(sources[sourceIndex], pieceCounts[sourceIndex], cutSurfaceUvScale,
+                    out List<Mesh> sourcePieces, out failureReason, emissionSources, bakedEmission))
+            {
+                failureReason = $"{sources[sourceIndex].name}: {failureReason}";
+                return false;
+            }
+            pieces.AddRange(sourcePieces);
+        }
+
+        boundaryTexture = bakedEmission.BuildTexture();
+        failureReason = null;
+        return true;
+    }
+
+    public static Texture2D RebuildBakedCutEmission(IReadOnlyList<Mesh> pieces, IReadOnlyList<int> sourceSubMeshCounts)
+    {
+        var bakedEmission = new BakedCutSurfaceEmission();
+        var ids = new Dictionary<Vector3, int>();
+        var vertices = new List<Vector3>();
+        for (int piece = 0; piece < pieces.Count; piece++)
+        {
+            Mesh mesh = pieces[piece];
+            ids.Clear();
+            mesh.GetVertices(vertices);
+            int[] connectivity = new int[vertices.Count];
+            for (int vertex = 0; vertex < vertices.Count; vertex++)
+            {
+                Vector3 position = vertices[vertex];
+                if (!ids.TryGetValue(position, out int id))
+                    ids.Add(position, id = ids.Count);
+                connectivity[vertex] = id;
+            }
+            bakedEmission.AddPiece(mesh, sourceSubMeshCounts[piece], connectivity);
+        }
+        return bakedEmission.BuildTexture();
+    }
+#endif
+
+    private bool TrySplit(
+        Mesh sourceMesh,
+        int targetPieceCount,
+        float cutSurfaceUvScale,
+        out List<Mesh> pieceMeshes,
+        out string failureReason,
+        List<CutSurfaceEmissionData.CapRegionSource> emissionSources
+#if UNITY_EDITOR
+        , BakedCutSurfaceEmission bakedEmission = null
+#endif
+        )
     {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         MeshPlaneSplitter.BeginTargetCountBuilderDiagnostics();
@@ -115,7 +176,7 @@ public sealed class MeshTargetCountSplitter
                         out WorkingPiece initialSecond,
                         out float initialFirstArea,
                         out float initialSecondArea,
-                        out failureReason))
+                        out failureReason, emissionSources))
                 {
                     return false;
                 }
@@ -153,7 +214,7 @@ public sealed class MeshTargetCountSplitter
                             out WorkingPiece secondHalf,
                             out float firstHalfArea,
                             out float secondHalfArea,
-                            out string splitFailureReason))
+                            out string splitFailureReason, emissionSources))
                     {
                         unsplittablePieces.Add(splitTarget);
                         lastSplitFailureReason = splitFailureReason;
@@ -177,6 +238,10 @@ public sealed class MeshTargetCountSplitter
                 {
                     foreach (WorkingPiece piece in workingPieces)
                     {
+#if UNITY_EDITOR
+                        if (emissionSources != null)
+                            piece.MergeCutSurfaceSubMeshes(sourceMesh.subMeshCount);
+#endif
                         Mesh mesh = piece.BuildMesh(piece.WorkingMeshName);
                         if (mesh == null)
                         {
@@ -184,6 +249,9 @@ public sealed class MeshTargetCountSplitter
                             return false;
                         }
                         pieceMeshes.Add(mesh);
+#if UNITY_EDITOR
+                        bakedEmission?.AddPiece(mesh, sourceMesh.subMeshCount, piece.ConnectivityVertexIds);
+#endif
                     }
                 }
 
@@ -232,7 +300,8 @@ public sealed class MeshTargetCountSplitter
         out WorkingPiece secondPiece,
         out float firstSurfaceArea,
         out float secondSurfaceArea,
-        out string failureReason)
+        out string failureReason,
+        List<CutSurfaceEmissionData.CapRegionSource> emissionSources)
     {
         firstPiece = null;
         secondPiece = null;
@@ -254,7 +323,7 @@ public sealed class MeshTargetCountSplitter
                     out WorkingPiece secondHalf,
                     out float firstHalfArea,
                     out float secondHalfArea,
-                    out string planeSplitFailureReason))
+                    out string planeSplitFailureReason, emissionSources))
             {
                 firstPiece = firstHalf;
                 secondPiece = secondHalf;

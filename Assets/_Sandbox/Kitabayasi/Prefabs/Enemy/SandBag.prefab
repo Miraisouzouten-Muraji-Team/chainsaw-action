@@ -268,6 +268,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e30ac8f3642ae644aaef5e508071758b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyCutPieceBurst
+  burstMode: 1
+  enhanceStandardBurst: 0
   burstImpulse: 2
   burstVelocityDecayDuration: 0.8
   burstVelocityDecayCurve:
@@ -296,6 +298,19 @@ MonoBehaviour:
     m_RotationOrder: 4
   minimumTorqueImpulse: 0.1
   maximumTorqueImpulse: 0.4
+  launchImpulse: 2.5
+  launchAngle: 33
+  upwardImpulse: 0.25
+  maximumLaunchSpeed: 10
+  toppleAngularSpeed: 0.85
+  facingRoot: {fileID: 0}
+  minimumAngularSpeed: 3
+  maximumAngularSpeed: 10
+  angularSpeedLimit: 13
+  launchAngleVariation: 10
+  launchImpulseVariation: 0.15
+  angularSpeedVariation: 0.2
+  spinAxisVariation: 10
 --- !u!114 &8054801090216433111
 MonoBehaviour:
   m_ObjectHideFlags: 0

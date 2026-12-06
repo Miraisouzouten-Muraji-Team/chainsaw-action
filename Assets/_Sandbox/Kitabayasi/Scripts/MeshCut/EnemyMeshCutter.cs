@@ -1307,7 +1307,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
         // 分割後Pieceはゲームプレイ上の奥行き移動だけを固定する。
         // 回転は制限せず、床・壁との衝突で倒れる、傾く、転がる挙動をUnity Physicsへ任せる。
-        // EnemyCutPieceBurstが与えるZ軸Torqueも、この自然な物理回転へ追加される。
+        // EnemyCutPieceBurstで設定する初期回転にも、床・壁との衝突が反映される。
         pieceRigidbody.constraints =
             RigidbodyConstraints.FreezePositionZ;
 

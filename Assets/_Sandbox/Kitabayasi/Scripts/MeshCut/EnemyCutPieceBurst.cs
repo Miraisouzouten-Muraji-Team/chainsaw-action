@@ -1,83 +1,108 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 using UnityEngine.Serialization;
 
+public enum EnemyCutPieceBurstMode
+{
+    Standard = 0,
+    UpperBodyLaunch = 1,
+    OppositeDirectionLaunch = 2
+}
+
 /// <summary>
-/// Enemyのメッシュ分割後に生成された全切断片へ、
-/// 死亡させた攻撃のノックバック方向を使って飛散Impulseと回転Impulseを与える。
+/// 通常攻撃死亡で生成された物理Pieceの飛散と初期回転を設定する。
 /// </summary>
-/// <remarks>
-/// 飛散方向には死亡攻撃のノックバック方向だけを使用し、飛散強度は専用値として管理する。
-/// 分割直後に与えた飛散速度成分は、設定した減衰時間とカーブに従って徐々に弱める。
-/// 重力や衝突によって生じる速度まで一括で減衰させないため、Rigidbody.linearDampingは変更しない。
-/// 回転方向は死亡攻撃の攻撃元左右、回転強度は命中時のチェンソー回転率から決定する。
-/// Mass設定、Mesh分割、Rigidbody生成、死亡判定、State遷移、縮小、Enemy本体の破棄は担当しない。
-/// </remarks>
+[DisallowMultipleComponent]
 public sealed class EnemyCutPieceBurst : MonoBehaviour
 {
+    private const float DIRECTION_EPSILON_SQR = 0.000001f;
+    private const float SIDE_DIRECTION_EPSILON = 0.001f;
+    private const float CENTER_EPSILON = 0.01f;
+    private const float MIN_BURST_DECAY_DURATION = 0.01f;
 
-    private const float DIRECTION_EPSILON_SQR =
-        0.000001f;
-
-    private const float SIDE_DIRECTION_EPSILON =
-        0.001f;
-
-    private const float MIN_BURST_DECAY_DURATION =
-        0.01f;
-
-    [Header("吹き飛ばし")]
-
-    [Tooltip(
-        "死亡させた攻撃のノックバック方向へ分割直後に与えるImpulse強度。" +
-        "全切断片へ同じImpulseを与え、Mass差によって飛びやすさを変える。")]
     [SerializeField]
-    [Min(0f)]
-    [FormerlySerializedAs("burstSpeed")]
+    private EnemyCutPieceBurstMode burstMode;
+
+    [Tooltip("既存モデルの分離方向と減衰を使い、通常攻撃時に目標角速度とランダム幅を適用する。")]
+    [SerializeField]
+    private bool enhanceStandardBurst;
+
+    [Tooltip("従来方式で与えるImpulse。各Pieceの質量に応じて初速が変わる。")]
+    [SerializeField, Min(0f), FormerlySerializedAs("burstSpeed")]
     private float burstImpulse = 8f;
 
-    [Tooltip(
-        "分割直後に与えた飛散速度成分を弱め切るまでの時間。" +
-        "重力による落下速度や衝突で生じた速度を直接減衰させる値ではない。")]
-    [SerializeField]
-    [Min(MIN_BURST_DECAY_DURATION)]
+    [Tooltip("従来方式の飛散Impulse由来の速度を弱める時間（秒）。")]
+    [SerializeField, Min(MIN_BURST_DECAY_DURATION)]
     private float burstVelocityDecayDuration = 0.8f;
 
-    [Tooltip(
-        "飛散速度成分の残量カーブ。横軸0が分割直後、1が減衰終了時。" +
-        "縦軸1で初期飛散速度を100%、0で飛散速度成分を0%まで弱める。" +
-        "値が途中で増えていても、実行時は前回値より大きくならないよう制限する。")]
+    [Tooltip("横軸は減衰時間の割合、縦軸は初期飛散速度の残量。")]
     [SerializeField]
-    private AnimationCurve burstVelocityDecayCurve =
-        AnimationCurve.EaseInOut(
-            0f,
-            1f,
-            1f,
-            0f);
+    private AnimationCurve burstVelocityDecayCurve = AnimationCurve.EaseInOut(0f, 1f, 1f, 0f);
 
-    [Header("回転")]
-
-    [Tooltip(
-        "チェンソーが最低回転のときに切断片へ与える回転Impulse強度。")]
-    [SerializeField]
-    [Min(0f)]
+    [Tooltip("従来方式で回転率0のときに与える回転Impulse。")]
+    [SerializeField, Min(0f)]
     private float minimumTorqueImpulse = 0.1f;
 
-    [Tooltip(
-        "チェンソーが最大回転のときに切断片へ与える回転Impulse強度。")]
-    [SerializeField]
-    [Min(0f)]
+    [Tooltip("従来方式で回転率1のときに与える回転Impulse。")]
+    [SerializeField, Min(0f)]
     private float maximumTorqueImpulse = 0.4f;
 
-    // 各切断片に最初に与えたImpulse由来の速度成分だけを追跡する。
-    // Rigidbody全体の速度を直接スケールすると、重力や衝突による速度まで弱めてしまうため分離して保持する。
-    private readonly List<Rigidbody>
-        decayingPieceRigidbodies =
-            new List<Rigidbody>();
+    [Tooltip("上半身またはドローンのPieceへ与える基準Impulse。")]
+    [SerializeField, Min(0f)]
+    private float launchImpulse = 8f;
 
-    private readonly List<Vector3>
-        initialBurstVelocityChanges =
-            new List<Vector3>();
+    [Tooltip("水平から上への基準角度（度）。")]
+    [SerializeField, Range(0f, 80f)]
+    private float launchAngle = 30f;
 
+    [Tooltip("基準の飛散Impulseに加える上向きのImpulse。")]
+    [SerializeField, Min(0f)]
+    private float upwardImpulse = 0.5f;
+
+    [Tooltip("軽い小片への過大な加速を抑える飛散初速の上限（m/s）。")]
+    [SerializeField, Min(0f)]
+    private float maximumLaunchSpeed = 16f;
+
+    [Tooltip("下半身がその場で倒れ始めるための弱い初期角速度（rad/s）。")]
+    [SerializeField, Range(0f, 3f)]
+    private float toppleAngularSpeed = 1f;
+
+    [Tooltip("左右の位置差がほぼないドローンのPieceを振り分ける際に使う正面（ローカル+Z）。")]
+    [SerializeField]
+    private Transform facingRoot;
+
+    [Tooltip("回転率0のときの基準角速度（rad/s）。")]
+    [SerializeField, Min(0f)]
+    private float minimumAngularSpeed = 3f;
+
+    [Tooltip("回転率1のときの基準角速度（rad/s）。")]
+    [SerializeField, Min(0f)]
+    private float maximumAngularSpeed = 12f;
+
+    [Tooltip("ランダム幅を反映した後の角速度上限（rad/s）。切断PieceのRigidbodyにのみ適用する。")]
+    [SerializeField, Min(0.1f)]
+    private float angularSpeedLimit = 15f;
+
+    [Tooltip("Pieceごとの飛散角度の増減幅（±度）。")]
+    [SerializeField, Range(0f, 30f)]
+    private float launchAngleVariation = 10f;
+
+    [Tooltip("Pieceごとの飛散Impulseの増減幅。0.15なら±15%。")]
+    [SerializeField, Range(0f, 0.5f)]
+    private float launchImpulseVariation = 0.15f;
+
+    [Tooltip("Pieceごとの基準角速度の増減幅。0.2なら±20%。")]
+    [SerializeField, Range(0f, 0.5f)]
+    private float angularSpeedVariation = 0.2f;
+
+    [Tooltip("ゲームプレイ平面に垂直なZ軸を起点にした軸の最大傾き（度）。")]
+    [SerializeField, Range(0f, 30f)]
+    private float spinAxisVariation = 10f;
+
+    // 最初の飛散Impulse由来の速度だけを追跡する。重力・衝突による速度は直接スケールしない。
+    private readonly List<Rigidbody> decayingPieceRigidbodies = new List<Rigidbody>();
+    private readonly List<Vector3> initialBurstVelocityChanges = new List<Vector3>();
     private float burstDecayElapsedTime;
     private float previousBurstVelocityMultiplier = 1f;
     private bool isBurstDecayActive;
@@ -87,196 +112,213 @@ public sealed class EnemyCutPieceBurst : MonoBehaviour
         UpdateBurstVelocityDecay();
     }
 
-    /// <summary>
-    /// 指定された全切断片へ、死亡攻撃に対応する飛散Impulseと回転Impulseを与え、
-    /// 飛散Impulse由来の速度成分の時間減衰を開始する。
-    /// </summary>
-    /// <param name="cutPieces">
-    /// EnemyMeshCutterが今回のMesh分割で生成した全切断片。
-    /// </param>
-    /// <param name="resolvedKnockbackVelocity">
-    /// 攻撃元の左右判定まで反映済みのX/Yノックバック初速度。
-    /// 強さは使用せず、吹き飛ばす方向だけに使用する。
-    /// </param>
-    /// <param name="hitSourceDirectionSign">
-    /// Enemyから見た死亡攻撃元の左右方向。-1は左側、+1は右側。
-    /// 左側からの攻撃は時計回り、右側からの攻撃は反時計回りとなるよう回転方向へ変換する。
-    /// </param>
-    /// <param name="chainsawRotationRatio">
-    /// 死亡攻撃が命中した瞬間のチェンソー回転率。最低回転を0、最大回転を1とする。
-    /// </param>
     public bool BeginBurst(
         IReadOnlyList<Transform> cutPieces,
         Vector2 resolvedKnockbackVelocity,
         float hitSourceDirectionSign,
-        float chainsawRotationRatio)
+        float chainsawRotationRatio,
+        int meshPieceCount = -1,
+        bool useLegacyBurst = false)
     {
         ResetBurstVelocityDecayState();
-
-        if (cutPieces == null ||
-            cutPieces.Count == 0)
+        if (cutPieces == null || cutPieces.Count == 0)
         {
-            Debug.LogWarning(
-                $"{nameof(EnemyCutPieceBurst)}: " +
-                "吹き飛ばす切断片がありません。",
-                this);
-
+            Debug.LogWarning($"{nameof(EnemyCutPieceBurst)}: 吹き飛ばす切断片がありません。", this);
             return false;
         }
 
-        Vector3 burstDirection =
-            new Vector3(
-                resolvedKnockbackVelocity.x,
-                resolvedKnockbackVelocity.y,
-                0f);
+        float rotationRatio = float.IsNaN(chainsawRotationRatio)
+            ? 0f
+            : Mathf.Clamp01(chainsawRotationRatio);
+        bool launchMeshPieces = !useLegacyBurst &&
+            (burstMode == EnemyCutPieceBurstMode.UpperBodyLaunch ||
+             burstMode == EnemyCutPieceBurstMode.OppositeDirectionLaunch);
+        bool enhanceStandard = !useLegacyBurst &&
+            burstMode == EnemyCutPieceBurstMode.Standard && enhanceStandardBurst;
 
-        if (burstDirection.sqrMagnitude <=
-            DIRECTION_EPSILON_SQR)
+        // 追加死亡Piece（盾など）を上下・前後の判定に含めない。
+        int launchCount = launchMeshPieces
+            ? meshPieceCount < 0 ? cutPieces.Count : Mathf.Min(meshPieceCount, cutPieces.Count)
+            : 0;
+        int appliedCount = 0;
+        if (launchCount > 0)
         {
-            Debug.LogWarning(
-                $"{nameof(EnemyCutPieceBurst)}: " +
-                "死亡攻撃のノックバックベクトルが0のため、" +
-                "切断片の吹き飛ばし方向を決定できません。",
-                this);
-
-            return false;
+            appliedCount = LaunchMeshPieces(cutPieces, launchCount, resolvedKnockbackVelocity,
+                hitSourceDirectionSign, rotationRatio);
         }
 
-        burstDirection.Normalize();
-
-        Vector3 resolvedBurstImpulse =
-            burstDirection *
-            Mathf.Max(
-                0f,
-                burstImpulse);
-
-        float minimumTorque =
-            Mathf.Max(
-                0f,
-                minimumTorqueImpulse);
-
-        float maximumTorque =
-            Mathf.Max(
-                minimumTorque,
-                maximumTorqueImpulse);
-
-        float resolvedTorqueImpulse =
-            Mathf.Lerp(
-                minimumTorque,
-                maximumTorque,
-                Mathf.Clamp01(
-                    chainsawRotationRatio));
-
-        bool hasRotationDirection =
-            Mathf.Abs(hitSourceDirectionSign) >
-            SIDE_DIRECTION_EPSILON;
-
-        if (!hasRotationDirection &&
-            resolvedTorqueImpulse > 0f)
+        Vector3 knockbackDirection = new Vector3(resolvedKnockbackVelocity.x, resolvedKnockbackVelocity.y, 0f);
+        if (knockbackDirection.sqrMagnitude > DIRECTION_EPSILON_SQR || enhanceStandard)
         {
-            Debug.LogWarning(
-                $"{nameof(EnemyCutPieceBurst)}: " +
-                "死亡攻撃元の左右情報が0のため、" +
-                "切断片への回転Impulseは適用しません。",
-                this);
+            knockbackDirection.Normalize();
+            for (int i = launchCount; i < cutPieces.Count; i++)
+            {
+                Rigidbody body = GetDynamicBody(cutPieces[i]);
+                if (body == null)
+                {
+                    continue;
+                }
+
+                ApplyStandardBurst(body, knockbackDirection, hitSourceDirectionSign, rotationRatio,
+                    enhanceStandard);
+                appliedCount++;
+            }
         }
 
-        Vector3 resolvedTorque =
-            Vector3.zero;
-
-        if (hasRotationDirection &&
-            resolvedTorqueImpulse > 0f)
+        isBurstDecayActive = decayingPieceRigidbodies.Count > 0;
+        if (appliedCount == 0)
         {
-            float rotationDirectionSign =
-                hitSourceDirectionSign < 0f
-                    ? -1f
-                    : 1f;
-
-            // 現在のゲームプレイ平面はX/Y、奥行き方向はZで固定されている。
-            // 左側からの攻撃(-1)を時計回り、右側(+1)を反時計回りにするため、
-            // 既存の画面向きでは攻撃元SignをそのままZ軸Torqueの符号へ使用する。
-            resolvedTorque =
-                Vector3.forward *
-                (resolvedTorqueImpulse *
-                 rotationDirectionSign);
+            Debug.LogWarning($"{nameof(EnemyCutPieceBurst)}: 吹き飛ばしを適用できる切断片がありません。", this);
         }
 
-        int appliedPieceCount = 0;
+        return appliedCount > 0;
+    }
 
-        for (int i = 0;
-             i < cutPieces.Count;
-             i++)
+    private int LaunchMeshPieces(
+        IReadOnlyList<Transform> cutPieces,
+        int pieceCount,
+        Vector2 knockbackVelocity,
+        float hitSourceSign,
+        float rotationRatio)
+    {
+        using var pooledPieces = ListPool<(Rigidbody body, Vector2 center)>.Get(out var pieces);
+        Vector2 minimumCenter = Vector2.positiveInfinity;
+        Vector2 maximumCenter = Vector2.negativeInfinity;
+        for (int i = 0; i < pieceCount; i++)
         {
-            Transform cutPiece =
-                cutPieces[i];
-
-            if (cutPiece == null)
+            Transform piece = cutPieces[i];
+            Rigidbody body = GetDynamicBody(piece);
+            if (body == null)
             {
                 continue;
             }
 
-            Rigidbody pieceRigidbody =
-                cutPiece.GetComponent<Rigidbody>();
+            // 分割直後は元モデルと同じ原点にあるPieceもあるため、各MeshのBounds中心を使う。
+            Vector2 center = piece.TryGetComponent(out MeshFilter meshFilter) && meshFilter.sharedMesh != null
+                ? piece.TransformPoint(meshFilter.sharedMesh.bounds.center)
+                : body.worldCenterOfMass;
+            pieces.Add((body, center));
+            minimumCenter = Vector2.Min(minimumCenter, center);
+            maximumCenter = Vector2.Max(maximumCenter, center);
+        }
 
-            if (pieceRigidbody == null ||
-                pieceRigidbody.isKinematic)
+        if (pieces.Count == 0)
+        {
+            return 0;
+        }
+
+        Vector2 middle = minimumCenter + (maximumCenter - minimumCenter) * 0.5f;
+        float attackSign = Mathf.Abs(knockbackVelocity.x) > SIDE_DIRECTION_EPSILON
+            ? Mathf.Sign(knockbackVelocity.x)
+            : hitSourceSign > 0f ? -1f : 1f;
+        float facingX = facingRoot != null ? facingRoot.forward.x : 0f;
+        float forwardSign = Mathf.Abs(facingX) > SIDE_DIRECTION_EPSILON ? Mathf.Sign(facingX) : attackSign;
+
+        foreach ((Rigidbody body, Vector2 center) in pieces)
+        {
+            Vector2 offset = center - middle;
+            if (burstMode == EnemyCutPieceBurstMode.UpperBodyLaunch)
             {
-                Debug.LogWarning(
-                    $"{nameof(EnemyCutPieceBurst)}: " +
-                    $"切断片 '{cutPiece.name}' に有効なRigidbodyがないため、" +
-                    "吹き飛ばしを適用できません。",
-                    cutPiece);
+                if (offset.y > CENTER_EPSILON)
+                {
+                    ApplyLaunchImpulse(body, attackSign, offset);
+                    ApplySpin(body, -attackSign, rotationRatio);
+                }
+                else
+                {
+                    // 下側は位置を押さず、重力と接触で倒れ始める分だけ回転を与える。
+                    body.angularVelocity = Vector3.forward * (-attackSign * toppleAngularSpeed);
+                }
 
                 continue;
             }
 
-            if (resolvedBurstImpulse.sqrMagnitude > 0f)
+            // 左右差を優先し、ほぼ上下に重なるPieceは上側を機体の正面へ逃がす。
+            // XYの位置差が両方とも小さいPieceには水平方向のImpulseを与えない。
+            float separation = Mathf.Abs(offset.x) > CENTER_EPSILON ? offset.x : offset.y * forwardSign;
+            if (Mathf.Abs(separation) > CENTER_EPSILON)
             {
-                // 初速は従来どおりImpulse / Massで決まる。
-                // その後の減衰では、このImpulseが作った速度成分だけを追跡して弱める。
-                pieceRigidbody.AddForce(
-                    resolvedBurstImpulse,
-                    ForceMode.Impulse);
-
-                decayingPieceRigidbodies.Add(
-                    pieceRigidbody);
-
-                initialBurstVelocityChanges.Add(
-                    resolvedBurstImpulse /
-                    Mathf.Max(
-                        pieceRigidbody.mass,
-                        Mathf.Epsilon));
+                float separationSign = Mathf.Sign(separation);
+                ApplyLaunchImpulse(body, separationSign);
+                ApplySpin(body, separationSign, rotationRatio);
             }
-
-            if (resolvedTorque.sqrMagnitude > 0f)
+            else
             {
-                pieceRigidbody.AddTorque(
-                    resolvedTorque,
-                    ForceMode.Impulse);
+                ApplySpin(body, -attackSign, rotationRatio);
             }
-
-            appliedPieceCount++;
         }
 
-        if (appliedPieceCount == 0)
+        return pieces.Count;
+    }
+
+    private void ApplyLaunchImpulse(Rigidbody body, float horizontalSign, Vector2 upperOffset = default)
+    {
+        // 角度に幅を持たせても、上向き・分離方向の成分は維持する。
+        float angle = Mathf.Clamp(launchAngle + Random.Range(-launchAngleVariation, launchAngleVariation),
+            0f, 85f) * Mathf.Deg2Rad;
+        Vector3 impulse = new Vector3(horizontalSign * Mathf.Cos(angle), Mathf.Sin(angle), 0f) * launchImpulse;
+        impulse.y += upwardImpulse;
+        // 斜め切断で上側が攻撃元寄りにある場合は、下側へ近づかないよう水平方向を弱める。
+        float towardLowerPieces = -horizontalSign * upperOffset.x;
+        if (towardLowerPieces > CENTER_EPSILON)
         {
-            Debug.LogWarning(
-                $"{nameof(EnemyCutPieceBurst)}: " +
-                "吹き飛ばしを適用できる切断片がありませんでした。",
-                this);
-
-            ResetBurstVelocityDecayState();
-            return false;
+            impulse.x = horizontalSign * Mathf.Min(Mathf.Abs(impulse.x),
+                impulse.y * upperOffset.y / towardLowerPieces);
         }
 
-        if (decayingPieceRigidbodies.Count > 0)
+        impulse *= Random.Range(1f - launchImpulseVariation, 1f + launchImpulseVariation);
+        body.AddForce(Vector3.ClampMagnitude(impulse, body.mass * maximumLaunchSpeed), ForceMode.Impulse);
+    }
+
+    private void ApplySpin(Rigidbody body, float sign, float rotationRatio)
+    {
+        float speed = Mathf.Lerp(minimumAngularSpeed, Mathf.Max(minimumAngularSpeed, maximumAngularSpeed),
+            rotationRatio);
+        speed *= Random.Range(1f - angularSpeedVariation, 1f + angularSpeedVariation);
+        Vector3 tiltAxis = Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.forward) * Vector3.right;
+        Vector3 spinAxis = Quaternion.AngleAxis(Random.Range(0f, spinAxisVariation), tiltAxis) * Vector3.forward;
+        body.maxAngularVelocity = angularSpeedLimit;
+        body.angularVelocity = spinAxis * (sign * Mathf.Min(speed, angularSpeedLimit));
+    }
+
+    private void ApplyStandardBurst(
+        Rigidbody body, Vector3 direction, float hitSourceSign, float rotationRatio, bool enhance)
+    {
+        Vector3 impulse = direction * burstImpulse;
+        if (enhance)
         {
-            burstDecayElapsedTime = 0f;
-            previousBurstVelocityMultiplier = 1f;
-            isBurstDecayActive = true;
+            impulse = Quaternion.AngleAxis(Random.Range(-launchAngleVariation, launchAngleVariation), Vector3.forward)
+                * impulse * Random.Range(1f - launchImpulseVariation, 1f + launchImpulseVariation);
+            ApplySpin(body, hitSourceSign < 0f ? -1f : 1f, rotationRatio);
+        }
+        else if (Mathf.Abs(hitSourceSign) > SIDE_DIRECTION_EPSILON)
+        {
+            float torque = Mathf.Lerp(minimumTorqueImpulse, maximumTorqueImpulse, rotationRatio);
+            body.AddTorque(Vector3.forward * (Mathf.Sign(hitSourceSign) * torque), ForceMode.Impulse);
         }
 
-        return true;
+        if (impulse.sqrMagnitude > 0f)
+        {
+            body.AddForce(impulse, ForceMode.Impulse);
+            decayingPieceRigidbodies.Add(body);
+            initialBurstVelocityChanges.Add(impulse / body.mass);
+        }
+    }
+
+    private Rigidbody GetDynamicBody(Transform piece)
+    {
+        if (piece == null)
+        {
+            return null;
+        }
+
+        if (piece.TryGetComponent(out Rigidbody body) && !body.isKinematic)
+        {
+            return body;
+        }
+
+        Debug.LogWarning($"{nameof(EnemyCutPieceBurst)}: 切断片に有効なRigidbodyがありません。", piece);
+        return null;
     }
 
     /// <summary>

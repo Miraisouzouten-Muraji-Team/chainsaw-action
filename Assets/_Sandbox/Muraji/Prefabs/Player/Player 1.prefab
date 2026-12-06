@@ -1004,6 +1004,7 @@ GameObject:
   - component: {fileID: 6174456348106429312}
   - component: {fileID: 5171296512020305026}
   - component: {fileID: 7132723300553596686}
+  - component: {fileID: 2588199526532206249}
   m_Layer: 12
   m_Name: Player 1
   m_TagString: Player
@@ -1460,6 +1461,20 @@ MonoBehaviour:
   chainsawDigging: {fileID: 7408488728401042248}
   chainsawAccelerator: {fileID: 7827059146430071563}
   rumbleParameter: {fileID: 11400000, guid: ab183cf791225bd448548e6163e6623f, type: 2}
+--- !u!114 &2588199526532206249
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6624210327970080248}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00d54434b39e36943924170eaaef406c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundPlayer
+  soundData: {fileID: 11400000, guid: 8549ab6bf6790014b95239a7eb80868f, type: 2}
+  outputMixerGroup: {fileID: 0}
 --- !u!1 &6734067971047964498
 GameObject:
   m_ObjectHideFlags: 0

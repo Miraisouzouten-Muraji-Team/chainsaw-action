@@ -175,6 +175,7 @@ public class PlayerAnimator : MonoBehaviour
     }
 
     Animator animator;
+    private PlayerSoundPlayer playerSound;
 
     [SerializeField] ChainsawAttack attackHitBox;
 
@@ -298,11 +299,28 @@ public class PlayerAnimator : MonoBehaviour
     private int diggingStateHash;
     private int diggingStartFrame;
     private bool blendingFromAttackToDigging;
+    private bool terrainDiggingSwingStarted;
 
     // 終了モーション中もtrue。
     // 実際に食い込んでいるかどうかとは別の、演出用の状態。
     public bool IsDiggingAnimationActive =>
         diggingAnimationPhase != DiggingAnimationPhase.None;
+
+    private bool IsDiggingSwingPlaying =>
+        isActiveAndEnabled && animator != null && animator.isActiveAndEnabled &&
+        (diggingAnimationPhase == DiggingAnimationPhase.Starting ||
+         diggingAnimationPhase == DiggingAnimationPhase.Playing);
+
+    internal bool IsTerrainDiggingSwingActive => terrainDiggingSwingStarted && IsDiggingSwingPlaying;
+
+    internal bool IsDiggingPoseHeld =>
+        isActiveAndEnabled && diggingAnimationPhase == DiggingAnimationPhase.Holding;
+
+    internal void BeginTerrainDiggingSwing(AnimationEvent animationEvent)
+    {
+        if (IsDiggingSwingPlaying && IsActionAnimationEvent(animationEvent, diggingStateHash))
+            terrainDiggingSwingStarted = true;
+    }
 
 
     // 食い込み開始時にControllerから呼ぶ。
@@ -379,6 +397,7 @@ public class PlayerAnimator : MonoBehaviour
         animator.SetFloat(DIGGING_PLAYBACK_SPEED, 1f);
 
         diggingAnimationPhase = DiggingAnimationPhase.Starting;
+        terrainDiggingSwingStarted = false;
         diggingStartFrame = Time.frameCount;
         blendingFromAttackToDigging = blend;
 
@@ -648,6 +667,7 @@ public class PlayerAnimator : MonoBehaviour
     void Awake()
     {
         animator = GetComponent<Animator>();
+        playerSound = GetComponent<PlayerSoundPlayer>();
     }
 
     public void SetSpeed(float speed)
@@ -813,6 +833,8 @@ public class PlayerAnimator : MonoBehaviour
         }
 
         HoldDiggingAnimationImmediately();
+        // 床・壁・天井への食い込みでは、姿勢を止める既存イベントと同時に単発SEも鳴らす。
+        playerSound?.PlayTerrainTipContact();
         return true;
     }
 

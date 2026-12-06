@@ -21,6 +21,7 @@ public sealed class PlayerHealth : MonoBehaviour
 
     private Rigidbody playerBody;
     private SensorChainsawDigging chainsawDigging;
+    private PlayerSoundPlayer playerSound;
 
     // 敵・床・その他のダメージ経路で、現在のボーナス食い込みによる無敵を共有する。
     private bool IsBonusInvulnerable =>
@@ -28,6 +29,7 @@ public sealed class PlayerHealth : MonoBehaviour
     private Collider[] bodyColliders;
     private float maxHealth;
     private bool initialized;
+    private bool recoveryStarted;
     private double nextRecoveryTime;
 
     public float CurrentHealth => currentHealth;
@@ -69,6 +71,7 @@ public sealed class PlayerHealth : MonoBehaviour
         playerBody = controller.GetComponent<Rigidbody>();
         // 食い込み側の80%条件をそのまま使い、HP側に別の閾値や無敵時間を作らない。
         chainsawDigging = controller.GetComponent<SensorChainsawDigging>();
+        playerSound = controller.GetComponent<PlayerSoundPlayer>();
 
         if (healthData == null || playerBody == null)
         {
@@ -117,6 +120,11 @@ public sealed class PlayerHealth : MonoBehaviour
             return;
         }
 
+        if (!recoveryStarted)
+        {
+            recoveryStarted = true;
+            playerSound?.PlayAutoHealStart();
+        }
         currentHealth = recoveredHealth;
         HealthChanged?.Invoke(currentHealth, maxHealth);
     }
@@ -124,6 +132,7 @@ public sealed class PlayerHealth : MonoBehaviour
     // 次の回復を最後の被ダメージからの待ち時間後へ予約する。経過状態はSOへ保存しない。
     private void ResetRecoveryTimer()
     {
+        recoveryStarted = false;
         nextRecoveryTime = Time.timeAsDouble + healthData.RecoveryDelay;
     }
     // 有効なプレイヤーを床の照会対象へ登録する。HPはリセットしない。
@@ -238,7 +247,14 @@ public sealed class PlayerHealth : MonoBehaviour
         if (!initialized || IsDead || IsBonusInvulnerable || amount <= 0f ||
             float.IsNaN(amount) || float.IsInfinity(amount)) return;
 
+        float previousHealth = currentHealth;
         currentHealth = Mathf.Max(0f, currentHealth - amount);
+        if (currentHealth < previousHealth)
+        {
+            playerSound?.PlayDamage();
+            playerSound?.CheckLowHealth(previousHealth, currentHealth, maxHealth);
+            if (IsDead) playerSound?.PlayDeath();
+        }
         // 敵の攻撃とダメージ床のどちらでも、受けた時点で回復待ち時間を数え直す。
         ResetRecoveryTimer();
         bool died = IsDead;

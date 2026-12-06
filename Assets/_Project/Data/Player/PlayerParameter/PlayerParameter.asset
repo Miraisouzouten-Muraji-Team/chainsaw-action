@@ -98,7 +98,7 @@ MonoBehaviour:
     m_RotationOrder: 4
   uphillDiggingReleaseSpeedMultiplier: 1.5
   wallTopMaxRise: 0.85
-  wallTopMoveSpeed: 8
+  wallTopMoveSpeed: 12
   diggingContactSpeedMultiplier: 0.8
   diggingContactRecoverySeconds: 0.2
   ceilingJumpReleaseSpeed: 6
@@ -121,7 +121,7 @@ MonoBehaviour:
   airSwingEffectLifetime: 2
   ceilingGraceMinimumUpwardSpeed: 0.05
   uphillDiggingSlopeMemorySeconds: 0.08
-  wallTopClearance: 0.06
+  wallTopClearance: 0.1
   wallTopPositionTolerance: 0.012
   wallTopStepMargin: 0.005
   wallTopProbeCount: 4

@@ -1,0 +1,134 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dfde437ab0d119943b100a4e5296009e, type: 3}
+  m_Name: PlayerSoundData
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundData
+  walk:
+    clip: {fileID: 0}
+    volume: 1
+  walkInterval: 0.3
+  jump:
+    clip: {fileID: 0}
+    volume: 1
+  doubleJump:
+    clip: {fileID: 0}
+    volume: 1
+  idleEngine:
+    clip: {fileID: 8300000, guid: 4d621770a659304489d5845a8424e2d4, type: 3}
+    volume: 0.75
+  revEngine:
+    clip: {fileID: 0}
+    volume: 1
+  idleEnginePitch: 1
+  maxEnginePitch: 1.6
+  weakAttackDiggingHit:
+    clip: {fileID: 8300000, guid: 2f3dcf463f3a71441a2c2cf1c77a2106, type: 3}
+    volume: 1
+  weakAttackFinisher:
+    clip: {fileID: 8300000, guid: 1b839272a44332f45aa1d4beb5b891bb, type: 3}
+    volume: 1
+  impactFrameStart:
+    clip: {fileID: 8300000, guid: 56bfecc237114074db88a1f6eb6e8210, type: 3}
+    volume: 1
+  damage:
+    clip: {fileID: 0}
+    volume: 1
+  damageInterval: 0.18
+  collision:
+    clip: {fileID: 0}
+    volume: 1
+  terrainDiggingApproach:
+    clip: {fileID: 8300000, guid: f5a0cefc8ab3d0a409d2a7d1f512c39c, type: 3}
+    volume: 1
+  terrainTipContact:
+    clip: {fileID: 8300000, guid: 70335c596210b1c4c9150f64bac332b7, type: 3}
+    volume: 1
+  terrainTipContactSecondary:
+    clip: {fileID: 0}
+    volume: 1
+  terrainDigging:
+    clip: {fileID: 8300000, guid: 4edf06c214fc3a544b44c4dd61db65bd, type: 3}
+    volume: 1
+  enemyDiggingStart:
+    clip: {fileID: 8300000, guid: 672e3bd2409459e4d98f9792a201b85e, type: 3}
+    volume: 0.5
+  enemyDigging:
+    clip: {fileID: 8300000, guid: 075c4aa83f06eb64d9e941aac551a658, type: 3}
+    volume: 1
+  land:
+    clip: {fileID: 0}
+    volume: 1
+  wallKick:
+    clip: {fileID: 0}
+    volume: 1
+  floorBiteWallCrash:
+    clip: {fileID: 0}
+    volume: 1
+  wallTopCeilingHit:
+    clip: {fileID: 0}
+    volume: 1
+  floorBiteLoop:
+    clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
+    volume: 1
+  wallBiteLoop:
+    clip: {fileID: 0}
+    volume: 1
+  ceilingBiteLoop:
+    clip: {fileID: 0}
+    volume: 1
+  enemyBiteSwing:
+    clip: {fileID: 8300000, guid: bd8dbac8e266b5d4dabf04347a75840b, type: 3}
+    volume: 1
+  biteRelease:
+    clip: {fileID: 0}
+    volume: 1
+  biteReleaseFadeSeconds: 0.5
+  biteBonus:
+    clip: {fileID: 0}
+    volume: 1
+  lightAttackSwing:
+    clip: {fileID: 0}
+    volume: 1
+  weakAttackDiggingHit2:
+    clip: {fileID: 8300000, guid: 80eb42ea07869ce42b9d1c21b8dddcd8, type: 3}
+    volume: 1
+  weakAttackDiggingHit3:
+    clip: {fileID: 8300000, guid: 5c1b3df4350266a4ab8b26341b7247ed, type: 3}
+    volume: 1
+  weakAttackDiggingHit4:
+    clip: {fileID: 8300000, guid: 85bb88289c7a6b54c8e3a9c38c3ae679, type: 3}
+    volume: 1
+  enemyDamage1:
+    clip: {fileID: 8300000, guid: 6abd0436e9af7d1458fb8e5786b08890, type: 3}
+    volume: 1
+  enemyDamage2:
+    clip: {fileID: 8300000, guid: c0f55fb91c8f63f4d8fdea61ba4c44f3, type: 3}
+    volume: 1
+  enemyDamage3:
+    clip: {fileID: 8300000, guid: 43214a5ed8fab9245a00806f436ebd97, type: 3}
+    volume: 1
+  enemyDamage4:
+    clip: {fileID: 8300000, guid: 4edce845bf6b5424fb03e870713e64f4, type: 3}
+    volume: 1
+  lowHP:
+    clip: {fileID: 0}
+    volume: 1
+  autoHealStart:
+    clip: {fileID: 0}
+    volume: 1
+  death:
+    clip: {fileID: 0}
+    volume: 1
+  respawn:
+    clip: {fileID: 0}
+    volume: 1
+  lowHealthRatio: 0.2

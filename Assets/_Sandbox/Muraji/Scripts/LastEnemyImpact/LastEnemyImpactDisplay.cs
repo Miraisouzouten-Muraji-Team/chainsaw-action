@@ -124,6 +124,8 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     private readonly HashSet<ParticleSystemRenderer> primedEffects = new();
     private LastEnemyImpactArea owner;
     private SensorPlayerController frozenPlayer;
+    private PlayerSoundPlayer impactSoundPlayer;
+    private bool impactSoundPlayed;
     private RawImage overlay;
     private Canvas screenCanvas;
     private RenderTexture snapshot;
@@ -231,7 +233,11 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 ? player.GetComponentInParent<SensorPlayerController>()
                 : FindAnyObjectByType<SensorPlayerController>();
             if (controller == null && player != null) controller = player.GetComponentInChildren<SensorPlayerController>();
-            if (player == null && controller != null) player = controller.transform;
+            if (controller != null)
+            {
+                if (player == null) player = controller.transform;
+                impactSoundPlayer = controller.GetComponent<PlayerSoundPlayer>();
+            }
             // 撮影から表示終了まで同じ位置を維持する。表示までの待ち時間も含める。
             if (controller != null && Array.Exists(activeSequence, step => step.kind != FrameKind.Gameplay || step.Effects != ScreenEffects.None || step.zoomIn))
             {
@@ -572,6 +578,12 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 if ((black || step.kind == FrameKind.White) && step.Has(ScreenEffects.Invert)) black = !black;
                 overlay.color = black ? Color.black : Color.white;
                 overlay.enabled = !gameplayView || captureColor;
+                // 表示待ちを終えて最初のコマを描画するタイミングで一度だけ鳴らす。
+                if (!impactSoundPlayed)
+                {
+                    impactSoundPlayed = true;
+                    if (impactSoundPlayer != null) impactSoundPlayer.PlayImpactFrameStart();
+                }
                 return;
             }
             elapsed -= count;
@@ -627,6 +639,8 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         gameplayLayers = ~0;
         RestoreAllCameras();
         shownFrame = -1;
+        impactSoundPlayer = null;
+        impactSoundPlayed = false;
         activeSequence = null;
         owner = null;
         playing = false;

@@ -98,18 +98,44 @@ public class EnemyHealth : MonoBehaviour
         currentHealth = Mathf.Max(0, currentHealth - damage);
 
         // HP変更通知の購読処理から再度ダメージを受けても、致死打は一度だけ確定する。
-        bool isLethalDamage = currentHealth == 0;
-        if (isLethalDamage)
+        if (currentHealth != 0)
         {
-            LethalPlayerAttackHitData = playerAttackHitData;
-            isDead = true;
+            HealthChanged?.Invoke(previousHealth, currentHealth);
+            return;
         }
 
-        HealthChanged?.Invoke(previousHealth, currentHealth);
+        LethalPlayerAttackHitData = playerAttackHitData;
+        isDead = true;
 
-        if (isLethalDamage)
+        try
         {
-            Died?.Invoke();
+            HealthChanged?.Invoke(previousHealth, currentHealth);
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception, this);
+        }
+
+        NotifyDeath();
+    }
+
+    private void NotifyDeath()
+    {
+        Action handlers = Died;
+        if (handlers == null)
+            return;
+
+        // 通常のイベントと同じ購読順とスナップショットを維持し、死亡時にだけ配列を作る。
+        foreach (Action handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+            {
+                Debug.LogException(exception, this);
+            }
         }
     }
 

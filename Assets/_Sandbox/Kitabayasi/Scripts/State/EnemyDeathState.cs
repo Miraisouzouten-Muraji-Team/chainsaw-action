@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 /// <summary>
 /// Enemy共通の死亡State。
@@ -22,6 +23,7 @@ public sealed class EnemyDeathState : IEnemyState
     private readonly Action requestDeathCompletion;
 
     private bool hasRequestedDeathCompletion;
+    private bool hasFailedDeathEffect;
 
     public EnemyDeathState(
         IEnemyDeathStrategy deathStrategy,
@@ -37,16 +39,35 @@ public sealed class EnemyDeathState : IEnemyState
     public void Enter()
     {
         hasRequestedDeathCompletion = false;
+        hasFailedDeathEffect = false;
 
-        deathStrategy.BeginDeath();
+        try
+        {
+            deathStrategy.BeginDeath();
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            // 開始に失敗した演出の完了を待たず、通常の死亡完了経路に進む。
+            hasFailedDeathEffect = true;
+            Debug.LogException(exception);
+        }
     }
 
     public void Update()
     {
-        if (hasRequestedDeathCompletion ||
-            !deathStrategy.UpdateDeath())
+        if (hasRequestedDeathCompletion)
         {
             return;
+        }
+
+        try
+        {
+            if (!hasFailedDeathEffect && !deathStrategy.UpdateDeath())
+                return;
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception);
         }
 
         hasRequestedDeathCompletion = true;
@@ -56,6 +77,22 @@ public sealed class EnemyDeathState : IEnemyState
 
     public void Exit()
     {
-        deathStrategy.EndDeath();
+        try
+        {
+            deathStrategy.EndDeath();
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception);
+        }
     }
+}
+
+// 死亡通知と演出で同じ例外境界を使う。ランタイムの致命的な障害は伝播させる。
+internal static class EnemyDeathException
+{
+    internal static bool IsRecoverable(Exception exception) =>
+        exception is not (OutOfMemoryException or StackOverflowException or
+            System.Runtime.InteropServices.SEHException or
+            AppDomainUnloadedException or System.Threading.ThreadAbortException);
 }

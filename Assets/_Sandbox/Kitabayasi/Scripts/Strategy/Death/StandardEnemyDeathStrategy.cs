@@ -278,6 +278,7 @@ public sealed class StandardEnemyDeathStrategy :
 
         bool hasCompletedShrink =
             enemyCutPieceShrink == null ||
+            !enemyCutPieceShrink.isActiveAndEnabled ||
             !enemyCutPieceShrink.IsShrinkActive;
 
         return
@@ -581,33 +582,30 @@ public sealed class StandardEnemyDeathStrategy :
     /// </summary>
     private void TryBeginDeathMeshEffect()
     {
+        PlayerAttackHitData lethalHit = enemyHealth?.LethalPlayerAttackHitData;
+        if (lethalHit == null || IsSplitInProgressOrComplete)
+            return;
+
+        // 受信直前に確定した実効AttackDataで、弱攻撃の食い込みだけ通常2分割へ振り分ける。
+        bool weakAttackDiggingLethalHit =
+            enemyAttackHitReceiver != null &&
+            ReferenceEquals(enemyAttackHitReceiver.LastPlayerAttackHitData, lethalHit) &&
+            enemyAttackHitReceiver.LastHitWasWeakAttackDigging;
+        if (!weakAttackDiggingLethalHit &&
+            lethalHit.AttackData is AttackData attackData && IsDiggingAttackData(attackData))
         {
-            PlayerAttackHitData lethalHit = enemyHealth?.LethalPlayerAttackHitData;
-            // HPのDied通知はTakeDamage内で同期実行される。受信直前に確定した
-            // 実効AttackDataを使い、通常攻撃中の食い込みだけ通常2分割へ振り分ける。
-            bool weakAttackDiggingLethalHit =
-                lethalHit != null && enemyAttackHitReceiver != null &&
-                ReferenceEquals(enemyAttackHitReceiver.LastPlayerAttackHitData, lethalHit) &&
-                enemyAttackHitReceiver.LastHitWasWeakAttackDigging;
-            if (weakAttackDiggingLethalHit)
-            {
-                TryCutDeathMesh(
-                    lethalHit,
-                    enemyAttackHitReceiver.LastEffectiveAttackData,
-                    true);
-                return;
-            }
-
-            if (lethalHit?.AttackData is AttackData attackData &&
-                IsDiggingAttackData(attackData))
-            {
-                TryBeginDiggingDeathMesh();
-                return;
-            }
-
-            TryCutDeathMesh(lethalHit);
+            TryBeginDiggingDeathMesh();
+            return;
         }
+
+        TryCutDeathMesh(lethalHit,
+            weakAttackDiggingLethalHit ? enemyAttackHitReceiver.LastEffectiveAttackData : null,
+            weakAttackDiggingLethalHit);
     }
+
+    private bool IsSplitInProgressOrComplete =>
+        (enemyMeshCutter != null && enemyMeshCutter.IsCutInProgressOrComplete) ||
+        (enemyDiggingMeshDeathEffect != null && enemyDiggingMeshDeathEffect.IsSplitInProgressOrComplete);
 
     /// <summary>
     /// くい込み攻撃死亡時、または通常Mesh切断失敗時にEnemyをベイク済みの破片へ切り替える。
@@ -679,34 +677,46 @@ public sealed class StandardEnemyDeathStrategy :
     /// </summary>
     private void TryCutDeathMesh(
         PlayerAttackHitData lethalHit,
-        AttackData overrideAttackData = null,
-        bool forceSinglePiecePerSide = false)
+        AttackData overrideAttackData,
+        bool forceSinglePiecePerSide)
     {
+        bool cutSucceeded = false;
+        Vector3 healthBarWorldPosition = Vector3.zero;
+        try
         {
-        if (enemyAttackHitReceiver == null ||
-            enemyMeshCutter == null)
+            cutSucceeded = TryCreateNormalDeathPieces(
+                lethalHit, overrideAttackData, forceSinglePiecePerSide, out healthBarWorldPosition);
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
         {
-            if (ShouldRunMeshCutDiagnostics)
-            {
-                LogMeshCutDiagnosticWarning(
-                    "Death-01 Start",
-                    $"必要Componentが不足しています。" +
-                    $" EnemyAttackHitReceiver={(enemyAttackHitReceiver != null)}," +
-                    $" EnemyMeshCutter={(enemyMeshCutter != null)}");
-            }
+            Debug.LogException(exception, enemyHealth);
+        }
+
+        if (!cutSucceeded)
+        {
+            // Cutterは失敗したPieceを片付けてから戻る。確定済みの通常片があれば切り替えない。
+            if (!IsSplitInProgressOrComplete)
+                TryBeginDiggingDeathMesh();
             return;
         }
 
-        if (lethalHit == null)
+        // 表示確定後のHPバーや飛散の失敗では、別方式のPieceを生成しない。
+        EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
+        TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, !useExistingModelsForNormalDeath);
+    }
+
+    private bool TryCreateNormalDeathPieces(
+        PlayerAttackHitData lethalHit,
+        AttackData overrideAttackData,
+        bool forceSinglePiecePerSide,
+        out Vector3 healthBarWorldPosition)
+    {
+        healthBarWorldPosition = Vector3.zero;
+        if (enemyAttackHitReceiver == null || enemyMeshCutter == null)
         {
             if (ShouldRunMeshCutDiagnostics)
-            {
-                LogMeshCutDiagnosticWarning(
-                    "Death-02 HitData",
-                    "致死ダメージにPlayerAttackHitDataがないため、メッシュ分割を行いません。");
-            }
-
-            return;
+                LogMeshCutDiagnosticWarning("Death-01 Start", "通常分割に必要なComponentが不足しています。");
+            return false;
         }
 
         ScriptableObject attackData =
@@ -734,11 +744,11 @@ public sealed class StandardEnemyDeathStrategy :
                     "対応Profileを一意に解決できなかったため停止しました。");
             }
 
-            return;
+            return false;
         }
 
         // 分割後にAnchorが移動する可能性があるため、表示位置は切断前に確定する。
-        Vector3 healthBarWorldPosition = enemyHealthBarTarget != null
+        healthBarWorldPosition = enemyHealthBarTarget != null
             ? enemyHealthBarTarget.HealthBarWorldPosition
             : Vector3.zero;
 
@@ -746,13 +756,7 @@ public sealed class StandardEnemyDeathStrategy :
         // 軌跡の復元・Plane計算・Mesh切断を必要としない。
         if (useExistingModelsForNormalDeath)
         {
-            if (enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels))
-            {
-                EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
-                TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, false);
-            }
-
-            return;
+            return enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels);
         }
 
         if (!trajectoryProfile.HasValidTrajectory)
@@ -769,7 +773,7 @@ public sealed class StandardEnemyDeathStrategy :
                     $"Bake済みSample数={trajectoryProfile.SampleCount}のため停止しました。");
             }
 
-            return;
+            return false;
         }
 
         if (!enemyAttackHitReceiver
@@ -788,7 +792,7 @@ public sealed class StandardEnemyDeathStrategy :
                     "Player Transformを取得できなかったため停止しました。");
             }
 
-            return;
+            return false;
         }
 
         if (!TryResolveTrajectoryReferenceTransform(
@@ -802,55 +806,24 @@ public sealed class StandardEnemyDeathStrategy :
                     "Death-04 Reference",
                     "Bake時のTrajectory Reference TransformをRuntime階層から解決できなかったため停止しました。");
             }
-            return;
+            return false;
         }
 
-        bool cutSucceeded;
-        using (EnemyCutListPool<ChainsawBladeTrajectorySample>.Get(out var worldTrajectory))
+        using var trajectoryLease = EnemyCutListPool<ChainsawBladeTrajectorySample>.Get(out var worldTrajectory);
+        PopulateWorldTrajectory(trajectoryProfile, trajectoryReferenceTransform, worldTrajectory);
+
+        if (ShouldRunTrajectoryCoordinateValidation)
         {
-            PopulateWorldTrajectory(trajectoryProfile, trajectoryReferenceTransform, worldTrajectory);
-
-            if (ShouldRunTrajectoryCoordinateValidation)
-            {
-                ValidateTrajectoryCoordinateConversion(
-                    playerTransform,
-                    trajectoryReferenceTransform,
-                    trajectoryProfile,
-                    worldTrajectory);
-            }
-
-            if (ShouldDrawReconstructedTrajectory)
-            {
-                DrawTrajectoryCoordinateValidation(
-                    playerTransform,
-                    trajectoryProfile,
-                    worldTrajectory);
-            }
-
-            cutSucceeded = enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
+            ValidateTrajectoryCoordinateConversion(
+                playerTransform, trajectoryReferenceTransform, trajectoryProfile, worldTrajectory);
         }
 
-        if (!cutSucceeded)
+        if (ShouldDrawReconstructedTrajectory)
         {
-            if (ShouldRunMeshCutDiagnostics)
-            {
-                LogMeshCutDiagnosticWarning(
-                    "Death-06 CutterResult",
-                    $"{nameof(EnemyMeshCutter)}.TryCutがfalseを返しました。" +
-                    " ベイク済みの分割Pieceへ切り替えます。" +
-                    " 詳細はEnemyMeshCutterの失敗警告を確認してください。");
-            }
-
-            // TryCut失敗時は元Rendererが維持されているため、既存の8分割死亡演出へ切り替えられる。
-            // 飛散・縮小も既存経路に任せ、通常切断片用のEffectsは実行しない。
-            TryBeginDiggingDeathMesh();
-            return;
+            DrawTrajectoryCoordinateValidation(playerTransform, trajectoryProfile, worldTrajectory);
         }
 
-        EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
-        TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide);
-
-        }
+        return enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
     }
 
     private ChainsawAttackTrajectoryProfile FindTrajectoryProfile(

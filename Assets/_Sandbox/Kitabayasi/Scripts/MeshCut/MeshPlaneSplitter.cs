@@ -6131,19 +6131,12 @@ public sealed class MeshPlaneSplitter
                 return null;
             }
 
-            var mesh =
-                new Mesh
-                {
-                    name = meshName,
-                    indexFormat =
-                        vertices.Count >
-                        ushort.MaxValue
-                            ? IndexFormat.UInt32
-                            : IndexFormat.UInt16
-                };
+            var mesh = new Mesh();
 
             try
             {
+            mesh.name = meshName;
+            mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.SetVertices(
                 vertices);
 

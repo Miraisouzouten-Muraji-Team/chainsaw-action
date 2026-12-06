@@ -96,7 +96,7 @@ public class SensorChainsawDigging : MonoBehaviour
 
     public bool IsWeakEnemyAttack { get; private set; }
 
-    // 弱攻撃の接触情報を通常の敵食い込みへ接続し、命中した場所と敵との位置差を保持する。
+    // 弱攻撃で連続ダメージを入れる相手と、敵基準の命中位置を記録する。
     public bool BeginWeakEnemyAttack(MonoBehaviour enemy, Collider enemyCollider, Vector3 point, bool isAirAttack = false)
     {
         // 敵に当たった時点の接地ではなく、攻撃を開始した時点の空中判定を使う。
@@ -123,7 +123,6 @@ public class SensorChainsawDigging : MonoBehaviour
             Surface = ChainsawSurface.Enemy,
             Normal = Vector3.up
         };
-        enemyFollowOffset = transform.position - enemy.transform.position;
         enemyLocalHitPoint = enemy.transform.InverseTransformPoint(point);
         enemyPushApplied = true; // 吹き飛ばしは振り抜きまで待つ。
         timer = 0f;
@@ -486,28 +485,22 @@ public class SensorChainsawDigging : MonoBehaviour
         return true;
     }
 
-    // 安全に移動できる分だけ、弱攻撃中のプレイヤーの横方向の追従位置をずらす。
-    public void ApplyWeakAttackSeparation(float offsetX)
-    {
-        if (IsWeakEnemyAttack) enemyFollowOffset.x += offsetX;
-    }
-
-    // 開始時の位置差に刺入の深さを加え、敵が動いても同じ深さで追従する。
+    // 通常の敵食い込みでは、開始時の位置差と刺入の深さを使って追従する。
     public bool TryGetEnemyFollowPosition(out Vector3 position)
     {
         position = default;
 
         if (!isActiveAndEnabled ||
             !IsRequested ||
+            IsWeakEnemyAttack ||
             Surface != ChainsawSurface.Enemy ||
             !HasActiveEnemyTarget())
         {
             return false;
         }
 
-        Transform target = IsWeakEnemyAttack ? weakTarget.transform : contact.Enemy.transform;
-        position = target.position + enemyFollowOffset;
-        if (!IsWeakEnemyAttack && enemyTipInsetProgress > 0f &&
+        position = contact.Enemy.transform.position + enemyFollowOffset;
+        if (enemyTipInsetProgress > 0f &&
             movementBody != null && !movementBody.isKinematic)
         {
             float depth = Mathf.Max(0f, diggingParameter.enemyTipInsetDistance) *

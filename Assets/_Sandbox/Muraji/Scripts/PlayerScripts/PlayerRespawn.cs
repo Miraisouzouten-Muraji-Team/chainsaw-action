@@ -128,6 +128,7 @@ public sealed class PlayerRespawn : MonoBehaviour
 
     private StageRespawnData.RespawnPoint selectedPoint;
     private int selectedAreaNumber;
+    private Bounds selectedAreaBounds;
 
     private RigidbodyConstraints savedConstraints;
     private bool savedUseGravity;
@@ -546,8 +547,14 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         Collider area = playerCamera.GetRespawnArea(selectedAreaNumber);
 
-        if (area == null ||
-            !area.bounds.Contains(selectedPoint.Position))
+        Vector3 pointInArea = selectedPoint.Position;
+        if (area != null)
+        {
+            selectedAreaBounds = area.bounds;
+            // 高さは暗転中に地形へ合わせるので、エリア内の水平位置だけ確認する。
+            pointInArea.y = selectedAreaBounds.center.y;
+        }
+        if (area == null || !selectedAreaBounds.Contains(pointInArea))
         {
             StopWithError(
                 $"エリア{selectedAreaNumber}のColliderが無効、"
@@ -616,11 +623,9 @@ public sealed class PlayerRespawn : MonoBehaviour
         fadeGroup.alpha = 1f;
         FreezeRespawnBody();
 
-        // RigidbodyとTransformをそろえ、カメラも同じ位置を参照できるようにする。
-        playerBody.position = selectedPoint.Position;
-        playerController.transform.position = selectedPoint.Position;
-        playerBody.linearVelocity = Vector3.zero;
-        playerBody.angularVelocity = Vector3.zero;
+        Vector3 respawnPosition = selectedPoint.Position;
+        respawnPosition.y = Mathf.Clamp(respawnPosition.y, selectedAreaBounds.min.y, selectedAreaBounds.max.y);
+        SetRespawnPosition(respawnPosition);
 
         // 初期状態へ戻す場合は、復活地点SOの左右設定で逆向きへ上書きしない。
         respawnFaceRight = useInitialFacingOnRespawn ? initialFaceRight : selectedPoint.FaceRight;
@@ -637,6 +642,9 @@ public sealed class PlayerRespawn : MonoBehaviour
         if (enemyRespawnManager != null)
             enemyRespawnManager.ResetLayerObjects();
 
+        // 復元した地形を使い、フェードインやエフェクトより先に足元の高さを決める。
+        respawnPosition = ResolveRespawnGroundPosition(respawnPosition);
+
         if (!playerCamera.SnapToRespawnArea(selectedAreaNumber))
         {
             StopWithError("復活先のカメラエリアを設定できませんでした。");
@@ -647,8 +655,58 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         ChangePhase(RespawnPhase.RespawnMotion);
         playerController.GetComponent<PlayerSoundPlayer>()?.PlayRespawn();
-        SpawnEffect(respawnEffectPrefab, selectedPoint.Position);
+        SpawnEffect(respawnEffectPrefab, respawnPosition);
         respawnStarted.Invoke();
+    }
+
+    // 現在の本体形状を下へ掃引して、足元が歩行可能な面に触れる位置を求める。
+    private Vector3 ResolveRespawnGroundPosition(Vector3 position)
+    {
+        int terrainLayers = playerParameter.groundRayLayers.value | chainsawDigging.TerrainLayerMask;
+        if (terrainLayers == 0)
+            return position;
+
+        // 接地すれすれの座標からも照会できるよう、接触余白だけ上から探す。
+        float clearance = Mathf.Max(0.001f, Physics.defaultContactOffset);
+        Vector3 start = position + Vector3.up * (clearance * 2f);
+        SetRespawnPosition(start);
+        Physics.SyncTransforms();
+
+        float distance = start.y - selectedAreaBounds.min.y + clearance;
+        RaycastHit nearest = default;
+        float nearestDistance = float.PositiveInfinity;
+        foreach (RaycastHit hit in playerBody.SweepTestAll(Vector3.down, distance, QueryTriggerInteraction.Ignore))
+        {
+            Collider terrain = hit.collider;
+            if (terrain == null || (terrainLayers & (1 << terrain.gameObject.layer)) == 0 ||
+                terrain.attachedRigidbody == playerBody || terrain.transform == playerController.transform ||
+                terrain.transform.IsChildOf(playerController.transform) || hit.distance < 0f ||
+                hit.distance >= nearestDistance)
+                continue;
+
+            nearest = hit;
+            nearestDistance = hit.distance;
+        }
+
+        // 最初に当たる面だけを候補にして、壁や急斜面をすり抜けて下の床へ移動しない。
+        if (nearest.collider != null && nearestDistance > 0f &&
+            nearest.normal.y >= playerController.GroundNormalThreshold)
+        {
+            Vector3 grounded = start + Vector3.down * nearestDistance;
+            if (grounded.y >= selectedAreaBounds.min.y && grounded.y <= selectedAreaBounds.max.y)
+                position = grounded;
+        }
+
+        SetRespawnPosition(position);
+        AlignHealthBodyToRespawn();
+        Physics.SyncTransforms();
+        return position;
+    }
+
+    private void SetRespawnPosition(Vector3 position)
+    {
+        playerBody.position = position;
+        playerController.transform.position = position;
     }
 
     // HPと床履歴を初期化して、通常のアニメーション・物理設定・操作へ戻す。

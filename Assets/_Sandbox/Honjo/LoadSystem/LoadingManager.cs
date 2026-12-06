@@ -3,13 +3,12 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
-using UnityEngine.InputSystem;
 
 public class LoadingManager : MonoBehaviour
 {
     [Header("ロードバー")]
     [SerializeField]
-    Slider slider;
+    Image progressBarImage;
 
     [Header("表示テキスト")]
     [SerializeField]
@@ -33,16 +32,45 @@ public class LoadingManager : MonoBehaviour
 
     bool canTransition = false;
 
+    Material _barMaterial;
+    float _currentProgress = 0f;
+
+    static readonly int ProgressPropertyId = Shader.PropertyToID("_Progress");
+
+    void Awake()
+    {
+        if (progressBarImage && progressBarImage.material)
+        {
+            // 元のマテリアルアセットを直接書き換えないようインスタンス化
+            _barMaterial = Instantiate(progressBarImage.material);
+            progressBarImage.material = _barMaterial;
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (_barMaterial)
+        {
+            Destroy(_barMaterial);
+        }
+    }
+
+    void SetProgress(float value)
+    {
+        _currentProgress = Mathf.Clamp01(value);
+        if (_barMaterial)
+        {
+            _barMaterial.SetFloat(ProgressPropertyId, _currentProgress);
+        }
+    }
+
     IEnumerator Start()
     {
         // 初期表示
         if (loadingText) { loadingText.text = nowLoading; }
 
-        if (slider)
-        {
-            // 念のため0開始
-            slider.value = 0f;
-        }
+        // 念のため0開始
+        SetProgress(0f);
 
         yield return new WaitForSeconds(0.01f);
 
@@ -73,48 +101,47 @@ public class LoadingManager : MonoBehaviour
             // 遅い方に合わせる
             float targetProgress =
                 Mathf.Min(realProgress, fakeProgress);
-            if (slider)
+
+            if (_barMaterial)
             {
                 // なめらか補間
-                slider.value =
+                float nextProgress =
                     Mathf.Lerp(
-                        slider.value,
+                        _currentProgress,
                         targetProgress,
                         gaugeLerpSpeed *
                         Time.deltaTime
                     );
+                SetProgress(nextProgress);
             }
-
 
             yield return null;
         }
 
-        if (slider)
+        if (_barMaterial)
         {
             // 最後まで埋める
-            while (slider.value < 0.999f)
+            while (_currentProgress < 0.999f)
             {
-                slider.value =
+                float nextProgress =
                     Mathf.Lerp(
-                        slider.value,
+                        _currentProgress,
                         1f,
                         gaugeLerpSpeed *
                         Time.deltaTime
                     );
+                SetProgress(nextProgress);
 
                 yield return null;
             }
             // 100%
-            slider.value = 1f;
+            SetProgress(1f);
         }
-
 
         // テキスト変更
         if (loadingText) { loadingText.text = loadingCompleted; }
 
-
         canTransition = true;
-
 
         // シーン切り替え
         op.allowSceneActivation = true;

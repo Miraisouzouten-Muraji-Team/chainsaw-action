@@ -16,8 +16,8 @@ public sealed class StageRespawnData : ScriptableObject
         private int areaNumber = 1;
 
         [Tooltip(
-            "復活時のプレイヤー本体のワールド座標です。"
-            + "足元ではなく、Rigidbodyが付いている本体の座標を指定します。")]
+            "復活先を探す基準のワールド座標です。"
+            + "XとZを使い、Yはこの位置から下にある歩行可能な床に合わせます。")]
         [SerializeField]
         private Vector3 position;
 

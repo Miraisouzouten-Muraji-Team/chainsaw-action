@@ -24,7 +24,7 @@ MonoBehaviour:
     volume: 1
   idleEngine:
     clip: {fileID: 8300000, guid: 4d621770a659304489d5845a8424e2d4, type: 3}
-    volume: 0.5
+    volume: 0.75
   revEngine:
     clip: {fileID: 0}
     volume: 1

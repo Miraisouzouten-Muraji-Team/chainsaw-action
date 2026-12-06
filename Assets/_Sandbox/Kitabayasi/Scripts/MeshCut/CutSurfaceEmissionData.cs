@@ -76,7 +76,7 @@ internal static class CutSurfaceEmissionData
                 }
             }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
         {
             // 表示用データの失敗は、確定済みのジオメトリ分割へ伝播させない。
             data.Clear();
@@ -323,6 +323,8 @@ internal static class CutSurfaceEmissionData
                 else
                     UnityEngine.Object.DestroyImmediate(texture);
             }
+            if (!EnemyDeathException.IsRecoverable(exception))
+                throw;
             Debug.LogException(exception);
             return null;
         }

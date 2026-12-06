@@ -452,7 +452,10 @@ public sealed class MeshConnectedComponentSplitter
                         triangleIndex;
                 }
 
-            componentMeshes.Capacity = componentCount;
+            // 正側のPieceを含む共有Listへ追記するため、既存要素の分も確保する。
+            int requiredCapacity = firstComponent + componentCount;
+            if (componentMeshes.Capacity < requiredCapacity)
+                componentMeshes.Capacity = requiredCapacity;
 
             if (isComponentMeshScratchInUse)
             {
@@ -525,6 +528,13 @@ public sealed class MeshConnectedComponentSplitter
 
             failureReason = null;
             return true;
+        }
+        catch
+        {
+            // 呼び出し元が正側の出力を持っていても、今回追加したMeshだけを取り消す。
+            DestroyMeshes(componentMeshes, firstComponent);
+            componentMeshes.RemoveRange(firstComponent, componentMeshes.Count - firstComponent);
+            throw;
         }
         finally
         {
@@ -1083,44 +1093,20 @@ public sealed class MeshConnectedComponentSplitter
             return null;
         }
 
-        var mesh = new Mesh
+        var mesh = new Mesh();
+        try
         {
-            name = $"{meshNamePrefix}_Component_00",
-            indexFormat = vertices.Count > ushort.MaxValue
-                ? IndexFormat.UInt32
-                : IndexFormat.UInt16
-        };
-
-        // PieceMeshBuilderのListをそのままMesh APIへ渡し、
-        // Component用Scratchへの頂点属性・Triangle再コピーを行わない。
-        mesh.SetVertices(vertices);
-        mesh.SetNormals(normals);
-        mesh.SetUVs(0, uv);
-        if (emissionUv != null)
-            mesh.SetUVs(1, emissionUv);
-
-        if (hasTangents)
-        {
-            mesh.SetTangents(tangents);
+            mesh.name = $"{meshNamePrefix}_Component_00";
+            // BuilderのListと増分計算済みBoundsを使い、属性のコピーや頂点の再走査を避ける。
+            PopulateComponentMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+                trianglesBySubMesh.Count, emissionUv, sourceBounds);
+            return mesh;
         }
-
-        mesh.subMeshCount = trianglesBySubMesh.Count;
-
-        for (int subMeshIndex = 0;
-             subMeshIndex < trianglesBySubMesh.Count;
-             subMeshIndex++)
+        catch
         {
-            mesh.SetTriangles(
-                trianglesBySubMesh[subMeshIndex],
-                subMeshIndex,
-                false);
+            DestroyMesh(mesh);
+            throw;
         }
-
-        // Builderが頂点追加時に増分計算済みのBoundsを引き継ぐ。
-        // SetTriangles側のcalculateBoundsもfalseなので、全頂点再走査は発生させない。
-        mesh.bounds = sourceBounds;
-
-        return mesh;
     }
 
     private static Mesh BuildComponentMesh(
@@ -1274,44 +1260,43 @@ public sealed class MeshConnectedComponentSplitter
             return null;
         }
 
-        var mesh = new Mesh
+        var mesh = new Mesh();
+        try
         {
-            name = $"{meshNamePrefix}_Component_{componentIndex:D2}",
-            indexFormat = vertices.Count > ushort.MaxValue
-                ? IndexFormat.UInt32
-                : IndexFormat.UInt16
-        };
+            mesh.name = $"{meshNamePrefix}_Component_{componentIndex:D2}";
+            var bounds = new Bounds((minimum + maximum) * 0.5f, maximum - minimum);
+            PopulateComponentMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+                sourceTrianglesBySubMesh.Count, sourceEmissionUv != null ? componentEmissionUvScratch : null, bounds);
+            return mesh;
+        }
+        catch
+        {
+            DestroyMesh(mesh);
+            throw;
+        }
+    }
 
+    private static void PopulateComponentMesh(
+        Mesh mesh, List<Vector3> vertices, List<Vector3> normals, List<Vector2> uv,
+        List<Vector4> tangents, bool hasTangents, List<List<int>> trianglesBySubMesh,
+        int subMeshCount, List<Vector3> emissionUv, Bounds bounds)
+    {
+        mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
         mesh.SetVertices(vertices);
         mesh.SetNormals(normals);
         mesh.SetUVs(0, uv);
-        if (sourceEmissionUv != null)
-            mesh.SetUVs(1, componentEmissionUvScratch);
+        if (emissionUv != null)
+            mesh.SetUVs(1, emissionUv);
 
         if (hasTangents)
-        {
             mesh.SetTangents(tangents);
-        }
 
-        mesh.subMeshCount = sourceTrianglesBySubMesh.Count;
-
-        for (int subMeshIndex = 0;
-             subMeshIndex < sourceTrianglesBySubMesh.Count;
-             subMeshIndex++)
+        mesh.subMeshCount = subMeshCount;
+        for (int subMeshIndex = 0; subMeshIndex < subMeshCount; subMeshIndex++)
         {
-            mesh.SetTriangles(
-                trianglesBySubMesh[subMeshIndex],
-                subMeshIndex,
-                false);
+            mesh.SetTriangles(trianglesBySubMesh[subMeshIndex], subMeshIndex, false);
         }
-
-        mesh.bounds =
-            new Bounds(
-                (minimum + maximum) * 0.5f,
-                maximum - minimum);
-
-        return mesh;
-
+        mesh.bounds = bounds;
     }
 
     private static int GetOrAddVertex(
@@ -1436,23 +1421,17 @@ public sealed class MeshConnectedComponentSplitter
         }
 
         for (int i = startIndex; i < meshes.Count; i++)
-        {
-            Mesh mesh = meshes[i];
+            DestroyMesh(meshes[i]);
+    }
 
-            if (mesh == null)
-            {
-                continue;
-            }
-
-            if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(mesh);
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(mesh);
-            }
-        }
+    private static void DestroyMesh(Mesh mesh)
+    {
+        if (mesh == null)
+            return;
+        if (Application.isPlaying)
+            UnityEngine.Object.Destroy(mesh);
+        else
+            UnityEngine.Object.DestroyImmediate(mesh);
     }
 
     private readonly struct PositionCellKey : IEquatable<PositionCellKey>

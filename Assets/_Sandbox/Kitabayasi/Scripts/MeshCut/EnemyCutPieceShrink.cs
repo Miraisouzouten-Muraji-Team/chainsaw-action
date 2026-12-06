@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -63,6 +64,12 @@ public sealed class EnemyCutPieceShrink : MonoBehaviour
         }
 
         StopShrink();
+
+        if (!float.IsFinite(delay) || !float.IsFinite(duration))
+        {
+            Debug.LogWarning($"{nameof(EnemyCutPieceShrink)}: 縮小時間が有限値ではありません。", this);
+            return false;
+        }
 
         for (int i = 0;
              i < pieces.Count;
@@ -138,25 +145,19 @@ public sealed class EnemyCutPieceShrink : MonoBehaviour
             return;
         }
 
-        if (shrinkDuration <= 0f)
+        float progress = shrinkDuration <= 0f
+            ? 1f
+            : Mathf.Clamp01((elapsedTime - shrinkDelay) / shrinkDuration);
+        try
         {
-            ApplyShrinkScale(1f);
-            CompleteShrink();
-
+            ApplyShrinkScale(progress);
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            StopShrink();
+            Debug.LogException(exception, this);
             return;
         }
-
-        float shrinkElapsedTime =
-            elapsedTime -
-            shrinkDelay;
-
-        float progress =
-            Mathf.Clamp01(
-                shrinkElapsedTime /
-                shrinkDuration);
-
-        ApplyShrinkScale(
-            progress);
 
         if (progress >= 1f)
         {

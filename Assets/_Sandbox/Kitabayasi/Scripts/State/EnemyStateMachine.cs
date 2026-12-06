@@ -1243,29 +1243,31 @@ public class EnemyStateMachine : MonoBehaviour
     /// </summary>
     private void HandleDied()
     {
-        RestoreActivityComponents();
-        needsActivitySearch = false;
-
-        // 死亡メッシュ生成時に白黒Materialが引き継がれないよう、
-        // Death Stateへ遷移する前に被弾演出を確実に解除する。
-        if (enemyDamageFlash != null)
+        try
         {
-            enemyDamageFlash.StopDamageFlash();
+            RestoreActivityComponents();
+            needsActivitySearch = false;
+
+            // 死亡メッシュに被弾時の白黒Materialを引き継がない。
+            if (enemyDamageFlash != null)
+                enemyDamageFlash.StopDamageFlash();
+
+            suspendedState = null;
+
+            if (!isActiveAndEnabled || !isInitialized || deathState == null)
+            {
+                CompleteDeath();
+                return;
+            }
+
+            ChangeState(deathState);
         }
-
-        // 死亡後に再有効化された際、
-        // 死亡前のStateへ戻らないように破棄する。
-        suspendedState = null;
-
-        if (!isActiveAndEnabled ||
-            !isInitialized ||
-            deathState == null)
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
         {
-            ExitCurrentState();
-            return;
+            // 旧Stateの終了など、Death Stateへ入る前に失敗しても生存Stateを残さない。
+            Debug.LogException(exception, this);
+            CompleteDeath();
         }
-
-        ChangeState(deathState);
     }
 
     /// <summary>
@@ -1283,9 +1285,23 @@ public class EnemyStateMachine : MonoBehaviour
             return;
         }
 
-        ExitCurrentState();
+        CompleteDeath();
+    }
 
-        Destroy(gameObject);
+    private void CompleteDeath()
+    {
+        try
+        {
+            ExitCurrentState();
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception, this);
+        }
+        finally
+        {
+            Destroy(gameObject);
+        }
     }
 
     /// <summary>

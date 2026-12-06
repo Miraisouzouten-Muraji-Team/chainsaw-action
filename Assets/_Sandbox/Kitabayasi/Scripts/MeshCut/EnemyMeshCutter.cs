@@ -204,7 +204,10 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         new EnemyPlayerReference();
 
     private bool hasCompletedCut;
+    private bool isCreatingPieces;
     private bool sourcePreparationDeferred;
+
+    internal bool IsCutInProgressOrComplete => isCreatingPieces || hasCompletedCut;
 
     /// <summary>
     /// 通常Mesh分割の診断ログを出力するかを、死亡Strategyにも共有する。
@@ -284,47 +287,46 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     {
         bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
         {
-        if (hasCompletedCut)
+        if (IsCutInProgressOrComplete)
         {
             Debug.LogWarning(
                 $"{nameof(EnemyMeshCutter)}: "
-                + "このEnemyは既にMesh分割済みです。",
+                + "このEnemyはMesh分割中または分割済みです。",
                 this);
 
             return false;
         }
 
-        if (!ValidateCutRequest(
-                trajectory,
-                out string failureReason))
-        {
-            LogCutFailure(failureReason);
-            return false;
-        }
-
-        if (sourcePreparationDeferred)
-        {
-            PrepareCutSource();
-            sourcePreparationDeferred = false;
-        }
-
         using var pieceMeshesLease = EnemyCutListPool<Mesh>.Get(out var finalPieceMeshes);
-        if (!TryGetCutSource(
-                out Mesh sourceMesh,
-                out Renderer sourceRenderer,
-                out Matrix4x4 sourceMeshLocalToWorldMatrix,
-                out bool destroySourceMeshAfterCut,
-                out failureReason))
-        {
-            LogCutFailure(failureReason);
-            return false;
-        }
-
+        Mesh sourceMesh = null;
+        Renderer sourceRenderer = null;
+        bool destroySourceMeshAfterCut = false;
+        bool hasStartedHidingSource = false;
+        bool sourceWasEnabled = false;
         List<Vector4> cutEmissionData = null;
         MaterialPropertyBlock cutProperties = null;
-        bool ownsFinalMeshes = true;
+        isCreatingPieces = true;
         try
         {
+            if (!ValidateCutRequest(trajectory, out string failureReason))
+            {
+                LogCutFailure(failureReason);
+                return false;
+            }
+
+            if (sourcePreparationDeferred)
+            {
+                PrepareCutSource();
+                sourcePreparationDeferred = false;
+            }
+
+            if (!TryGetCutSource(out sourceMesh, out sourceRenderer,
+                    out Matrix4x4 sourceMeshLocalToWorldMatrix, out destroySourceMeshAfterCut, out failureReason))
+            {
+                LogCutFailure(failureReason);
+                return false;
+            }
+
             using var materialsLease = EnemyCutListPool<Material>.Get(out var pieceMaterials);
             if (!ValidateSourceMeshMaterialLayout(
                     sourceMesh,
@@ -389,9 +391,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
-            runtimePieceMeshes.AddRange(finalPieceMeshes);
-            ownsFinalMeshes = false;
-
             if (cutEmissionData != null && cutEmissionData.Count > 0)
             {
                 try
@@ -403,7 +402,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                         CutSurfaceEmissionData.SetBoundaryProperties(cutProperties, cutBoundaryTexture);
                     }
                 }
-                catch (System.Exception exception)
+                catch (System.Exception exception) when (EnemyDeathException.IsRecoverable(exception))
                 {
                     if (cutProperties != null)
                         cutPropertyBlockPool.Release(cutProperties);
@@ -438,6 +437,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     GetOrCreatePieceObject(
                         pieceIndex);
 
+                // Configure中に失敗したPieceも後片付けの対象にする。
+                pieceObjects.Add(piece.Object);
                 ConfigurePieceObject(
                     piece,
                     $"Piece_{pieceIndex:D2}",
@@ -446,33 +447,46 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     sourceRenderer,
                     cutProperties: cutProperties);
 
-                pieceObjects.Add(
-                    piece.Object);
             }
             }
 
+            sourceWasEnabled = sourceRenderer.enabled;
+            hasStartedHidingSource = true;
             sourceRenderer.enabled = false;
-
+            // 表示の確定までは一時ListだけがMeshを所有する。
+            runtimePieceMeshes.AddRange(finalPieceMeshes);
             hasCompletedCut = true;
 
             return true;
         }
         finally
         {
-            if (ownsFinalMeshes)
-                DestroyRuntimeMeshes(finalPieceMeshes);
-            if (cutProperties != null)
-                cutPropertyBlockPool.Release(cutProperties);
-            if (cutEmissionData != null)
-                ListPool<Vector4>.Release(cutEmissionData);
-            if (!hasCompletedCut)
-                ReleaseCutBoundaryTexture();
-
-            if (destroySourceMeshAfterCut)
+            try
             {
+                if (!hasCompletedCut)
                 {
-                    DestroyRuntimeMesh(sourceMesh);
+                    try
+                    {
+                        RollbackPieces();
+                    }
+                    finally
+                    {
+                        if (hasStartedHidingSource && sourceRenderer != null)
+                            sourceRenderer.enabled = sourceWasEnabled;
+                        DestroyRuntimeMeshes(finalPieceMeshes);
+                        ReleaseCutBoundaryTexture();
+                    }
                 }
+            }
+            finally
+            {
+                isCreatingPieces = false;
+                if (cutProperties != null)
+                    cutPropertyBlockPool.Release(cutProperties);
+                if (cutEmissionData != null)
+                    ListPool<Vector4>.Release(cutEmissionData);
+                if (destroySourceMeshAfterCut)
+                    DestroyRuntimeObject(sourceMesh);
             }
         }
 
@@ -488,7 +502,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// </remarks>
     public bool TryCreateExistingModelPieces(IReadOnlyList<MeshFilter> sourceModels)
     {
-        if (hasCompletedCut)
+        if (IsCutInProgressOrComplete)
         {
             return false;
         }
@@ -541,33 +555,58 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             sourceRenderers.Add(renderer);
         }
 
-        using var materialsLease = EnemyCutListPool<Material>.Get(out var materials);
-        for (int i = 0; i < sourceModels.Count; i++)
+        bool hasStartedHidingSources = false;
+        isCreatingPieces = true;
+        try
         {
-            MeshRenderer sourceRenderer = sourceRenderers[i];
-            EnemyCutPieceShell piece = GetOrCreatePieceObject(i);
+            using var materialsLease = EnemyCutListPool<Material>.Get(out var materials);
+            for (int i = 0; i < sourceModels.Count; i++)
+            {
+                MeshRenderer sourceRenderer = sourceRenderers[i];
+                EnemyCutPieceShell piece = GetOrCreatePieceObject(i);
+                pieceObjects.Add(piece.Object);
 
-            // sharedMeshをそのまま使うため、切断面Materialの追加もMesh生成も不要。
-            Mesh mesh = sourceModels[i].sharedMesh;
-            sourceRenderer.GetSharedMaterials(materials);
-            ConfigurePieceObject(
-                piece,
-                $"Existing_{i:D2}",
-                mesh,
-                materials,
-                sourceRenderer,
-                true);
+                // sharedMeshの所有権は元モデルに残す。
+                Mesh mesh = sourceModels[i].sharedMesh;
+                sourceRenderer.GetSharedMaterials(materials);
+                ConfigurePieceObject(piece, $"Existing_{i:D2}", mesh, materials, sourceRenderer, true);
+            }
 
-            pieceObjects.Add(piece.Object);
+            hasStartedHidingSources = true;
+            foreach (MeshRenderer sourceRenderer in sourceRenderers)
+                sourceRenderer.enabled = false;
+
+            hasCompletedCut = true;
+            return true;
         }
-
-        foreach (MeshRenderer sourceRenderer in sourceRenderers)
+        finally
         {
-            sourceRenderer.enabled = false;
+            try
+            {
+                if (!hasCompletedCut)
+                {
+                    try
+                    {
+                        RollbackPieces();
+                    }
+                    finally
+                    {
+                        if (hasStartedHidingSources)
+                        {
+                            foreach (MeshRenderer sourceRenderer in sourceRenderers)
+                            {
+                                if (sourceRenderer != null)
+                                    sourceRenderer.enabled = true;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                isCreatingPieces = false;
+            }
         }
-
-        hasCompletedCut = true;
-        return true;
     }
 
     /// <summary>
@@ -767,27 +806,24 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
         if (targetSkinnedMeshRenderer != null)
         {
-            var bakedMesh = new Mesh
-            {
-                name =
-                    $"{targetSkinnedMeshRenderer.name}_DeathBake"
-            };
+            // BakeMesh自体が例外を出しても、呼び出し側のfinallyが一時Meshを破棄する。
+            sourceMesh = new Mesh();
+            destroySourceMeshAfterCut = true;
+            sourceMesh.name = $"{targetSkinnedMeshRenderer.name}_DeathBake";
 
             // useScale=falseではRendererのTransform Scaleが頂点へ反映される。
             // Scaleを含まない位置・回転だけの行列をMesh LocalToWorldとして使用し、
             // 軌跡・Cut Range・Piece表示を同じScale焼き込み済み座標へ統一する。
             targetSkinnedMeshRenderer.BakeMesh(
-                bakedMesh,
+                sourceMesh,
                 false);
 
-            bakedMesh.RecalculateBounds();
+            sourceMesh.RecalculateBounds();
 
-            sourceMesh = bakedMesh;
             sourceRenderer = targetSkinnedMeshRenderer;
             sourceMeshLocalToWorldMatrix =
                 CreateScaleBakedMeshLocalToWorldMatrix(
                     targetSkinnedMeshRenderer.transform);
-            destroySourceMeshAfterCut = true;
 
             failureReason = null;
             return true;
@@ -963,13 +999,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             {
                 GameObject unusablePiece = piece.Object;
                 piece = CreatePieceShell($"{name}_FallbackCutPiece_{pieceIndex:D2}");
-                if (unusablePiece != null)
-                {
-                    if (Application.isPlaying)
-                        Destroy(unusablePiece);
-                    else
-                        DestroyImmediate(unusablePiece);
-                }
+                DestroyRuntimeObject(unusablePiece);
             }
             preGeneratedPieceObjects[pieceIndex] = piece;
             return piece;
@@ -989,43 +1019,31 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private EnemyCutPieceShell CreatePieceShell(
         string objectName)
     {
-        var pieceObject =
-            new GameObject(
-                objectName);
+        var pieceObject = new GameObject(objectName);
+        try
+        {
+            pieceObject.SetActive(false);
+            pieceObject.transform.SetParent(transform, false);
+            MeshFilter meshFilter = pieceObject.AddComponent<MeshFilter>();
+            MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
 
-        pieceObject.SetActive(
-            false);
+            // 死亡時のAddComponentを避けるため、両方のCollider候補を用意する。
+            CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>();
+            BoxCollider boxCollider = pieceObject.AddComponent<BoxCollider>();
+            capsuleCollider.enabled = false;
+            boxCollider.enabled = false;
 
-        pieceObject.transform.SetParent(
-            transform,
-            false);
-
-        MeshFilter meshFilter =
-            pieceObject.AddComponent<MeshFilter>();
-
-        meshFilter.sharedMesh =
-            null;
-
-        MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
-
-        // 死亡時のAddComponentを避けるため、両方の候補を事前に用意する。
-        // 有効にするのはPieceのBoundsが確定した後の片方だけ。
-        CapsuleCollider capsuleCollider =
-            pieceObject.AddComponent<CapsuleCollider>();
-
-        BoxCollider boxCollider =
-            pieceObject.AddComponent<BoxCollider>();
-
-        capsuleCollider.enabled = false;
-        boxCollider.enabled = false;
-
-        Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
-        // 事前生成殻の段階でPlayer接触Triggerも準備する。
-        EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
-
-        return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer,
-            capsuleCollider, rigidbody, pushReaction, boxCollider);
-
+            Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
+            EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
+            return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer,
+                capsuleCollider, rigidbody, pushReaction, boxCollider);
+        }
+        catch
+        {
+            // まだ呼び出し側のPieceリストへ登録されていない。
+            DestroyRuntimeObject(pieceObject);
+            throw;
+        }
     }
 
     /// <summary>
@@ -1054,6 +1072,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             Transform sourceParent =
                 sourceTransform.parent;
+            if (sourceParent == null || (sourceParent != transform && !sourceParent.IsChildOf(transform)))
+                sourceParent = transform;
 
             // BakeMesh(false)の頂点にはRendererのTransform Scaleが既に含まれる。
             // まずScale 1のWorld Transformへ置き、元の親へworldPositionStays=trueで
@@ -1425,6 +1445,44 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         preGeneratedPieceObjects.Clear();
     }
 
+    private void RollbackPieces()
+    {
+        for (int i = 0; i < pieceObjects.Count; i++)
+        {
+            GameObject pieceObject = pieceObjects[i];
+            if (pieceObject == null)
+                continue;
+
+            // Destroyがフレーム末まで遅れても、代替Pieceと同時に描画・衝突しないようにする。
+            pieceObject.SetActive(false);
+            if (i >= preGeneratedPieceObjects.Count || preGeneratedPieceObjects[i].Object != pieceObject)
+            {
+                DestroyRuntimeObject(pieceObject);
+                continue;
+            }
+
+            EnemyCutPieceShell piece = preGeneratedPieceObjects[i];
+            if (piece.MeshRenderer != null)
+            {
+                if (cutBoundaryTexture != null)
+                {
+                    int materialCount = piece.MeshRenderer.sharedMaterials.Length;
+                    for (int slot = 0; slot < materialCount; slot++)
+                        piece.MeshRenderer.SetPropertyBlock(null, slot);
+                }
+                piece.MeshRenderer.sharedMaterials = System.Array.Empty<Material>();
+            }
+            if (piece.MeshFilter != null)
+                piece.MeshFilter.sharedMesh = null;
+            if (piece.CapsuleCollider != null)
+                piece.CapsuleCollider.enabled = false;
+            if (piece.BoxCollider != null)
+                piece.BoxCollider.enabled = false;
+            pieceObject.transform.SetParent(transform, false);
+        }
+        pieceObjects.Clear();
+    }
+
     private void ReleaseCutBoundaryTexture()
     {
         if (cutBoundaryTexture == null)
@@ -1448,29 +1506,29 @@ public sealed class EnemyMeshCutter : MonoBehaviour
              i < meshes.Count;
              i++)
         {
-            DestroyRuntimeMesh(
+            DestroyRuntimeObject(
                 meshes[i]);
         }
     }
 
     /// <summary>
-    /// EnemyMeshCutterが所有するRuntime Meshを破棄する。
+    /// EnemyMeshCutterが所有する実行時オブジェクトを破棄する。
     /// </summary>
-    private static void DestroyRuntimeMesh(
-        Mesh mesh)
+    private static void DestroyRuntimeObject(
+        UnityEngine.Object runtimeObject)
     {
-        if (mesh == null)
+        if (runtimeObject == null)
         {
             return;
         }
 
         if (Application.isPlaying)
         {
-            Destroy(mesh);
+            Destroy(runtimeObject);
         }
         else
         {
-            DestroyImmediate(mesh);
+            DestroyImmediate(runtimeObject);
         }
     }
 
@@ -1719,7 +1777,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             }
             finally
             {
-                DestroyRuntimeMesh(
+                DestroyRuntimeObject(
                     previewMesh);
             }
         }

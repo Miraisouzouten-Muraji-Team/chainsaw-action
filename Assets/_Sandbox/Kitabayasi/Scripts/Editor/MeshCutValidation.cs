@@ -60,6 +60,7 @@ internal static class MeshCutValidation
     [MenuItem("Tools/Enemy/Mesh Cut Validation/Normal Cut Optimization Comparison")]
     private static void ValidateNormalOptimizations()
     {
+        ValidateSharedComponentOutput();
         ValidateSyntheticOptimizations();
         var scene = EditorSceneManager.NewPreviewScene();
         var bake = new Mesh();
@@ -176,6 +177,66 @@ internal static class MeshCutValidation
         {
             Object.DestroyImmediate(bake);
             EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+
+    private static void ValidateSharedComponentOutput()
+    {
+        var splitter = new MeshConnectedComponentSplitter();
+        var split = typeof(MeshConnectedComponentSplitter).GetMethod(
+            "TrySplitTrustedWorkingData", BindingFlags.Instance | BindingFlags.NonPublic);
+        var pieces = new List<Mesh>(8);
+        try
+        {
+            foreach (var (positiveCount, negativeCount) in new[] { (3, 2), (2, 3), (2, 2), (1, 1) })
+            {
+                AppendSide("Positive", positiveCount);
+                Mesh[] positive = pieces.ToArray();
+                AppendSide("Negative", negativeCount);
+
+                if (pieces.Count != positiveCount + negativeCount || pieces.Capacity != 8 ||
+                    !pieces.Take(positiveCount).SequenceEqual(positive) ||
+                    pieces.Skip(positiveCount).Any(piece => !piece.name.StartsWith("Negative_", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"Shared component output changed for {positiveCount}+{negativeCount}.");
+
+                foreach (Mesh piece in pieces)
+                    Object.DestroyImmediate(piece);
+                pieces.Clear();
+            }
+        }
+        finally
+        {
+            foreach (Mesh piece in pieces)
+                Object.DestroyImmediate(piece);
+        }
+
+        void AppendSide(string name, int count)
+        {
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var indices = new List<int>();
+            for (int i = 0; i < count; i++)
+            {
+                var origin = Vector3.right * (i * 3);
+                vertices.Add(origin);
+                vertices.Add(origin + Vector3.right);
+                vertices.Add(origin + Vector3.up);
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    indices.Add(indices.Count);
+                    normals.Add(Vector3.forward);
+                    uv.Add(Vector2.zero);
+                }
+            }
+
+            var arguments = new object[]
+            {
+                vertices, normals, uv, new List<Vector4>(), false, new List<List<int>> { indices }, indices,
+                count, new Bounds(Vector3.zero, Vector3.one * 20), name, pieces, null, null
+            };
+            if (!(bool)split.Invoke(splitter, arguments))
+                throw new InvalidOperationException($"{name}: {arguments[11]}");
         }
     }
 
@@ -372,18 +433,25 @@ internal static class MeshCutValidation
 
     private static bool RunPlane(MeshPlaneSplitter splitter, Mesh mesh, float height, string label)
     {
+        var pieces = new List<Mesh>();
         var arguments = new object[]
         {
             mesh, new Plane(Vector3.up, -height), 1f, null, null, null, null, null,
-            "Validation_Positive", "Validation_Negative", null, false, false, null, null,
+            "Validation_Positive", "Validation_Negative", null, false, false, pieces, null,
             null, default((int[], int, bool[])), true, null, null
         };
-        bool success = (bool)Split.Invoke(splitter, arguments);
-        var pieces = (List<Mesh>)arguments[13];
-        Debug.Log(FormattableString.Invariant(
-            $"[MeshCutValidation] Case={label}, PlaneDistance={-height:R}, Success={success}, Pieces={pieces.Count}, Failure={arguments[14]}"));
-        foreach (var piece in pieces) Object.DestroyImmediate(piece);
-        return success;
+        try
+        {
+            bool success = (bool)Split.Invoke(splitter, arguments);
+            Debug.Log(FormattableString.Invariant(
+                $"[MeshCutValidation] Case={label}, PlaneDistance={-height:R}, Success={success}, Pieces={pieces.Count}, Failure={arguments[14]}"));
+            return success;
+        }
+        finally
+        {
+            foreach (Mesh piece in pieces)
+                Object.DestroyImmediate(piece);
+        }
     }
 }
 #endif

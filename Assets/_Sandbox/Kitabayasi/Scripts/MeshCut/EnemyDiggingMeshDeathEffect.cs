@@ -372,40 +372,78 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     /// このEnemyについて、分割Piece生成と元Rendererの非表示まで完了しているかを示す。
     /// </summary>
     public bool HasCompletedSplit { get; private set; }
+    private bool isCreatingPieces;
+    internal bool IsSplitInProgressOrComplete => isCreatingPieces || HasCompletedSplit;
 
     /// <summary>
     /// 保存済みMeshを破片に設定し、元Rendererから表示を切り替える。
     /// </summary>
     public bool TryCreatePieces()
     {
-        if (HasCompletedSplit)
+        if (IsSplitInProgressOrComplete)
         {
             return false;
         }
 
-        if (!TryValidateBakedPieces(out Renderer sourceRenderer, out Material[] sourceMaterials,
-                out Renderer secondaryRenderer, out Material[] secondaryMaterials, out string reason))
+        Renderer sourceRenderer = null;
+        Renderer secondaryRenderer = null;
+        bool hasStartedHidingSources = false;
+        bool sourceWasEnabled = false;
+        bool secondaryWasEnabled = false;
+        isCreatingPieces = true;
+        try
         {
-            LogFailure(reason);
-            return false;
-        }
+            if (!TryValidateBakedPieces(out sourceRenderer, out Material[] sourceMaterials,
+                    out secondaryRenderer, out Material[] secondaryMaterials, out string reason))
+            {
+                LogFailure(reason);
+                return false;
+            }
 
-        if (!TryCreatePieceObjects(sourceRenderer, sourceMaterials, secondaryRenderer, secondaryMaterials, out reason))
-        {
-            LogFailure(reason);
-            return false;
-        }
+            CreatePieceObjects(sourceRenderer, sourceMaterials, secondaryRenderer, secondaryMaterials);
 
-        sourceRenderer.enabled = false;
-        if (secondaryRenderer != null)
-        {
-            secondaryRenderer.enabled = false;
-        }
-        HasCompletedSplit = true;
+            sourceWasEnabled = sourceRenderer.enabled;
+            secondaryWasEnabled = secondaryRenderer != null && secondaryRenderer.enabled;
+            hasStartedHidingSources = true;
+            sourceRenderer.enabled = false;
+            if (secondaryRenderer != null)
+                secondaryRenderer.enabled = false;
+
+            HasCompletedSplit = true;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        Debug.Log($"[EnemyDiggingBakedPieces] '{name}' (InstanceID {GetInstanceID()}) が保存済みMeshを{bakedPieceMeshes.Length}個使用しました。", this);
+            Debug.Log($"[EnemyDiggingBakedPieces] '{name}' (InstanceID {GetInstanceID()}) が保存済みMeshを{bakedPieceMeshes.Length}個使用しました。", this);
 #endif
-        return true;
+            return true;
+        }
+        catch (System.Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception, this);
+            return HasCompletedSplit;
+        }
+        finally
+        {
+            try
+            {
+                if (!HasCompletedSplit)
+                {
+                    try
+                    {
+                        CleanupFailedPieceCreation();
+                    }
+                    finally
+                    {
+                        if (hasStartedHidingSources && sourceRenderer != null)
+                            sourceRenderer.enabled = sourceWasEnabled;
+                        if (hasStartedHidingSources && secondaryRenderer != null)
+                            secondaryRenderer.enabled = secondaryWasEnabled;
+                    }
+                }
+            }
+            finally
+            {
+                isCreatingPieces = false;
+            }
+        }
     }
 
     /// <summary>
@@ -643,41 +681,29 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private static bool IsFiniteVector(Vector3 value) =>
         float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
-    private bool TryCreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials,
-        Renderer secondaryRenderer, Material[] secondaryMaterials, out string reason)
+    private void CreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials,
+        Renderer secondaryRenderer, Material[] secondaryMaterials)
     {
         pieceMaterialsBySubMeshCount.Clear();
         playerReference.TryGetPlayerTransform(out Transform playerRoot);
 
-        try
+        bool applyCutBoundary = bakedCutBoundaryTexture != null &&
+            cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId);
+        for (int index = 0; index < TotalPieceCount; index++)
         {
-            bool applyCutBoundary = bakedCutBoundaryTexture != null &&
-                cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId);
-            for (int index = 0; index < TotalPieceCount; index++)
+            Mesh mesh = bakedPieceMeshes[index];
+            bool isSecondary = index >= PrimaryPieceCount;
+            if (isSecondary && index == PrimaryPieceCount)
             {
-                Mesh mesh = bakedPieceMeshes[index];
-                bool isSecondary = index >= PrimaryPieceCount;
-                if (isSecondary && index == PrimaryPieceCount)
-                {
-                    pieceMaterialsBySubMeshCount.Clear();
-                }
-                Material[] originalMaterials = isSecondary ? secondaryMaterials : sourceMaterials;
-                Material[] materials = BuildPieceMaterials(originalMaterials, mesh.subMeshCount);
-                EnemyCutPieceShell piece = GetOrCreatePieceObject(index);
-                pieceObjects.Add(piece.Object);
-                ConfigurePieceObject(piece, index, mesh, materials, originalMaterials.Length, applyCutBoundary,
-                    isSecondary ? secondaryRenderer : sourceRenderer, playerRoot);
+                pieceMaterialsBySubMeshCount.Clear();
             }
+            Material[] originalMaterials = isSecondary ? secondaryMaterials : sourceMaterials;
+            Material[] materials = BuildPieceMaterials(originalMaterials, mesh.subMeshCount);
+            EnemyCutPieceShell piece = GetOrCreatePieceObject(index);
+            pieceObjects.Add(piece.Object);
+            ConfigurePieceObject(piece, index, mesh, materials, originalMaterials.Length, applyCutBoundary,
+                isSecondary ? secondaryRenderer : sourceRenderer, playerRoot);
         }
-        catch (System.Exception exception)
-        {
-            CleanupFailedPieceCreation();
-            reason = $"破片の設定中に例外が発生しました。{exception.GetType().Name}: {exception.Message}";
-            return false;
-        }
-
-        reason = null;
-        return true;
     }
 
     /// <summary>
@@ -760,31 +786,23 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private EnemyCutPieceShell CreatePieceShell(
         string objectName)
     {
-        var pieceObject =
-            new GameObject(
-                objectName);
-
-        pieceObject.SetActive(
-            false);
-
-        pieceObject.transform.SetParent(
-            transform,
-            false);
-
-        MeshFilter meshFilter =
-            pieceObject.AddComponent<MeshFilter>();
-
-        meshFilter.sharedMesh =
-            null;
-
-        MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
-        CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>();
-        Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
-        // 事前生成殻の段階でPlayer接触Triggerも準備する。
-        EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
-
-        return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer, capsuleCollider, rigidbody, pushReaction);
-
+        var pieceObject = new GameObject(objectName);
+        try
+        {
+            pieceObject.SetActive(false);
+            pieceObject.transform.SetParent(transform, false);
+            MeshFilter meshFilter = pieceObject.AddComponent<MeshFilter>();
+            MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
+            CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>();
+            Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
+            EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
+            return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer, capsuleCollider, rigidbody, pushReaction);
+        }
+        catch
+        {
+            DestroyRuntimeObject(pieceObject);
+            throw;
+        }
     }
 
     /// <summary>
@@ -814,6 +832,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
             Transform sourceParent =
                 sourceTransform.parent;
+            if (sourceParent == null || (sourceParent != transform && !sourceParent.IsChildOf(transform)))
+                sourceParent = transform;
 
             // 頂点にはベイク時のスケールが含まれる。配置時はインスタンスとの差分だけを反映する。
             pieceTransform.SetParent(
@@ -1067,22 +1087,22 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
 
                 MeshFilter meshFilter = piece.MeshFilter != null
                     ? piece.MeshFilter : pieceObject.GetComponent<MeshFilter>();
-
-                if (meshFilter != null)
+                MeshRenderer meshRenderer = piece.MeshRenderer != null
+                    ? piece.MeshRenderer : pieceObject.GetComponent<MeshRenderer>();
+                if (meshRenderer != null)
                 {
-                    if (bakedCutBoundaryTexture != null && meshFilter.sharedMesh != null)
+                    if (bakedCutBoundaryTexture != null)
                     {
-                        MeshRenderer meshRenderer = piece.MeshRenderer != null
-                            ? piece.MeshRenderer : pieceObject.GetComponent<MeshRenderer>();
-                        if (meshRenderer != null)
-                        {
-                            for (int slot = 0; slot < meshFilter.sharedMesh.subMeshCount; slot++)
-                                meshRenderer.SetPropertyBlock(null, slot);
-                        }
+                        int materialCount = meshRenderer.sharedMaterials.Length;
+                        for (int slot = 0; slot < materialCount; slot++)
+                            meshRenderer.SetPropertyBlock(null, slot);
                     }
-                    meshFilter.sharedMesh =
-                        null;
+                    meshRenderer.sharedMaterials = System.Array.Empty<Material>();
                 }
+                if (meshFilter != null)
+                    meshFilter.sharedMesh = null;
+                if (piece.CapsuleCollider != null)
+                    piece.CapsuleCollider.enabled = false;
 
                 pieceObject.transform.SetParent(
                     transform,
@@ -1099,6 +1119,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         }
 
         pieceObjects.Clear();
+        pieceMaterialsBySubMeshCount.Clear();
     }
 
 #if UNITY_EDITOR

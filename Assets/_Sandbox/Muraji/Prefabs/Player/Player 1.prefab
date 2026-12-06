@@ -715,9 +715,9 @@ CapsuleCollider:
   m_Enabled: 1
   serializedVersion: 2
   m_Radius: 0.0030478002
-  m_Height: 0.024759492
+  m_Height: 0.024396297
   m_Direction: 1
-  m_Center: {x: -0.00038057013, y: 0.0021032903, z: 1.344042e-13}
+  m_Center: {x: -0.00038057013, y: 0.002284888, z: 1.344042e-13}
 --- !u!1 &5029978692411423022
 GameObject:
   m_ObjectHideFlags: 0

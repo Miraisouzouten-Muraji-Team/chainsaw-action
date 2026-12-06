@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Animator))]
@@ -45,6 +46,9 @@ public class PlayerAnimator : MonoBehaviour
         fallAirborne = !grounded;
 
         SynchronizeAnimatorWeakAttackExit();
+        if (IsDiggingSwingPlaying && diggingController != null && Time.frameCount != diggingStartFrame)
+            diggingController.TryHoldDiggingFromPlayback();
+        ApplyPendingDiggingHoldPose();
         UpdateDiggingAnimation();
 
         if (attackActive || IsDiggingAnimationActive || isHurtAnimationActive || requestedActionStateHash != 0 ||
@@ -300,6 +304,12 @@ public class PlayerAnimator : MonoBehaviour
     private int diggingStartFrame;
     private bool blendingFromAttackToDigging;
     private bool terrainDiggingSwingStarted;
+    private SensorChainsawDigging diggingController;
+    private float? pendingDiggingHoldTime;
+    private readonly List<AnimatorClipInfo> diggingClips = new();
+    private AnimationClip cachedDiggingHoldClip;
+    private string cachedDiggingHoldEvent;
+    private float? cachedDiggingHoldTime;
 
     // 終了モーション中もtrue。
     // 実際に食い込んでいるかどうかとは別の、演出用の状態。
@@ -508,6 +518,7 @@ public class PlayerAnimator : MonoBehaviour
         // Endingにしないことで、再生終了を理由にIdleへ戻さない。
         // Startingにもしないため、停止用Animation Eventで再停止しない。
         diggingAnimationPhase = DiggingAnimationPhase.Playing;
+        pendingDiggingHoldTime = null;
 
         animator.SetFloat(DIGGING_PLAYBACK_SPEED, 1f);
     }
@@ -521,6 +532,7 @@ public class PlayerAnimator : MonoBehaviour
         }
 
         diggingAnimationPhase = DiggingAnimationPhase.Ending;
+        pendingDiggingHoldTime = null;
 
         // Playし直さず、現在位置から続きを再生する。
         animator.SetFloat(DIGGING_PLAYBACK_SPEED, 1f);
@@ -532,6 +544,7 @@ public class PlayerAnimator : MonoBehaviour
     {
         ClearRequestedActionTransition();
         diggingAnimationPhase = DiggingAnimationPhase.None;
+        pendingDiggingHoldTime = null;
         blendingFromAttackToDigging = false;
 
         if (animator != null)
@@ -668,6 +681,7 @@ public class PlayerAnimator : MonoBehaviour
     {
         animator = GetComponent<Animator>();
         playerSound = GetComponent<PlayerSoundPlayer>();
+        diggingController = GetComponent<SensorChainsawDigging>();
     }
 
     public void SetSpeed(float speed)
@@ -826,16 +840,87 @@ public class PlayerAnimator : MonoBehaviour
     // ブレンドで残っている別ステートのイベントを除外し、今回の食い込み姿勢だけを固定する。
     public bool TryHoldDiggingAnimationAtEvent(AnimationEvent animationEvent)
     {
-        if (!IsDiggingAnimationActive || diggingAnimationPhase == DiggingAnimationPhase.Ending ||
-            !IsActionAnimationEvent(animationEvent, diggingStateHash))
-        {
+        if (!IsDiggingSwingPlaying || !IsActionAnimationEvent(animationEvent, diggingStateHash))
             return false;
+
+        AnimationClip clip = animationEvent != null ? animationEvent.animatorClipInfo.clip : null;
+        float? time = clip != null && clip.length > 0f
+            ? Mathf.Clamp01(animationEvent.time / clip.length) : null;
+        QueueDiggingHoldPose(time);
+        return true;
+    }
+
+    // 通知を拾えなかったときも、現在またはブレンド先のクリップが停止時刻を通過していれば固定する。
+    internal bool TryHoldDiggingAnimationFromPlayback(string eventName, string legacyEventName = null)
+    {
+        if (!IsDiggingSwingPlaying || !TryGetActionState(diggingStateHash, out AnimatorStateInfo state))
+            return false;
+
+        diggingClips.Clear();
+        if (animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).fullPathHash == diggingStateHash)
+            animator.GetNextAnimatorClipInfo(0, diggingClips);
+        else
+            animator.GetCurrentAnimatorClipInfo(0, diggingClips);
+
+        AnimationClip clip = null;
+        float weight = -1f;
+        foreach (AnimatorClipInfo info in diggingClips)
+        {
+            if (info.clip == null || info.weight <= weight) continue;
+            clip = info.clip;
+            weight = info.weight;
+        }
+        if (clip == null || clip.length <= 0f) return false;
+
+        if (cachedDiggingHoldClip != clip || cachedDiggingHoldEvent != eventName)
+        {
+            cachedDiggingHoldClip = clip;
+            cachedDiggingHoldEvent = eventName;
+            cachedDiggingHoldTime = null;
+            foreach (AnimationEvent marker in clip.events)
+            {
+                if (marker.functionName != eventName && marker.functionName != legacyEventName) continue;
+                float normalizedTime = Mathf.Clamp01(marker.time / clip.length);
+                if (!cachedDiggingHoldTime.HasValue || normalizedTime < cachedDiggingHoldTime.Value)
+                    cachedDiggingHoldTime = normalizedTime;
+            }
         }
 
-        HoldDiggingAnimationImmediately();
-        // 床・壁・天井への食い込みでは、姿勢を止める既存イベントと同時に単発SEも鳴らす。
-        playerSound?.PlayTerrainTipContact();
+        if (!cachedDiggingHoldTime.HasValue || state.normalizedTime < cachedDiggingHoldTime.Value)
+            return false;
+
+        QueueDiggingHoldPose(cachedDiggingHoldTime);
         return true;
+    }
+
+    private void QueueDiggingHoldPose(float? normalizedTime)
+    {
+        pendingDiggingHoldTime = normalizedTime;
+        HoldDiggingAnimationImmediately();
+        playerSound?.PlayTerrainTipContact();
+    }
+
+    // 動作評価中のイベントからAnimator.Updateを入れ子で呼ばず、描画前にイベント時刻をサンプリングする。
+    private void ApplyPendingDiggingHoldPose()
+    {
+        if (!pendingDiggingHoldTime.HasValue || !IsDiggingPoseHeld) return;
+
+        float normalizedTime = pendingDiggingHoldTime.Value;
+        pendingDiggingHoldTime = null;
+        ClearRequestedActionTransition();
+        blendingFromAttackToDigging = false;
+
+        bool fireEvents = animator.fireEvents;
+        animator.fireEvents = false;
+        try
+        {
+            animator.Play(diggingStateHash, 0, normalizedTime);
+            animator.Update(0f);
+        }
+        finally
+        {
+            animator.fireEvents = fireEvents;
+        }
     }
 
     // 既存の呼び出しでは、地上用の攻撃ステートを再生する。

@@ -116,7 +116,7 @@ public sealed class PlayerRespawn : MonoBehaviour
     private Quaternion initialPlayerLocalRotation;
     private bool initialFaceRight;
     private bool respawnFaceRight;
-    private bool reapplyFacingAfterAnimation;
+    private bool completeAfterAnimation;
 
     private RespawnPhase phase;
     private float phaseElapsed;
@@ -262,7 +262,6 @@ public sealed class PlayerRespawn : MonoBehaviour
             return;
         }
 
-        playerController.ClearRespawnInput();
         phaseElapsed += Time.unscaledDeltaTime;
 
         switch (phase)
@@ -299,19 +298,26 @@ public sealed class PlayerRespawn : MonoBehaviour
 
                 if (phaseElapsed >= waitSeconds)
                 {
-                    CompleteRespawn();
+                    animator.Play(Animator.StringToHash(idleState), 0, 0f);
+                    completeAfterAnimation = true;
+                    // 操作再開するフレームの押下を、Controllerの次のUpdateまで保持する。
+                    return;
                 }
                 break;
         }
+
+        playerController.ClearRespawnInput();
     }
 
-    // 復活モーションと待機への切り替えが回転を上書きしても、描画前に復活する向きへそろえる。
+    // 待機姿勢の評価と向きの補正が済んでから、プレイヤーの操作を再開する。
     private void LateUpdate()
     {
-        if (!initialized || (phase != RespawnPhase.RespawnMotion && !reapplyFacingAfterAnimation))
+        if (!initialized || phase != RespawnPhase.RespawnMotion)
             return;
+
         ApplyRespawnFacing();
-        reapplyFacingAfterAnimation = false;
+        if (completeAfterAnimation)
+            CompleteRespawn();
     }
 
     // 本体の初期回転を戻してから、見た目・内部の左右向き・食い込みセンサー・物理姿勢をそろえる。
@@ -570,19 +576,18 @@ public sealed class PlayerRespawn : MonoBehaviour
         savedDiggingEnabled = chainsawDigging.enabled;
         savedUseGravity = playerBody.useGravity;
 
+        // OnDisableで硬直・食い込み・落下などによる一時的な固定を解除する。
+        playerController.PrepareForRespawn();
+        chainsawDigging.enabled = false;
+        playerAnimator.enabled = false;
+
+        // 一時停止を解除してから、操作再開時に戻す物理とAnimatorの設定を保存する。
+        savedConstraints = playerBody.constraints;
         savedAnimatorUpdateMode = animator.updateMode;
         savedAnimatorCullingMode = animator.cullingMode;
         savedApplyRootMotion = animator.applyRootMotion;
         savedAnimatorSpeed = animator.speed;
 
-        // 強衝突中のFreezeAllはControllerのOnDisableで解除される。
-        // 本来の制約は、その解除後に保存する。
-        playerController.PrepareForRespawn();
-        savedConstraints = playerBody.constraints;
-
-        // OnDisableで回避時間やアニメーションの管理状態も解除する。
-        chainsawDigging.enabled = false;
-        playerAnimator.enabled = false;
         // 食い込み解除側の減速処理が終わってから、死亡時のアクセル値を初期値へ戻す。
         chainsawAccelerator.ResetForRespawn();
 
@@ -652,9 +657,6 @@ public sealed class PlayerRespawn : MonoBehaviour
         fadeGroup.alpha = 0f;
         fadeGroup.blocksRaycasts = false;
 
-        animator.Play(Animator.StringToHash(idleState), 0, 0f);
-        playerController.ClearRespawnInput();
-
         // 演出が終わるまではHPを0のまま保ち、既存の死亡ガードを利用する。
         playerHealth.RestoreFullHealth();
 
@@ -663,9 +665,6 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         RestorePlayerSettings();
         ChangePhase(RespawnPhase.None);
-        // 待機アニメーションが評価された後にも、一度だけ正しい向きを反映する。
-        reapplyFacingAfterAnimation = true;
-
         respawnCompleted.Invoke();
     }
 
@@ -707,7 +706,6 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         if (playerController != null)
         {
-            playerController.ClearRespawnInput();
             playerController.enabled = savedControllerEnabled;
         }
     }
@@ -717,6 +715,7 @@ public sealed class PlayerRespawn : MonoBehaviour
     {
         phase = nextPhase;
         phaseElapsed = 0f;
+        completeAfterAnimation = false;
     }
 
     // 指定したAnimatorステートが基本レイヤーに存在するか確認する。
@@ -742,12 +741,13 @@ public sealed class PlayerRespawn : MonoBehaviour
     // 途中終了時に物理固定や黒画面を残さない。
     private void OnDisable()
     {
-        reapplyFacingAfterAnimation = false;
         if (playerHealth != null)
         {
             playerHealth.Died -= HandleDeath;
         }
 
+        if (stateSaved && playerController != null)
+            playerController.ClearRespawnInput();
         RestorePlayerSettings();
         ChangePhase(RespawnPhase.None);
 

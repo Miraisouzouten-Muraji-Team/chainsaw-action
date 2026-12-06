@@ -18,7 +18,7 @@ MonoBehaviour:
   outlinePixels: 2
   opacityThreshold: 0.1
   maxEffectViewportSpan: 0.5
-  delayFrames: 3
+  delayFrames: 0
   sequence:
   - kind: 2
     additionalEffects: 0

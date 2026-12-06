@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
@@ -132,8 +132,37 @@ public sealed partial class ChainsawMeshCutProcessor
         bool useCapFastPath = true,
         List<Vector4> cutEmissionData = null)
     {
-        {
+        // 公開APIの結果は呼び出し側が保持できるよう、成功・失敗ともに専有Listを返す。
         pieceMeshes = new List<Mesh>();
+        return TryCutInto(sourceMesh, useSharedMeshConnectivityCache, keepCutSidesAsSinglePieces,
+            localTipPositions, localRootPositions, cutDirectionSampleCount, sourceToCutRangeSpace,
+            cutRangeAxis, cutRangeMinimumNormalized, cutRangeMaximumNormalized, cutSurfaceUvScale,
+            pieceMeshes, out failureReason, useTriangleBvh, skinnedSharedMesh, skinnedConnectivityAsset,
+            useCapFastPath, cutEmissionData);
+    }
+
+    // 呼び出し側の空のListを使用する。失敗した候補のMeshはSplitterが破棄してから次へ進む。
+    internal bool TryCutInto(
+        Mesh sourceMesh,
+        bool useSharedMeshConnectivityCache,
+        bool keepCutSidesAsSinglePieces,
+        IReadOnlyList<Vector3> localTipPositions,
+        IReadOnlyList<Vector3> localRootPositions,
+        int cutDirectionSampleCount,
+        Matrix4x4 sourceToCutRangeSpace,
+        MeshCutRangeAxis cutRangeAxis,
+        float cutRangeMinimumNormalized,
+        float cutRangeMaximumNormalized,
+        float cutSurfaceUvScale,
+        List<Mesh> pieceMeshes,
+        out string failureReason,
+        bool useTriangleBvh,
+        Mesh skinnedSharedMesh,
+        TextAsset skinnedConnectivityAsset,
+        bool useCapFastPath,
+        List<Vector4> cutEmissionData)
+    {
+        {
         failureReason = null;
         cutEmissionData?.Clear();
 
@@ -272,22 +301,8 @@ public sealed partial class ChainsawMeshCutProcessor
             }
             Func<int[][]> getSourceSurfaceComponents = GetSourceSurfaceComponents;
             MeshPlaneSplitter.NormalSplitSourceData normalSplitSourceData = null;
-            List<Mesh> splitPieces = null;
-            string ValidateCutBoundary(IReadOnlyList<Vector3> cutBoundaryPoints)
-            {
-                return TryValidateFinalCutBoundaryWithinRange(
-                        cutBoundaryPoints,
-                        sourceToCutRangeSpace,
-                        cutRangeAxis,
-                        cutRangeMinimum,
-                        cutRangeMaximum,
-                        cutRangeGeometryEpsilon,
-                        out string boundaryFailureReason)
-                    ? null
-                    : boundaryFailureReason;
-            }
-
-            Func<IReadOnlyList<Vector3>, string> validateCutBoundary = ValidateCutBoundary;
+            var cutBoundaryRange = new CutBoundaryRange(sourceToCutRangeSpace, cutRangeAxis,
+                cutRangeMinimum, cutRangeMaximum, cutRangeGeometryEpsilon);
             if (cutEmissionData != null)
                 cutEmissionSources = ListPool<CutSurfaceEmissionData.CapRegionSource>.Get();
 
@@ -311,10 +326,10 @@ public sealed partial class ChainsawMeshCutProcessor
                     sourceConnectivityVertexIds,
                     "EnemyCut_FirstPiece",
                     "EnemyCut_SecondPiece",
-                    validateCutBoundary,
+                    cutBoundaryRange,
                     hasPlaneTouchingEdges,
                     keepCutSidesAsSinglePieces,
-                    out splitPieces,
+                    pieceMeshes,
                     out string splitFailureReason,
                     getSourceSurfaceComponents,
                     referencedVertices == null ? default :
@@ -364,7 +379,6 @@ public sealed partial class ChainsawMeshCutProcessor
                     planeDistanceGeneration);
             }
 
-            pieceMeshes = splitPieces;
             if (cutEmissionSources != null)
                 CutSurfaceEmissionData.Build(cutEmissionSources, cutEmissionData);
             return true;
@@ -693,11 +707,14 @@ public sealed partial class ChainsawMeshCutProcessor
         string lastTrajectoryCandidateFailure = null;
         string lastTrajectorySplitFailure = null;
         int sampleCount = localTipPositions.Count;
+        var cutRangeMatrices = new CutRangeMatrices(sourceToCutRangeSpace);
 
         // Plane候補ごとにListを生成せず、軌跡候補とFallback候補で同じ領域を再利用する。
-        var intersectionPointBuffer =
-            new List<Vector3>(3);
-        var testedPlanes = new List<Plane>(sampleCount * 3 + 11);
+        using var intersectionPointsLease = EnemyCutListPool<Vector3>.Get(out var intersectionPointBuffer);
+        using var testedPlanesLease = EnemyCutListPool<Plane>.Get(out var testedPlanes);
+        int testedPlaneCapacity = sampleCount * 3 + 11;
+        if (testedPlanes.Capacity < testedPlaneCapacity)
+            testedPlanes.Capacity = testedPlaneCapacity;
 
         // 軌跡末尾の候補よりも1サンプル前の候補で分割に成功した計測結果を踏まえ、
         // 最初の2候補の評価順だけを入れ替える。末尾の候補も予備として残し、全候補を探索可能にする。
@@ -734,7 +751,7 @@ public sealed partial class ChainsawMeshCutProcessor
 
             if (!TryClampPlanePointToCutRange(
                     originalPlanePoint,
-                    sourceToCutRangeSpace,
+                    ref cutRangeMatrices,
                     cutRangeAxis,
                     cutRangeMinimum,
                     cutRangeMaximum,
@@ -762,7 +779,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     if (!TryCorrectPlaneToCutRange(
                             planeNormal,
                             originalPointInCutRangeSpace,
-                            sourceToCutRangeSpace,
+                            ref cutRangeMatrices,
                             cutRangeAxis,
                             cutRangeSpaceBounds,
                             cutRangeMinimum,
@@ -839,7 +856,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 activeBvhBounds,
                 localTipPositions,
                 localRootPositions,
-                sourceToCutRangeSpace,
+                ref cutRangeMatrices,
                 cutRangeAxis,
                 cutRangeSpaceBounds,
                 cutRangeMinimum,
@@ -1067,7 +1084,7 @@ public sealed partial class ChainsawMeshCutProcessor
     }
     private static bool TryClampPlanePointToCutRange(
         Vector3 originalPlanePoint,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         float cutRangeMinimum,
         float cutRangeMaximum,
@@ -1076,7 +1093,7 @@ public sealed partial class ChainsawMeshCutProcessor
         out string failureReason)
     {
         originalPlanePointInCutRangeSpace =
-            sourceToCutRangeSpace.MultiplyPoint3x4(
+            cutRangeMatrices.SourceToRange.MultiplyPoint3x4(
                 originalPlanePoint);
 
         Vector3 correctedPlanePointInCutRangeSpace =
@@ -1104,11 +1121,8 @@ public sealed partial class ChainsawMeshCutProcessor
                 cutRangeMinimum,
                 cutRangeMaximum));
 
-        Matrix4x4 cutRangeSpaceToSource =
-            sourceToCutRangeSpace.inverse;
-
         correctedPlanePoint =
-            cutRangeSpaceToSource.MultiplyPoint3x4(
+            cutRangeMatrices.RangeToSource.MultiplyPoint3x4(
                 correctedPlanePointInCutRangeSpace);
 
         if (!IsFinite(
@@ -1131,7 +1145,7 @@ public sealed partial class ChainsawMeshCutProcessor
     private static bool TryCorrectPlaneToCutRange(
         Vector3 sourcePlaneNormal,
         Vector3 planePointInCutRangeSpace,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         Bounds cutRangeSpaceBounds,
         float cutRangeMinimum,
@@ -1141,9 +1155,8 @@ public sealed partial class ChainsawMeshCutProcessor
     {
         correctedPlane = default;
 
-        Matrix4x4 cutRangeSpaceToSource = sourceToCutRangeSpace.inverse;
         Vector3 normalInCutRangeSpace =
-            cutRangeSpaceToSource.transpose.MultiplyVector(sourcePlaneNormal);
+            cutRangeMatrices.RangeToSourceTranspose.MultiplyVector(sourcePlaneNormal);
 
         if (!IsFinite(normalInCutRangeSpace) ||
             normalInCutRangeSpace.sqrMagnitude <= MIN_DIRECTION_SQR_MAGNITUDE)
@@ -1213,10 +1226,10 @@ public sealed partial class ChainsawMeshCutProcessor
 
         Vector3 correctedPointInCutRangeSpace = boundsCenter;
         SetAxisValue(ref correctedPointInCutRangeSpace, cutRangeAxis, correctedAxisPosition);
-        Vector3 correctedPointInSourceSpace = cutRangeSpaceToSource.MultiplyPoint3x4(correctedPointInCutRangeSpace);
+        Vector3 correctedPointInSourceSpace = cutRangeMatrices.RangeToSource.MultiplyPoint3x4(correctedPointInCutRangeSpace);
 
         // 非一様Scale・反転を含む場合も、点は逆行列、法線は転置行列でSourceへ戻す。
-        Vector3 correctedNormalInSourceSpace = sourceToCutRangeSpace.transpose.MultiplyVector(
+        Vector3 correctedNormalInSourceSpace = cutRangeMatrices.SourceToRangeTranspose.MultiplyVector(
             correctedNormalInCutRangeSpace.normalized);
         if (!IsFinite(correctedPointInSourceSpace) ||
             !IsFinite(correctedNormalInSourceSpace) ||
@@ -1750,7 +1763,7 @@ public sealed partial class ChainsawMeshCutProcessor
         BvhBounds[] activeBvhBounds,
         IReadOnlyList<Vector3> localTipPositions,
         IReadOnlyList<Vector3> localRootPositions,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         Bounds cutRangeSpaceBounds,
         float cutRangeMinimum,
@@ -1762,16 +1775,16 @@ public sealed partial class ChainsawMeshCutProcessor
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
-        Matrix4x4 cutRangeSpaceToSource =
-            sourceToCutRangeSpace.inverse;
+        Matrix4x4 sourceToCutRangeSpace = cutRangeMatrices.SourceToRange;
 
         Vector3 cutRangeAxisNormal =
             GetAxisDirection(
                 cutRangeAxis);
 
-        var candidateAxisPositions =
-            new List<float>(
-                localTipPositions.Count + 1);
+        using var axisPositionsLease = EnemyCutListPool<float>.Get(out var candidateAxisPositions);
+        int axisPositionCapacity = localTipPositions.Count + 1;
+        if (candidateAxisPositions.Capacity < axisPositionCapacity)
+            candidateAxisPositions.Capacity = axisPositionCapacity;
 
         for (int sampleIndex = localTipPositions.Count - 1;
              sampleIndex >= 0;
@@ -1870,11 +1883,11 @@ public sealed partial class ChainsawMeshCutProcessor
             // TransformPlaneは非単位Scaleで法線と距離の縮尺がずれる場合がある。
             // Plane上の点と逆転置法線から再構成し、Source空間での切断位置を維持する。
             Vector3 planePointInSourceSpace =
-                cutRangeSpaceToSource.MultiplyPoint3x4(
+                cutRangeMatrices.RangeToSource.MultiplyPoint3x4(
                     planePointInCutRangeSpace);
 
             Vector3 planeNormalInSourceSpace =
-                sourceToCutRangeSpace.transpose.MultiplyVector(
+                cutRangeMatrices.SourceToRangeTranspose.MultiplyVector(
                     candidateNormalInRangeSpace);
 
             Plane planeInSourceSpace =
@@ -2213,103 +2226,140 @@ public sealed partial class ChainsawMeshCutProcessor
         }
     }
 
-    private static bool TryValidateFinalCutBoundaryWithinRange(
-        IReadOnlyList<Vector3> cutBoundaryPoints,
-        Matrix4x4 sourceToCutRangeSpace,
-        MeshCutRangeAxis cutRangeAxis,
-        float cutRangeMinimum,
-        float cutRangeMaximum,
-        float cutRangeGeometryEpsilon,
-        out string failureReason)
+    // 候補が共有するのは同じ要求の行列だけ。実際に使う変換を初回に求める。
+    private struct CutRangeMatrices
     {
-        float boundaryMinimum =
-            float.PositiveInfinity;
+        internal readonly Matrix4x4 SourceToRange;
+        private Matrix4x4? rangeToSource;
+        private Matrix4x4? rangeToSourceTranspose;
+        private Matrix4x4? sourceToRangeTranspose;
 
-        float boundaryMaximum =
-            float.NegativeInfinity;
-
-        // Cap修復経路は線分の端点ペアではなく、グラフの頂点集合を渡すことがある。
-        // 有効範囲の判定に必要なのは各点の座標であり、点数の偶奇は条件ではない。
-        if (cutBoundaryPoints == null || cutBoundaryPoints.Count == 0)
+        internal CutRangeMatrices(Matrix4x4 sourceToRange)
         {
-            failureReason =
-                "最終切断境界点が取得できませんでした。";
-            return false;
+            SourceToRange = sourceToRange;
+            rangeToSource = null;
+            rangeToSourceTranspose = null;
+            sourceToRangeTranspose = null;
         }
 
-        for (int pointIndex = 0;
-             pointIndex < cutBoundaryPoints.Count;
-             pointIndex++)
+        internal Matrix4x4 RangeToSource
         {
-            if (!TryExpandCutBoundaryAxisRange(
-                    cutBoundaryPoints[pointIndex],
-                    sourceToCutRangeSpace,
-                    cutRangeAxis,
-                    ref boundaryMinimum,
-                    ref boundaryMaximum))
+            get
             {
-                failureReason =
-                    "最終CutSegmentをCut Range空間へ変換できませんでした。";
-                return false;
+                rangeToSource ??= SourceToRange.inverse;
+                return rangeToSource.Value;
             }
         }
 
-        float allowedMinimum =
-            cutRangeMinimum -
-            cutRangeGeometryEpsilon;
-
-        float allowedMaximum =
-            cutRangeMaximum +
-            cutRangeGeometryEpsilon;
-
-        if (boundaryMinimum < allowedMinimum ||
-            boundaryMaximum > allowedMaximum)
+        internal Matrix4x4 RangeToSourceTranspose
         {
-            failureReason =
-                "最終切断境界がCut Range外まで到達したため、Mesh生成を中止しました。" +
-                $" Boundary=[{boundaryMinimum:F6}, {boundaryMaximum:F6}]," +
-                $" Allowed=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}]," +
-                $" Axis={cutRangeAxis}";
-            return false;
+            get
+            {
+                rangeToSourceTranspose ??= RangeToSource.transpose;
+                return rangeToSourceTranspose.Value;
+            }
         }
 
-        failureReason = null;
-        return true;
-
+        internal Matrix4x4 SourceToRangeTranspose
+        {
+            get
+            {
+                sourceToRangeTranspose ??= SourceToRange.transpose;
+                return sourceToRangeTranspose.Value;
+            }
+        }
     }
 
-    private static bool TryExpandCutBoundaryAxisRange(
-        Vector3 sourceSpacePoint,
-        Matrix4x4 sourceToCutRangeSpace,
-        MeshCutRangeAxis cutRangeAxis,
-        ref float boundaryMinimum,
-        ref float boundaryMaximum)
+    internal readonly struct CutBoundaryRange
     {
-        Vector3 pointInCutRangeSpace =
-            sourceToCutRangeSpace.MultiplyPoint3x4(
-                sourceSpacePoint);
+        private const string MissingBoundary = "最終切断境界点が取得できませんでした。";
+        private const string InvalidPosition = "最終CutSegmentをCut Range空間へ変換できませんでした。";
 
-        if (!IsFinite(pointInCutRangeSpace))
+        private readonly Matrix4x4 sourceToRange;
+        private readonly MeshCutRangeAxis axis;
+        private readonly float minimum;
+        private readonly float maximum;
+        private readonly float epsilon;
+
+        internal CutBoundaryRange(Matrix4x4 sourceToRange, MeshCutRangeAxis axis,
+            float minimum, float maximum, float epsilon)
         {
-            return false;
+            this.sourceToRange = sourceToRange;
+            this.axis = axis;
+            this.minimum = minimum;
+            this.maximum = maximum;
+            this.epsilon = epsilon;
         }
 
-        float axisPosition =
-            GetAxisValue(
-                pointInCutRangeSpace,
-                cutRangeAxis);
+        internal string ValidateSegments(List<MeshPlaneSplitter.CutSegment> segments)
+        {
+            if (segments.Count == 0)
+                return MissingBoundary;
 
-        boundaryMinimum =
-            Mathf.Min(
-                boundaryMinimum,
-                axisPosition);
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            foreach (var segment in segments)
+            {
+                if (!TryExpand(segment.First, ref boundaryMinimum, ref boundaryMaximum) ||
+                    !TryExpand(segment.Second, ref boundaryMinimum, ref boundaryMaximum))
+                    return InvalidPosition;
+            }
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
 
-        boundaryMaximum =
-            Mathf.Max(
-                boundaryMaximum,
-                axisPosition);
+        internal string ValidateNodes(List<CutBoundaryPlanarGraph.Node> nodes)
+        {
+            if (nodes.Count == 0)
+                return MissingBoundary;
 
-        return true;
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            foreach (var node in nodes)
+            {
+                if (!TryExpand(node.Position, ref boundaryMinimum, ref boundaryMaximum))
+                    return InvalidPosition;
+            }
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
+
+        internal string ValidateRepairedEdges(Vector3 first, Vector3 sharedPoint, Vector3 last)
+        {
+            // 修復で入れ替わった2本の辺を、従来と同じ端点順で検証する。
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            if (!TryExpand(first, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(sharedPoint, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(sharedPoint, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(last, ref boundaryMinimum, ref boundaryMaximum))
+                return InvalidPosition;
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
+
+        private bool TryExpand(Vector3 point, ref float boundaryMinimum, ref float boundaryMaximum)
+        {
+            Vector3 pointInCutRangeSpace = sourceToRange.MultiplyPoint3x4(point);
+            if (!IsFinite(pointInCutRangeSpace))
+                return false;
+
+            float axisPosition = GetAxisValue(pointInCutRangeSpace, axis);
+            boundaryMinimum = Mathf.Min(boundaryMinimum, axisPosition);
+            boundaryMaximum = Mathf.Max(boundaryMaximum, axisPosition);
+            return true;
+        }
+
+        private string ValidateExtents(float boundaryMinimum, float boundaryMaximum)
+        {
+            float allowedMinimum = minimum - epsilon;
+            float allowedMaximum = maximum + epsilon;
+            if (boundaryMinimum < allowedMinimum || boundaryMaximum > allowedMaximum)
+            {
+                return "最終切断境界がCut Range外まで到達したため、Mesh生成を中止しました。" +
+                    $" Boundary=[{boundaryMinimum:F6}, {boundaryMaximum:F6}]," +
+                    $" Allowed=[{minimum:F6}, {maximum:F6}]," +
+                    $" Axis={axis}";
+            }
+            return null;
+        }
     }
 
     private static bool IsValidVertexIndex(
@@ -2327,6 +2377,23 @@ public sealed partial class ChainsawMeshCutProcessor
     {
         return (first - second).sqrMagnitude <=
                geometryEpsilon * geometryEpsilon;
+    }
+}
+
+// 切断の同期呼び出しごとに別のListを貸し出す。極端に大きい入力の容量はシーンをまたいで保持しない。
+internal static class EnemyCutListPool<T>
+{
+    private const int MaximumRetainedCapacity = 1024;
+    private static readonly ObjectPool<List<T>> pool =
+        new ObjectPool<List<T>>(() => new List<T>(), actionOnRelease: Release, maxSize: 8);
+
+    internal static PooledObject<List<T>> Get(out List<T> list) => pool.Get(out list);
+
+    private static void Release(List<T> list)
+    {
+        list.Clear();
+        if (list.Capacity > MaximumRetainedCapacity)
+            list.Capacity = 0;
     }
 }
 

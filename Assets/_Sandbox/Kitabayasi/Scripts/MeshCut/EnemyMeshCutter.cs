@@ -197,13 +197,14 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     // 死亡フレームでGameObject生成とAddComponentを行わないための事前生成殻。
     // Mesh依存のTransform・Renderer・Collider・Rigidbody設定は死亡時まで確定しない。
-    private readonly List<GameObject> preGeneratedPieceObjects =
-        new List<GameObject>();
+    private readonly List<EnemyCutPieceShell> preGeneratedPieceObjects =
+        new List<EnemyCutPieceShell>();
 
     private readonly EnemyPlayerReference playerReference =
         new EnemyPlayerReference();
 
     private bool hasCompletedCut;
+    private bool sourcePreparationDeferred;
 
     /// <summary>
     /// 通常Mesh分割の診断ログを出力するかを、死亡Strategyにも共有する。
@@ -236,6 +237,15 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     private void OnEnable()
     {
+        // 死亡方式はシリアライズ済みの設定から読み取り、StateMachineのAwake順序に依存しない。
+        sourcePreparationDeferred = TryGetComponent(out EnemyStateMachine stateMachine) &&
+            stateMachine.UsesExistingModelsForNormalDeath;
+        if (!sourcePreparationDeferred)
+            PrepareCutSource();
+    }
+
+    private void PrepareCutSource()
+    {
         Mesh sharedMesh = targetSkinnedMeshRenderer != null
             ? targetSkinnedMeshRenderer.sharedMesh
             : targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
@@ -266,6 +276,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// </param>
     public bool TryCut(ChainsawAttackTrajectory trajectory, bool forceSinglePiecePerSide)
     {
+        return TryCutSamples(trajectory?.Samples, forceSinglePiecePerSide);
+    }
+
+    // 死亡処理が所有するWorld軌跡を同期処理中だけ読む。
+    internal bool TryCutSamples(IReadOnlyList<ChainsawBladeTrajectorySample> trajectory, bool forceSinglePiecePerSide)
+    {
         bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
         {
         if (hasCompletedCut)
@@ -286,6 +302,13 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
+        if (sourcePreparationDeferred)
+        {
+            PrepareCutSource();
+            sourcePreparationDeferred = false;
+        }
+
+        using var pieceMeshesLease = EnemyCutListPool<Mesh>.Get(out var finalPieceMeshes);
         if (!TryGetCutSource(
                 out Mesh sourceMesh,
                 out Renderer sourceRenderer,
@@ -299,26 +322,27 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
         List<Vector4> cutEmissionData = null;
         MaterialPropertyBlock cutProperties = null;
+        bool ownsFinalMeshes = true;
         try
         {
+            using var materialsLease = EnemyCutListPool<Material>.Get(out var pieceMaterials);
             if (!ValidateSourceMeshMaterialLayout(
                     sourceMesh,
                     sourceRenderer,
+                    pieceMaterials,
                     out failureReason))
             {
                 LogCutFailure(failureReason);
                 return false;
             }
 
-            List<Vector3> localTipPositions;
-            List<Vector3> localRootPositions;
-            {
+            using var tipPositionsLease = EnemyCutListPool<Vector3>.Get(out var localTipPositions);
+            using var rootPositionsLease = EnemyCutListPool<Vector3>.Get(out var localRootPositions);
             ConvertTrajectoryToSourceMeshLocalSpace(
                 trajectory,
                 sourceMeshLocalToWorldMatrix.inverse,
-                out localTipPositions,
-                out localRootPositions);
-            }
+                localTipPositions,
+                localRootPositions);
 
             Matrix4x4 sourceToCutRangeSpace =
                 transform.worldToLocalMatrix
@@ -330,7 +354,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             {
                 cutEmissionData = ListPool<Vector4>.Get();
             }
-            bool succeeded = cutProcessor.TryCut(
+            bool succeeded = cutProcessor.TryCutInto(
                 sourceMesh,
                 usePrebuiltConnectivity,
                 useSinglePiecePerSide,
@@ -342,7 +366,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutRangeMinimumNormalized,
                 cutRangeMaximumNormalized,
                 cutSurfaceUvScale,
-                out List<Mesh> finalPieceMeshes,
+                finalPieceMeshes,
                 out failureReason,
                 useTriangleBvh,
                 skinnedSharedMesh,
@@ -352,17 +376,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             if (!succeeded)
             {
-                DestroyRuntimeMeshes(finalPieceMeshes);
-
                 LogCutFailure(failureReason);
                 return false;
             }
 
-            if (finalPieceMeshes == null ||
-                finalPieceMeshes.Count < 2)
+            if (finalPieceMeshes.Count < 2)
             {
-                DestroyRuntimeMeshes(finalPieceMeshes);
-
                 failureReason =
                     "MeshPlaneSplitterの成功後に2個以上の切断Pieceを取得できませんでした。";
 
@@ -371,6 +390,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             }
 
             runtimePieceMeshes.AddRange(finalPieceMeshes);
+            ownsFinalMeshes = false;
 
             if (cutEmissionData != null && cutEmissionData.Count > 0)
             {
@@ -399,8 +419,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutEmissionData = null;
             }
 
-            Material[] pieceMaterials =
-                BuildPieceMaterials(sourceRenderer);
+            // 発光生成の例外ログは外部の購読処理を呼び得る。Rendererへ設定する直前に再取得する。
+            sourceRenderer.GetSharedMaterials(pieceMaterials);
+            pieceMaterials.Add(cutSurfaceMaterial);
 
             int pieceCount =
                 finalPieceMeshes.Count;
@@ -413,12 +434,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 Mesh pieceMesh =
                     finalPieceMeshes[pieceIndex];
 
-                GameObject pieceObject =
+                EnemyCutPieceShell piece =
                     GetOrCreatePieceObject(
                         pieceIndex);
 
                 ConfigurePieceObject(
-                    pieceObject,
+                    piece,
                     $"Piece_{pieceIndex:D2}",
                     pieceMesh,
                     pieceMaterials,
@@ -426,7 +447,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     cutProperties: cutProperties);
 
                 pieceObjects.Add(
-                    pieceObject);
+                    piece.Object);
             }
             }
 
@@ -438,6 +459,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         }
         finally
         {
+            if (ownsFinalMeshes)
+                DestroyRuntimeMeshes(finalPieceMeshes);
             if (cutProperties != null)
                 cutPropertyBlockPool.Release(cutProperties);
             if (cutEmissionData != null)
@@ -489,7 +512,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
-        var sourceRenderers = new MeshRenderer[2];
+        using var sourceRenderersLease = EnemyCutListPool<MeshRenderer>.Get(out var sourceRenderers);
         // 片方だけ表示を切り替えないよう、2モデルとも生成前に検証する。
         for (int i = 0; i < sourceModels.Count; i++)
         {
@@ -515,24 +538,27 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
-            sourceRenderers[i] = renderer;
+            sourceRenderers.Add(renderer);
         }
 
+        using var materialsLease = EnemyCutListPool<Material>.Get(out var materials);
         for (int i = 0; i < sourceModels.Count; i++)
         {
             MeshRenderer sourceRenderer = sourceRenderers[i];
-            GameObject pieceObject = GetOrCreatePieceObject(i);
+            EnemyCutPieceShell piece = GetOrCreatePieceObject(i);
 
             // sharedMeshをそのまま使うため、切断面Materialの追加もMesh生成も不要。
+            Mesh mesh = sourceModels[i].sharedMesh;
+            sourceRenderer.GetSharedMaterials(materials);
             ConfigurePieceObject(
-                pieceObject,
+                piece,
                 $"Existing_{i:D2}",
-                sourceModels[i].sharedMesh,
-                sourceRenderer.sharedMaterials,
+                mesh,
+                materials,
                 sourceRenderer,
                 true);
 
-            pieceObjects.Add(pieceObject);
+            pieceObjects.Add(piece.Object);
         }
 
         foreach (MeshRenderer sourceRenderer in sourceRenderers)
@@ -594,7 +620,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// 切断要求に必要な設定と入力を検証する。
     /// </summary>
     private bool ValidateCutRequest(
-        ChainsawAttackTrajectory trajectory,
+        IReadOnlyList<ChainsawBladeTrajectorySample> trajectory,
         out string failureReason)
     {
         bool hasSkinnedMeshTarget =
@@ -706,7 +732,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
-        if (trajectory.SampleCount < 2)
+        if (trajectory.Count < 2)
         {
             failureReason =
                 "Mesh切断には2サンプル以上の"
@@ -824,6 +850,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private bool ValidateSourceMeshMaterialLayout(
         Mesh sourceMesh,
         Renderer sourceRenderer,
+        List<Material> sourceMaterials,
         out string failureReason)
     {
         if (sourceMesh == null)
@@ -842,11 +869,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
-        Material[] sourceMaterials =
-            sourceRenderer.sharedMaterials;
+        sourceRenderer.GetSharedMaterials(sourceMaterials);
 
-        if (sourceMaterials == null ||
-            sourceMaterials.Length == 0)
+        if (sourceMaterials.Count == 0)
         {
             failureReason =
                 "切断対象RendererにMaterialがありません。";
@@ -854,7 +879,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return false;
         }
 
-        if (sourceMaterials.Length !=
+        if (sourceMaterials.Count !=
             sourceMesh.subMeshCount)
         {
             failureReason =
@@ -874,25 +899,22 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// World座標で記録されたチェンソー軌跡を、
     /// Processorへ渡すSource MeshのLocal座標へ変換する。
     /// </summary>
-    private void ConvertTrajectoryToSourceMeshLocalSpace(
-        ChainsawAttackTrajectory trajectory,
+    private static void ConvertTrajectoryToSourceMeshLocalSpace(
+        IReadOnlyList<ChainsawBladeTrajectorySample> trajectory,
         Matrix4x4 worldToSourceMeshLocalMatrix,
-        out List<Vector3> localTipPositions,
-        out List<Vector3> localRootPositions)
+        List<Vector3> localTipPositions,
+        List<Vector3> localRootPositions)
     {
-        int sampleCount =
-            trajectory.SampleCount;
-
-        localTipPositions =
-            new List<Vector3>(sampleCount);
-
-        localRootPositions =
-            new List<Vector3>(sampleCount);
+        int sampleCount = trajectory.Count;
+        if (localTipPositions.Capacity < sampleCount)
+            localTipPositions.Capacity = sampleCount;
+        if (localRootPositions.Capacity < sampleCount)
+            localRootPositions.Capacity = sampleCount;
 
         for (int i = 0; i < sampleCount; i++)
         {
             ChainsawBladeTrajectorySample sample =
-                trajectory.Samples[i];
+                trajectory[i];
 
             localTipPositions.Add(
                 worldToSourceMeshLocalMatrix.MultiplyPoint3x4(
@@ -903,32 +925,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     sample.RootPosition));
         }
 
-    }
-
-    /// <summary>
-    /// 元RendererのMaterialに切断面Materialを追加する。
-    /// </summary>
-    private Material[] BuildPieceMaterials(
-        Renderer sourceRenderer)
-    {
-        Material[] sourceMaterials =
-            sourceRenderer.sharedMaterials;
-
-        var pieceMaterials =
-            new Material[sourceMaterials.Length + 1];
-
-        for (int i = 0;
-             i < sourceMaterials.Length;
-             i++)
-        {
-            pieceMaterials[i] =
-                sourceMaterials[i];
-        }
-
-        pieceMaterials[pieceMaterials.Length - 1] =
-            cutSurfaceMaterial;
-
-        return pieceMaterials;
     }
 
     /// <summary>
@@ -945,30 +941,38 @@ public sealed class EnemyMeshCutter : MonoBehaviour
              pieceIndex < resolvedCount;
              pieceIndex++)
         {
-            GameObject pieceObject =
+            EnemyCutPieceShell piece =
                 CreatePieceShell(
                     $"{name}_PreGeneratedCutPiece_{pieceIndex:D2}");
 
             preGeneratedPieceObjects.Add(
-                pieceObject);
+                piece);
         }
     }
 
     /// <summary>
     /// 事前生成範囲内なら既存の殻を返し、不足時だけ死亡フレームで追加生成する。
     /// </summary>
-    private GameObject GetOrCreatePieceObject(
+    private EnemyCutPieceShell GetOrCreatePieceObject(
         int pieceIndex)
     {
         if (pieceIndex < preGeneratedPieceObjects.Count)
         {
-            GameObject preGeneratedPieceObject =
-                preGeneratedPieceObjects[pieceIndex];
-
-            if (preGeneratedPieceObject != null)
+            EnemyCutPieceShell piece = preGeneratedPieceObjects[pieceIndex];
+            if (!piece.TryResolveComponents(requiresBoxCollider: true))
             {
-                return preGeneratedPieceObject;
+                GameObject unusablePiece = piece.Object;
+                piece = CreatePieceShell($"{name}_FallbackCutPiece_{pieceIndex:D2}");
+                if (unusablePiece != null)
+                {
+                    if (Application.isPlaying)
+                        Destroy(unusablePiece);
+                    else
+                        DestroyImmediate(unusablePiece);
+                }
             }
+            preGeneratedPieceObjects[pieceIndex] = piece;
+            return piece;
         }
 
         return CreatePieceShell(
@@ -982,7 +986,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// GameObjectを先に非アクティブ化してからCollider/Rigidbodyを追加し、
     /// 使用前の殻がPhysicsシミュレーションへ参加しないようにする。
     /// </remarks>
-    private GameObject CreatePieceShell(
+    private EnemyCutPieceShell CreatePieceShell(
         string objectName)
     {
         var pieceObject =
@@ -1002,7 +1006,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         meshFilter.sharedMesh =
             null;
 
-        pieceObject.AddComponent<MeshRenderer>();
+        MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
 
         // 死亡時のAddComponentを避けるため、両方の候補を事前に用意する。
         // 有効にするのはPieceのBoundsが確定した後の片方だけ。
@@ -1015,11 +1019,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         capsuleCollider.enabled = false;
         boxCollider.enabled = false;
 
-        pieceObject.AddComponent<Rigidbody>();
+        Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
         // 事前生成殻の段階でPlayer接触Triggerも準備する。
-        EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject);
+        EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
 
-        return pieceObject;
+        return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer,
+            capsuleCollider, rigidbody, pushReaction, boxCollider);
 
     }
 
@@ -1027,14 +1032,15 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// 事前生成済み、または不足時に追加生成した殻へ死亡時固有のPiece設定を適用する。
     /// </summary>
     private void ConfigurePieceObject(
-        GameObject pieceObject,
+        EnemyCutPieceShell piece,
         string suffix,
         Mesh mesh,
-        Material[] materials,
+        List<Material> materials,
         Renderer sourceRenderer,
         bool detachFromSourceHierarchy = false,
         MaterialPropertyBlock cutProperties = null)
     {
+        GameObject pieceObject = piece.Object;
         pieceObject.name =
             $"{sourceRenderer.name}_Cut_{suffix}";
 
@@ -1092,24 +1098,19 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             pieceTransform.SetParent(transform, true);
         }
 
-        MeshFilter meshFilter =
-            pieceObject.GetComponent<MeshFilter>();
-
-        meshFilter.sharedMesh =
+        piece.MeshFilter.sharedMesh =
             mesh;
 
-        MeshRenderer meshRenderer =
-            pieceObject.GetComponent<MeshRenderer>();
+        MeshRenderer meshRenderer = piece.MeshRenderer;
 
         CopyRendererSettings(
             sourceRenderer,
             meshRenderer);
 
-        meshRenderer.sharedMaterials =
-            materials;
+        meshRenderer.SetSharedMaterials(materials);
 
-        if (cutProperties != null && mesh.GetIndexCount(materials.Length - 1) > 0)
-            meshRenderer.SetPropertyBlock(cutProperties, materials.Length - 1);
+        if (cutProperties != null && mesh.GetIndexCount(materials.Count - 1) > 0)
+            meshRenderer.SetPropertyBlock(cutProperties, materials.Count - 1);
 
         Bounds meshBounds =
             mesh.bounds;
@@ -1122,11 +1123,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         pieceTransform.position +=
             pieceWorldCenter - pieceTransform.TransformPoint(meshBounds.center);
 
-        CapsuleCollider capsuleCollider =
-            pieceObject.GetComponent<CapsuleCollider>();
-
-        BoxCollider boxCollider =
-            pieceObject.GetComponent<BoxCollider>();
+        CapsuleCollider capsuleCollider = piece.CapsuleCollider;
+        BoxCollider boxCollider = piece.BoxCollider;
 
         // 分割片ごとにBoundsの縦横比を判定する。
         // 無効な方を物理判定へ参加させず、Rigidbodyの慣性計算前に形状を確定する。
@@ -1152,8 +1150,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         pieceCollider.isTrigger = false;
         pieceCollider.enabled = true;
 
-        Rigidbody pieceRigidbody =
-            pieceObject.GetComponent<Rigidbody>();
+        Rigidbody pieceRigidbody = piece.Rigidbody;
 
         // 分割片の移動はTransformで上書きせず、
         // 重力とCollider接触を含めてUnity Physicsへ任せる。
@@ -1189,18 +1186,17 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         pieceRigidbody.ResetInertiaTensor();
 
         playerReference.TryGetPlayerTransform(out Transform playerRoot);
-        pieceObject.GetComponentInChildren<EnemyCutPiecePlayerPushReaction>(true)
-            .Configure(
-                pieceRigidbody,
-                pieceCollider,
-                playerRoot,
-                playerPushReactionDistance,
-                playerPushSpeedMultiplier,
-                playerPushMaximumSpeed,
-                playerPushMaximumVelocityChangePerStep,
-                playerPushMinimumSideOverlapRatio,
-                playerPushRollingLeverArmRatio,
-                playerPushInitialDelay);
+        piece.PushReaction.Configure(
+            pieceRigidbody,
+            pieceCollider,
+            playerRoot,
+            playerPushReactionDistance,
+            playerPushSpeedMultiplier,
+            playerPushMaximumSpeed,
+            playerPushMaximumVelocityChangePerStep,
+            playerPushMinimumSideOverlapRatio,
+            playerPushRollingLeverArmRatio,
+            playerPushInitialDelay);
 
         // 本体とSensorのレイヤーを確定してから物理シミュレーションへ参加させる。
         pieceObject.SetActive(

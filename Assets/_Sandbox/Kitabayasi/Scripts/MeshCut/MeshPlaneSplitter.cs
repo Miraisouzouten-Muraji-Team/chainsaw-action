@@ -987,7 +987,7 @@ public sealed class MeshPlaneSplitter
                     "MeshPlaneSplit_FirstPiece",
                     "MeshPlaneSplit_SecondPiece",
                     null, false, false, false,
-                    out _, out _, out _,
+                    out _, out _, null,
                     out firstPiece, out secondPiece,
                     out failureReason,
                     cutEmissionSources: cutEmissionSources);
@@ -1042,7 +1042,7 @@ public sealed class MeshPlaneSplitter
             false,
             out firstPieceMesh,
             out secondPieceMesh,
-            out _,
+            null,
             out failureReason);
     }
 
@@ -1097,10 +1097,10 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> sourceConnectivityVertexIds,
         string firstSideMeshNamePrefix,
         string secondSideMeshNamePrefix,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
+        ChainsawMeshCutProcessor.CutBoundaryRange cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool keepCutSidesAsSinglePieces,
-        out List<Mesh> pieceMeshes,
+        List<Mesh> pieceMeshes,
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
@@ -1109,8 +1109,10 @@ public sealed class MeshPlaneSplitter
         NormalSplitSourceData normalSplitSourceData = null)
     {
         cutEmissionSources?.Clear();
-        bool succeeded =
-            TrySplitInternal(
+        bool succeeded = false;
+        try
+        {
+            succeeded = TrySplitInternal(
                 sourceMesh,
                 cutPlane,
                 cutSurfaceUvScale,
@@ -1121,26 +1123,30 @@ public sealed class MeshPlaneSplitter
                 sourceConnectivityVertexIds,
                 firstSideMeshNamePrefix,
                 secondSideMeshNamePrefix,
-                cutBoundaryValidator,
+                cutBoundaryRange,
                 enablePlaneTouchingVertexFanHandling,
                 true,
                 keepCutSidesAsSinglePieces,
                 out _,
                 out _,
-                out pieceMeshes,
+                pieceMeshes,
                 out failureReason,
                 getSourceSurfaceComponents,
                 sourcePlaneDistanceCache,
                 useCapFastPath,
                 cutEmissionSources,
                 normalSplitSourceData);
-
-        if (!succeeded && pieceMeshes == null)
-        {
-            pieceMeshes = new List<Mesh>();
+            return succeeded;
         }
-
-        return succeeded;
+        finally
+        {
+            if (!succeeded)
+            {
+                DestroyMeshes(pieceMeshes);
+                pieceMeshes.Clear();
+                cutEmissionSources?.Clear();
+            }
+        }
     }
 
     private bool TrySplitInternal(
@@ -1154,13 +1160,13 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> cachedSourceConnectivityVertexIds,
         string firstPieceMeshName,
         string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
+        ChainsawMeshCutProcessor.CutBoundaryRange? cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool splitConnectedComponents,
         bool keepCutSidesAsSinglePieces,
         out Mesh firstPieceMesh,
         out Mesh secondPieceMesh,
-        out List<Mesh> connectedPieceMeshes,
+        List<Mesh> connectedPieceMeshes,
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
@@ -1171,7 +1177,6 @@ public sealed class MeshPlaneSplitter
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
-        connectedPieceMeshes = null;
 
         if (!ValidateInputs(
                 sourceMesh,
@@ -1220,13 +1225,13 @@ public sealed class MeshPlaneSplitter
             cachedSourceConnectivityVertexIds,
             firstPieceMeshName,
             secondPieceMeshName,
-            cutBoundaryValidator,
+            cutBoundaryRange,
             enablePlaneTouchingVertexFanHandling,
             splitConnectedComponents,
             keepCutSidesAsSinglePieces,
             out firstPieceMesh,
             out secondPieceMesh,
-            out connectedPieceMeshes,
+            connectedPieceMeshes,
             out _,
             out _,
             out failureReason,
@@ -1391,13 +1396,13 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> cachedSourceConnectivityVertexIds,
         string firstPieceMeshName,
         string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
+        ChainsawMeshCutProcessor.CutBoundaryRange? cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool splitConnectedComponents,
         bool keepCutSidesAsSinglePieces,
         out Mesh firstPieceMesh,
         out Mesh secondPieceMesh,
-        out List<Mesh> connectedPieceMeshes,
+        List<Mesh> connectedPieceMeshes,
         out PieceMeshBuilder firstWorkingPiece,
         out PieceMeshBuilder secondWorkingPiece,
         out string failureReason,
@@ -1410,7 +1415,6 @@ public sealed class MeshPlaneSplitter
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
-        connectedPieceMeshes = null;
         firstWorkingPiece = null;
         secondWorkingPiece = null;
 
@@ -2237,24 +2241,9 @@ public sealed class MeshPlaneSplitter
 
         // 切断境界に対する利用側固有の制約は、Mesh分割処理へ持ち込まず呼び出し側で検証する。
         // 通常攻撃では候補選定時のPlane補正後も、実切断境界がCut Range内かここで最終検証する。
-        if (cutBoundaryValidator != null)
+        if (cutBoundaryRange.HasValue)
         {
-            var cutBoundaryPoints =
-                new List<Vector3>(cutSegments.Count * 2);
-
-            for (int segmentIndex = 0;
-                 segmentIndex < cutSegments.Count;
-                 segmentIndex++)
-            {
-                CutSegment segment =
-                    cutSegments[segmentIndex];
-
-                cutBoundaryPoints.Add(segment.First);
-                cutBoundaryPoints.Add(segment.Second);
-            }
-
-            string boundaryValidationFailure =
-                cutBoundaryValidator(cutBoundaryPoints);
+            string boundaryValidationFailure = cutBoundaryRange.Value.ValidateSegments(cutSegments);
 
             if (!string.IsNullOrEmpty(boundaryValidationFailure))
             {
@@ -2275,7 +2264,7 @@ public sealed class MeshPlaneSplitter
         if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
                 firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                 geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
-                cutBoundaryValidator, useCapFastPath || useWorkingPiece, deferUncutTriangles,
+                cutBoundaryRange, useCapFastPath || useWorkingPiece, deferUncutTriangles,
                 out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionSources))
         {
             return false;
@@ -2338,23 +2327,20 @@ public sealed class MeshPlaneSplitter
             // 非連結部分だけは独立Piece化せず同じ側のMeshへ含める。
             Mesh positiveSideMesh =
                 firstBuilder.BuildMesh(firstPieceMeshName);
+            if (positiveSideMesh != null)
+                connectedPieceMeshes.Add(positiveSideMesh);
 
             Mesh negativeSideMesh =
                 secondBuilder.BuildMesh(secondPieceMeshName);
+            if (negativeSideMesh != null)
+                connectedPieceMeshes.Add(negativeSideMesh);
 
             if (positiveSideMesh == null || negativeSideMesh == null)
             {
-                DestroyMeshes(new[] { positiveSideMesh, negativeSideMesh });
                 failureReason =
                     "切断Planeの両側から2個のMeshを生成できませんでした。";
                 return false;
             }
-
-            connectedPieceMeshes = new List<Mesh>(2)
-            {
-                positiveSideMesh,
-                negativeSideMesh
-            };
 
             failureReason = null;
             return true;
@@ -2373,7 +2359,7 @@ public sealed class MeshPlaneSplitter
                     firstBuilder.TotalTriangleCount,
                     firstBuilder.BuilderBounds,
                     firstPieceMeshName,
-                    out List<Mesh> firstSideComponents,
+                    connectedPieceMeshes,
                     out string firstSideFailureReason,
                     firstBuilder.GetEmissionUv()))
             {
@@ -2394,31 +2380,18 @@ public sealed class MeshPlaneSplitter
                     secondBuilder.TotalTriangleCount,
                     secondBuilder.BuilderBounds,
                     secondPieceMeshName,
-                    out List<Mesh> secondSideComponents,
+                    connectedPieceMeshes,
                     out string secondSideFailureReason,
                     secondBuilder.GetEmissionUv()))
             {
-                DestroyMeshes(firstSideComponents);
-
                 failureReason =
                     "Negative側のConnected Component判定に失敗しました。" +
                     $" {secondSideFailureReason}";
                 return false;
             }
 
-            connectedPieceMeshes =
-                new List<Mesh>(
-                    firstSideComponents.Count +
-                    secondSideComponents.Count);
-
-            connectedPieceMeshes.AddRange(firstSideComponents);
-            connectedPieceMeshes.AddRange(secondSideComponents);
-
             if (connectedPieceMeshes.Count < 2)
             {
-                DestroyMeshes(connectedPieceMeshes);
-                connectedPieceMeshes.Clear();
-
                 failureReason =
                     "Connected Component確定後に2個以上の最終Pieceを生成できませんでした。";
                 return false;

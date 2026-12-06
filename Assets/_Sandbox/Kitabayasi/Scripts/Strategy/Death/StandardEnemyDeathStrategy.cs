@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -34,6 +34,8 @@ public sealed class StandardEnemyDeathStrategy :
         "くい込み攻撃の分割方式は変更しない。")]
     [SerializeField]
     private bool useExistingModelsForNormalDeath;
+
+    internal bool UsesExistingModelsForNormalDeath => useExistingModelsForNormalDeath;
 
     [Tooltip("通常攻撃死亡で独立したPieceにする2つのMeshFilter。" +
         "TurretEnemyでは砲台と土台のMeshFilterを指定する。")]
@@ -633,8 +635,7 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
-        var pieceTransforms =
-            new List<Transform>();
+        using var pieceTransformsLease = EnemyCutListPool<Transform>.Get(out var pieceTransforms);
 
         if (!enemyDiggingMeshDeathEffect
                 .TryGetPieceTransforms(
@@ -804,32 +805,30 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
-        ChainsawAttackTrajectory worldTrajectory =
-            CreateWorldTrajectory(
-                trajectoryProfile,
-                trajectoryReferenceTransform);
-
-        if (ShouldRunTrajectoryCoordinateValidation)
+        bool cutSucceeded;
+        using (EnemyCutListPool<ChainsawBladeTrajectorySample>.Get(out var worldTrajectory))
         {
-            ValidateTrajectoryCoordinateConversion(
-                playerTransform,
-                trajectoryReferenceTransform,
-                trajectoryProfile,
-                worldTrajectory);
-        }
+            PopulateWorldTrajectory(trajectoryProfile, trajectoryReferenceTransform, worldTrajectory);
 
-        if (ShouldDrawReconstructedTrajectory)
-        {
-            DrawTrajectoryCoordinateValidation(
-                playerTransform,
-                trajectoryProfile,
-                worldTrajectory);
-        }
+            if (ShouldRunTrajectoryCoordinateValidation)
+            {
+                ValidateTrajectoryCoordinateConversion(
+                    playerTransform,
+                    trajectoryReferenceTransform,
+                    trajectoryProfile,
+                    worldTrajectory);
+            }
 
-        bool cutSucceeded =
-            enemyMeshCutter.TryCut(
-                worldTrajectory,
-                forceSinglePiecePerSide);
+            if (ShouldDrawReconstructedTrajectory)
+            {
+                DrawTrajectoryCoordinateValidation(
+                    playerTransform,
+                    trajectoryProfile,
+                    worldTrajectory);
+            }
+
+            cutSucceeded = enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
+        }
 
         if (!cutSucceeded)
         {
@@ -950,13 +949,13 @@ public sealed class StandardEnemyDeathStrategy :
     /// <summary>
     /// Profile内のローカル軌跡を、死亡時点のPlayer基準TransformからWorld空間へ復元する。
     /// </summary>
-    private static ChainsawAttackTrajectory CreateWorldTrajectory(
+    private static void PopulateWorldTrajectory(
         ChainsawAttackTrajectoryProfile trajectoryProfile,
-        Transform trajectoryReferenceTransform)
+        Transform trajectoryReferenceTransform,
+        List<ChainsawBladeTrajectorySample> worldSamples)
     {
-        var worldSamples =
-            new List<ChainsawBladeTrajectorySample>(
-                trajectoryProfile.SampleCount);
+        if (worldSamples.Capacity < trajectoryProfile.SampleCount)
+            worldSamples.Capacity = trajectoryProfile.SampleCount;
 
         IReadOnlyList<ChainsawBladeTrajectorySample> localSamples =
                 trajectoryProfile.Samples;
@@ -980,9 +979,6 @@ public sealed class StandardEnemyDeathStrategy :
                     worldRootPosition,
                     localSample.SampleTime));
         }
-
-        return new ChainsawAttackTrajectory(
-            worldSamples);
     }
 
     /// <summary>
@@ -998,14 +994,14 @@ public sealed class StandardEnemyDeathStrategy :
         Transform playerTransform,
         Transform trajectoryReferenceTransform,
         ChainsawAttackTrajectoryProfile trajectoryProfile,
-        ChainsawAttackTrajectory worldTrajectory)
+        IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory)
     {
         if (playerTransform == null ||
             trajectoryReferenceTransform == null ||
             trajectoryProfile == null ||
             worldTrajectory == null ||
             trajectoryProfile.SampleCount == 0 ||
-            worldTrajectory.SampleCount == 0)
+            worldTrajectory.Count == 0)
         {
             if (ShouldRunMeshCutDiagnostics)
             {
@@ -1034,7 +1030,7 @@ public sealed class StandardEnemyDeathStrategy :
         int sampleCount =
             Mathf.Min(
                 trajectoryProfile.SampleCount,
-                worldTrajectory.SampleCount);
+                worldTrajectory.Count);
 
         float maximumTipLocalRoundTripError = 0.0f;
         float maximumRootLocalRoundTripError = 0.0f;
@@ -1067,7 +1063,7 @@ public sealed class StandardEnemyDeathStrategy :
                 trajectoryProfile.Samples[i];
 
             ChainsawBladeTrajectorySample worldSample =
-                worldTrajectory.Samples[i];
+                worldTrajectory[i];
 
             Vector3 restoredTipLocalPosition =
                 trajectoryReferenceTransform.InverseTransformPoint(
@@ -1289,14 +1285,14 @@ public sealed class StandardEnemyDeathStrategy :
     private static string BuildRuntimeSampleDiagnostic(
         int sampleIndex,
         ChainsawAttackTrajectoryProfile trajectoryProfile,
-        ChainsawAttackTrajectory worldTrajectory,
+        IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory,
         Transform trajectoryReferenceTransform)
     {
         ChainsawBladeTrajectorySample localSample =
             trajectoryProfile.Samples[sampleIndex];
 
         ChainsawBladeTrajectorySample worldSample =
-            worldTrajectory.Samples[sampleIndex];
+            worldTrajectory[sampleIndex];
 
         Vector3 restoredTipLocalPosition =
             trajectoryReferenceTransform.InverseTransformPoint(
@@ -1321,12 +1317,12 @@ public sealed class StandardEnemyDeathStrategy :
     private static string BuildLiveBladeComparisonSummary(
         Transform liveTipTransform,
         Transform liveRootTransform,
-        ChainsawAttackTrajectory worldTrajectory)
+        IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory)
     {
         if (liveTipTransform == null ||
             liveRootTransform == null ||
             worldTrajectory == null ||
-            worldTrajectory.SampleCount == 0)
+            worldTrajectory.Count == 0)
         {
             return
                 "LiveBladeComparison=unavailable";
@@ -1357,11 +1353,11 @@ public sealed class StandardEnemyDeathStrategy :
             default;
 
         for (int i = 0;
-             i < worldTrajectory.SampleCount;
+             i < worldTrajectory.Count;
              i++)
         {
             ChainsawBladeTrajectorySample sample =
-                worldTrajectory.Samples[i];
+                worldTrajectory[i];
 
             Vector3 sampleCenter =
                 GetBladeCenter(
@@ -1402,10 +1398,10 @@ public sealed class StandardEnemyDeathStrategy :
     private void DrawTrajectoryCoordinateValidation(
         Transform playerTransform,
         ChainsawAttackTrajectoryProfile trajectoryProfile,
-        ChainsawAttackTrajectory worldTrajectory)
+        IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory)
     {
         if (worldTrajectory == null ||
-            worldTrajectory.SampleCount == 0)
+            worldTrajectory.Count == 0)
         {
             return;
         }
@@ -1416,7 +1412,7 @@ public sealed class StandardEnemyDeathStrategy :
                 reconstructedTrajectoryDrawDuration);
 
         ChainsawBladeTrajectorySample firstSample =
-            worldTrajectory.Samples[0];
+            worldTrajectory[0];
 
         Vector3 previousTip =
             firstSample.TipPosition;
@@ -1425,11 +1421,11 @@ public sealed class StandardEnemyDeathStrategy :
             firstSample.RootPosition;
 
         for (int i = 0;
-             i < worldTrajectory.SampleCount;
+             i < worldTrajectory.Count;
              i++)
         {
             ChainsawBladeTrajectorySample sample =
-                worldTrajectory.Samples[i];
+                worldTrajectory[i];
 
             Vector3 currentTip =
                 sample.TipPosition;
@@ -1506,11 +1502,11 @@ public sealed class StandardEnemyDeathStrategy :
             liveBladeCenter;
 
         for (int i = 0;
-             i < worldTrajectory.SampleCount;
+             i < worldTrajectory.Count;
              i++)
         {
             ChainsawBladeTrajectorySample sample =
-                worldTrajectory.Samples[i];
+                worldTrajectory[i];
 
             Vector3 sampleCenter =
                 GetBladeCenter(
@@ -1576,8 +1572,7 @@ public sealed class StandardEnemyDeathStrategy :
         bool isWeakAttackDigging,
         bool includeAdditionalDeathPieces = true)
     {
-        var cutPieceTransforms =
-            new List<Transform>();
+        using var cutPieceTransformsLease = EnemyCutListPool<Transform>.Get(out var cutPieceTransforms);
 
         bool hasCutPieces =
             enemyMeshCutter

@@ -24,6 +24,9 @@ public sealed class EnemyAttackHitReceiver :
     private const string PLAYER_TAG = "Player";
     private const float HIT_SIDE_EPSILON = 0.001f;
 
+    [SerializeField]
+    private bool logReceivedPlayerHits;
+
     private EnemyHealth enemyHealth;
     private EnemyStateMachine enemyStateMachine;
     private Transform playerTransform;
@@ -115,11 +118,14 @@ public sealed class EnemyAttackHitReceiver :
             return;
         }
 
-        Debug.Log(
-            $"{nameof(EnemyAttackHitReceiver)}: " +
-            $"Playerの攻撃命中情報を受信しました。 " +
-            $"Enemy: {gameObject.name}",
-            this);
+        if (logReceivedPlayerHits)
+        {
+            Debug.Log(
+                $"{nameof(EnemyAttackHitReceiver)}: " +
+                $"Playerの攻撃命中情報を受信しました。 " +
+                $"Enemy: {gameObject.name}",
+                this);
+        }
 
         if (playerAttackHitData.AttackData
             is not AttackData playerAttackData || playerAttackData == null)

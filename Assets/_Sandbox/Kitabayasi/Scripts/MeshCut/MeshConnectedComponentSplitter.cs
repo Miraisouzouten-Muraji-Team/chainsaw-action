@@ -117,7 +117,7 @@ public sealed class MeshConnectedComponentSplitter
             triangleCount,
             null,
             false,
-            out componentMeshes,
+            componentMeshes,
             out failureReason);
 
         }
@@ -132,6 +132,7 @@ public sealed class MeshConnectedComponentSplitter
     /// 構築済みの頂点属性、Triangle、Connectivity ID、Boundsを直接利用し、
     /// 中間Mesh生成・TriangleRecordへの全コピー・Bounds算出用の頂点再走査・
     /// Piece完成後のPositionベースConnectivity再構築を行わない。
+    /// 成功時は呼び出し側のListへ追記し、失敗時の破棄は今回の出力範囲だけに限定する。
     /// </remarks>
     internal bool TrySplitTrustedWorkingData(
         List<Vector3> sourceVertices,
@@ -144,13 +145,11 @@ public sealed class MeshConnectedComponentSplitter
         int triangleCount,
         Bounds sourceBounds,
         string meshNamePrefix,
-        out List<Mesh> componentMeshes,
+        List<Mesh> componentMeshes,
         out string failureReason,
         List<Vector3> sourceEmissionUv = null)
     {
         {
-        componentMeshes = new List<Mesh>();
-
         // この入口はMeshPlaneSplitterのPieceMeshBuilder専用。
         // Triangle index・Connectivity IDは前段の生成処理で保証済みなので、
         // ここでは全要素を再走査せず、参照とCountの契約だけを確認する。
@@ -186,7 +185,7 @@ public sealed class MeshConnectedComponentSplitter
             triangleCount,
             connectedVertexIds,
             true,
-            out componentMeshes,
+            componentMeshes,
             out failureReason,
             sourceEmissionUv);
 
@@ -205,12 +204,12 @@ public sealed class MeshConnectedComponentSplitter
         int triangleCount,
         IReadOnlyList<int> precomputedConnectedVertexIds,
         bool isTrustedWorkingData,
-        out List<Mesh> componentMeshes,
+        List<Mesh> componentMeshes,
         out string failureReason,
         List<Vector3> sourceEmissionUv = null)
     {
         {
-        componentMeshes = new List<Mesh>();
+        int firstComponent = componentMeshes.Count;
 
         IReadOnlyList<int> connectedVertexIds =
             precomputedConnectedVertexIds;
@@ -400,7 +399,6 @@ public sealed class MeshConnectedComponentSplitter
                         return false;
                     }
 
-                    componentMeshes.Capacity = 1;
                     componentMeshes.Add(componentMesh);
                     failureReason = null;
                     return true;
@@ -506,8 +504,8 @@ public sealed class MeshConnectedComponentSplitter
 
                 if (componentMesh == null)
                 {
-                    DestroyMeshes(componentMeshes);
-                    componentMeshes.Clear();
+                    DestroyMeshes(componentMeshes, firstComponent);
+                    componentMeshes.RemoveRange(firstComponent, componentMeshes.Count - firstComponent);
 
                     failureReason =
                         "連結成分から有効なMeshを生成できませんでした。";
@@ -518,7 +516,7 @@ public sealed class MeshConnectedComponentSplitter
             }
             }
 
-            if (componentMeshes.Count == 0)
+            if (componentMeshes.Count == firstComponent)
             {
                 failureReason =
                     "連結成分が1つも検出されませんでした。";
@@ -1430,14 +1428,14 @@ public sealed class MeshConnectedComponentSplitter
         rank[firstRoot]++;
     }
 
-    private static void DestroyMeshes(IReadOnlyList<Mesh> meshes)
+    private static void DestroyMeshes(IReadOnlyList<Mesh> meshes, int startIndex)
     {
         if (meshes == null)
         {
             return;
         }
 
-        for (int i = 0; i < meshes.Count; i++)
+        for (int i = startIndex; i < meshes.Count; i++)
         {
             Mesh mesh = meshes[i];
 

@@ -13,7 +13,7 @@ internal sealed class MeshCutCapGenerator
     internal static bool TryGenerate(IReadOnlyList<CutSegment> segments, int[][] sourceComponents, int sourceVertexCount,
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, int nextId,
-        Func<IReadOnlyList<Vector3>, string> boundaryValidator,
+        ChainsawMeshCutProcessor.CutBoundaryRange? boundaryRange,
         bool useFastPath, bool hasDeferredSourceTriangles, out bool fastPathSucceeded, out string reason,
         out List<CutBoundaryPlanarGraph> validatedGraphs, List<CapRegionSource> emissionSources)
     {
@@ -86,9 +86,9 @@ internal sealed class MeshCutCapGenerator
                 string repairFailure = null;
                 if (winding == null ||
                     (!TryResolveOverlappingFold(graph, all, winding, selected, positive, negative, epsilon,
-                        firstCutId, boundaryValidator, out repairedId, out interiorNodes, out repairFailure) &&
+                        firstCutId, boundaryRange, out repairedId, out interiorNodes, out repairFailure) &&
                      !TryResolveOverlappingContact(ref graph, all, winding, selected, positive, negative, plane,
-                         axisU, axisV, epsilon, firstCutId, boundaryValidator, ref nextId,
+                         axisU, axisV, epsilon, firstCutId, boundaryRange, ref nextId,
                          out repairedId, ref repairFailure)))
                 {
                     if (winding != null && !string.IsNullOrEmpty(repairFailure)) reason += " " + repairFailure;
@@ -101,11 +101,9 @@ internal sealed class MeshCutCapGenerator
                 return Fail(reason, out reason);
             if (repairedId < 0 && graph.IntersectionCount > 0)
             {
-                if (boundaryValidator != null)
+                if (boundaryRange.HasValue)
                 {
-                    var points = new List<Vector3>(graph.Nodes.Count);
-                    foreach (var node in graph.Nodes) points.Add(node.Position);
-                    reason = boundaryValidator(points);
+                    reason = boundaryRange.Value.ValidateNodes(graph.Nodes);
                     if (!string.IsNullOrEmpty(reason)) return Fail(reason, out reason);
                 }
                 if (refreshSurfaceOffsets &&
@@ -218,7 +216,7 @@ internal sealed class MeshCutCapGenerator
 
     private static bool TryResolveOverlappingFold(CutBoundaryPlanarGraph graph, List<int> triangles, int[] winding,
         List<int> selected, PieceMeshBuilder positive, PieceMeshBuilder negative, float epsilon, int firstCutId,
-        Func<IReadOnlyList<Vector3>, string> boundaryValidator, out int repairedId, out HashSet<int> interiorNodes,
+        ChainsawMeshCutProcessor.CutBoundaryRange? boundaryRange, out int repairedId, out HashSet<int> interiorNodes,
         out string reason)
     {
         repairedId = -1;
@@ -226,9 +224,9 @@ internal sealed class MeshCutCapGenerator
         reason = null;
         if (!graph.TryFindOverlappingFold(triangles, winding, out var fold)) return false;
         var target = graph.Nodes[fold.Intersection].Position;
-        if (boundaryValidator != null)
+        if (boundaryRange.HasValue)
         {
-            reason = boundaryValidator(new[] { fold.Arc[0].First, target, target, fold.Arc[fold.Arc.Count - 1].Second });
+            reason = boundaryRange.Value.ValidateRepairedEdges(fold.Arc[0].First, target, fold.Arc[fold.Arc.Count - 1].Second);
             if (!string.IsNullOrEmpty(reason)) return false;
         }
         if (!CutPieceBoundaryUpdater.TryCollapseFold(positive, negative, fold.Arc, target,
@@ -252,7 +250,7 @@ internal sealed class MeshCutCapGenerator
 
     private static bool TryResolveOverlappingContact(ref CutBoundaryPlanarGraph graph, List<int> triangles,
         int[] winding, List<int> selected, PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane,
-        Vector3 axisU, Vector3 axisV, float epsilon, int firstCutId, Func<IReadOnlyList<Vector3>, string> boundaryValidator,
+        Vector3 axisU, Vector3 axisV, float epsilon, int firstCutId, ChainsawMeshCutProcessor.CutBoundaryRange? boundaryRange,
         ref int nextId, out int repairedId, ref string reason)
     {
         repairedId = -1;
@@ -276,9 +274,9 @@ internal sealed class MeshCutCapGenerator
             first = second;
             firstTarget = secondTarget;
         }
-        if (boundaryValidator != null)
+        if (boundaryRange.HasValue)
         {
-            reason = boundaryValidator(new[] { first.Before.First, firstTarget, firstTarget, first.After.Second });
+            reason = boundaryRange.Value.ValidateRepairedEdges(first.Before.First, firstTarget, first.After.Second);
             if (!string.IsNullOrEmpty(reason)) return false;
         }
 

@@ -1033,7 +1033,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
   m_Material: {fileID: 2100000, guid: 3c3ee7d0134dede419945b3152d6e207, type: 2}
-  m_Color: {r: 0.7656904, g: 0.49622637, b: 1, a: 1}
+  m_Color: {r: 0.49803925, g: 1, b: 0.9944269, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
@@ -34,7 +34,6 @@ public sealed partial class ChainsawMeshCutProcessor
     private static int[] sourceVertexPlaneDistanceGenerationBuffer;
     private static int sourceVertexPlaneDistanceGenerationBufferLeaseState;
     private static int sourceVertexPlaneDistanceGeneration;
-    private static int diagnosticCutRequestSequence;
 
     private static readonly Stack<List<Vector3>> sourceVertexListPool =
         new Stack<List<Vector3>>();
@@ -71,7 +70,6 @@ public sealed partial class ChainsawMeshCutProcessor
         }
 
         sourceVertexPlaneDistanceGeneration = 0;
-        diagnosticCutRequestSequence = 0;
         sourceVertexPlaneDistanceGenerationBufferLeaseState = 0;
 
         // Domain Reload無効でも前回PlayのMesh参照とConnectivity配列を持ち越さない。
@@ -126,24 +124,47 @@ public sealed partial class ChainsawMeshCutProcessor
         float cutRangeMinimumNormalized,
         float cutRangeMaximumNormalized,
         float cutSurfaceUvScale,
-        bool enableDiagnostics,
         out List<Mesh> pieceMeshes,
         out string failureReason,
-        string diagnosticEnemyName = null,
         bool useTriangleBvh = false,
         Mesh skinnedSharedMesh = null,
         TextAsset skinnedConnectivityAsset = null,
         bool useCapFastPath = true,
         List<Vector4> cutEmissionData = null)
     {
-        {
+        // 公開APIの結果は呼び出し側が保持できるよう、成功・失敗ともに専有Listを返す。
         pieceMeshes = new List<Mesh>();
+        return TryCutInto(sourceMesh, useSharedMeshConnectivityCache, keepCutSidesAsSinglePieces,
+            localTipPositions, localRootPositions, cutDirectionSampleCount, sourceToCutRangeSpace,
+            cutRangeAxis, cutRangeMinimumNormalized, cutRangeMaximumNormalized, cutSurfaceUvScale,
+            pieceMeshes, out failureReason, useTriangleBvh, skinnedSharedMesh, skinnedConnectivityAsset,
+            useCapFastPath, cutEmissionData);
+    }
+
+    // 呼び出し側の空のListを使用する。失敗した候補のMeshはSplitterが破棄してから次へ進む。
+    internal bool TryCutInto(
+        Mesh sourceMesh,
+        bool useSharedMeshConnectivityCache,
+        bool keepCutSidesAsSinglePieces,
+        IReadOnlyList<Vector3> localTipPositions,
+        IReadOnlyList<Vector3> localRootPositions,
+        int cutDirectionSampleCount,
+        Matrix4x4 sourceToCutRangeSpace,
+        MeshCutRangeAxis cutRangeAxis,
+        float cutRangeMinimumNormalized,
+        float cutRangeMaximumNormalized,
+        float cutSurfaceUvScale,
+        List<Mesh> pieceMeshes,
+        out string failureReason,
+        bool useTriangleBvh,
+        Mesh skinnedSharedMesh,
+        TextAsset skinnedConnectivityAsset,
+        bool useCapFastPath,
+        List<Vector4> cutEmissionData)
+    {
+        {
         failureReason = null;
         cutEmissionData?.Clear();
-
-#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
-        enableDiagnostics = false;
-#endif
 
         if (!ValidateInputs(
                 sourceMesh,
@@ -215,20 +236,10 @@ public sealed partial class ChainsawMeshCutProcessor
 
             float geometryEpsilon =
                 MeshPlaneSplitter.CalculateGeometryEpsilon(sourceMesh.bounds);
-            int checkedSkinnedSeams = 0;
-            string connectivityFallback = useSharedMeshConnectivityCache ? "MissingOrInvalidatedSource" : "Disabled";
-            if (isSkinned && useSharedMeshConnectivityCache)
+            if (hasPreparedSkinnedConnectivity && matchSkinnedTopology && sourceVertices.Count == preparedSource.VertexCount)
             {
-                if (!hasPreparedSkinnedConnectivity)
-                    connectivityFallback = preparedSource.SkinnedConnectivityUnavailable ?? "MissingOrInvalidatedSource";
-                else if (!matchSkinnedTopology || sourceVertices.Count != preparedSource.VertexCount)
-                    connectivityFallback = "SourceLayoutMismatch";
-                else
-                {
-                    usePreparedConnectivity = CheckSkinnedSeams(preparedSource, sourceVertices,
-                        MeshConnectedComponentSplitter.CalculatePositionEpsilon(sourceMesh.bounds), out checkedSkinnedSeams);
-                    connectivityFallback = usePreparedConnectivity ? null : "DeformedSeam";
-                }
+                usePreparedConnectivity = CheckSkinnedSeams(preparedSource, sourceVertices,
+                    MeshConnectedComponentSplitter.CalculatePositionEpsilon(sourceMesh.bounds));
             }
 
             if (!TryCalculateCutRangeParameters(
@@ -249,17 +260,9 @@ public sealed partial class ChainsawMeshCutProcessor
             TriangleBvh bvh = default;
             BvhBounds[] activeBvhBounds = null;
             bool[] referencedVertices = null;
-            string bvhFallback = null;
-            if (!useTriangleBvh)
-                bvhFallback = "Disabled";
-            else if (!foundPreparedSource)
-                bvhFallback = "MissingOrInvalidatedSource";
-            else if (preparedSource.Bvh.Nodes == null)
-                bvhFallback = preparedSource.BvhUnavailableReason ?? "NotPrepared";
-            else if (!MatchesBvhTriangles(preparedSource.Bvh, sourceTrianglesBySubMesh) ||
-                (isSkinned ? sourceVertices.Count != preparedSource.VertexCount : !usePreparedGeometry))
-                bvhFallback = "SourceLayoutMismatch";
-            else
+            if (useTriangleBvh && foundPreparedSource && preparedSource.Bvh.Nodes != null &&
+                MatchesBvhTriangles(preparedSource.Bvh, sourceTrianglesBySubMesh) &&
+                (isSkinned ? sourceVertices.Count == preparedSource.VertexCount : usePreparedGeometry))
             {
                 bvh = preparedSource.Bvh;
                 if (isSkinned)
@@ -287,11 +290,6 @@ public sealed partial class ChainsawMeshCutProcessor
                     out bool returnPlaneDistanceGenerationsToPool,
                     out int planeDistanceGeneration);
 
-            int planeDistanceCacheCandidateCount = 0;
-            int planeDistanceCacheRequestCount = 0;
-            int planeDistanceCalculationCount = 0;
-            int planeDistanceCacheHitCount = 0;
-
             IReadOnlyList<int> sourceConnectivityVertexIds = usePreparedConnectivity
                 ? (isSkinned ? preparedSource.SkinnedConnectivity : preparedSource.Connectivity) : null;
             int[][] sourceSurfaceComponents = usePreparedConnectivity
@@ -302,31 +300,9 @@ public sealed partial class ChainsawMeshCutProcessor
                     sourceMesh, sourceMesh.subMeshCount, sourceTrianglesBySubMesh, sourceConnectivityVertexIds);
             }
             Func<int[][]> getSourceSurfaceComponents = GetSourceSurfaceComponents;
-            List<Mesh> splitPieces = null;
-            int splitAttempts = 0, capAttempts = 0, capSuccesses = 0;
-            int boundaryPreparationFailures = 0, capPrevalidationFailures = 0;
-            int fullPieceGenerations = 0, finalValidationFailures = 0, finalMeshStageFailures = 0;
-            int finalMeshGenerations = 0;
-            long deferredTrianglesOnFailedPrevalidation = 0;
-            bool cutSucceeded = false;
-
-            string ValidateCutBoundary(IReadOnlyList<Vector3> cutBoundaryPoints)
-            {
-                return TryValidateFinalCutBoundaryWithinRange(
-                        cutBoundaryPoints,
-                        sourceToCutRangeSpace,
-                        cutRangeAxis,
-                        cutRangeSpaceBounds,
-                        cutRangeMinimum,
-                        cutRangeMaximum,
-                        cutRangeGeometryEpsilon,
-                        enableDiagnostics,
-                        out string boundaryFailureReason)
-                    ? null
-                    : boundaryFailureReason;
-            }
-
-            Func<IReadOnlyList<Vector3>, string> validateCutBoundary = ValidateCutBoundary;
+            MeshPlaneSplitter.NormalSplitSourceData normalSplitSourceData = null;
+            var cutBoundaryRange = new CutBoundaryRange(sourceToCutRangeSpace, cutRangeAxis,
+                cutRangeMinimum, cutRangeMaximum, cutRangeGeometryEpsilon);
             if (cutEmissionData != null)
                 cutEmissionSources = ListPool<CutSurfaceEmissionData.CapRegionSource>.Get();
 
@@ -350,41 +326,18 @@ public sealed partial class ChainsawMeshCutProcessor
                     sourceConnectivityVertexIds,
                     "EnemyCut_FirstPiece",
                     "EnemyCut_SecondPiece",
-                    validateCutBoundary,
-                    enableDiagnostics,
+                    cutBoundaryRange,
                     hasPlaneTouchingEdges,
                     keepCutSidesAsSinglePieces,
-                    out splitPieces,
+                    pieceMeshes,
                     out string splitFailureReason,
                     getSourceSurfaceComponents,
                     referencedVertices == null ? default :
                         (sourceVertexPlaneDistanceGenerations, planeDistanceGeneration, referencedVertices),
                     useCapFastPath,
-                    cutEmissionSources);
+                    cutEmissionSources,
+                    normalSplitSourceData ??= new MeshPlaneSplitter.NormalSplitSourceData(!usePreparedGeometry));
 
-                if (enableDiagnostics)
-                {
-                    var progress = meshPlaneSplitter.LastNormalSplitProgress;
-                    splitAttempts++;
-                    if (progress.CapAttempted) capAttempts++;
-                    if (progress.CapSucceeded) capSuccesses++;
-                    if (progress.PieceGenerationStarted) fullPieceGenerations++;
-                    if (progress.FinalMeshGenerationStarted) finalMeshGenerations++;
-                    if (!succeeded)
-                    {
-                        if (progress.CapSucceeded)
-                        {
-                            if (progress.FinalMeshGenerationStarted) finalMeshStageFailures++;
-                            else finalValidationFailures++;
-                        }
-                        else
-                        {
-                            deferredTrianglesOnFailedPrevalidation += progress.DeferredSourceTriangles;
-                            if (progress.CapAttempted) capPrevalidationFailures++;
-                            else boundaryPreparationFailures++;
-                        }
-                    }
-                }
                 return succeeded
                     ? null
                     : $"候補PlaneのMesh分割に失敗しました。{splitFailureReason}";
@@ -407,68 +360,25 @@ public sealed partial class ChainsawMeshCutProcessor
                         sourceToCutRangeSpace,
                         cutRangeAxis,
                         cutRangeSpaceBounds,
-                        cutRangeMinimumNormalized,
-                        cutRangeMaximumNormalized,
                         cutRangeMinimum,
                         cutRangeMaximum,
                         geometryEpsilon,
                         cutRangeGeometryEpsilon,
-                        enableDiagnostics,
-                        ref planeDistanceCacheCandidateCount,
-                        ref planeDistanceCacheRequestCount,
-                        ref planeDistanceCalculationCount,
-                        ref planeDistanceCacheHitCount,
                         TrySplitCandidate,
                         out failureReason))
                 {
                     return false;
                 }
-                cutSucceeded = true;
             }
             finally
             {
+                normalSplitSourceData?.Dispose();
                 ReleaseSourceVertexPlaneDistanceGenerationBuffer(
                     sourceVertexPlaneDistanceGenerations,
                     returnPlaneDistanceGenerationsToPool,
                     planeDistanceGeneration);
-
-                if (enableDiagnostics)
-                {
-                    int triangleCount = 0;
-                    foreach (var indices in sourceTrianglesBySubMesh) triangleCount += indices.Count / 3;
-                    long outputTriangles = 0;
-                    if (cutSucceeded)
-                        foreach (Mesh mesh in splitPieces)
-                            for (int sub = 0; sub < mesh.subMeshCount; sub++)
-                                outputTriangles += mesh.GetIndexCount(sub) / 3;
-                    Debug.Log($"[MeshCutCapFirstSummary] Enemy={diagnosticEnemyName ?? sourceMesh.name}, " +
-                        $"SplitAttempts={splitAttempts}, CapAttempts={capAttempts}, CapSuccesses={capSuccesses}, " +
-                        $"BoundaryPreparationFailures={boundaryPreparationFailures}, CapPrevalidationFailures={capPrevalidationFailures}, " +
-                        $"FullPieceGenerations={fullPieceGenerations}, FinalValidationFailures={finalValidationFailures}, " +
-                        $"FinalMeshStageFailures={finalMeshStageFailures}, FinalMeshGenerationAttempts={finalMeshGenerations}, " +
-                        $"DeferredTrianglesOnFailedPrevalidation={deferredTrianglesOnFailedPrevalidation}, " +
-                        $"ConnectivityCacheUses={(usePreparedConnectivity && splitAttempts > 0 ? 1 : 0)}, " +
-                        $"SurfaceCacheUses={(usePreparedConnectivity && capAttempts > 0 ? 1 : 0)}, " +
-                        $"ConnectivityBuilds={(!usePreparedConnectivity && sourceConnectivityVertexIds != null ? 1 : 0)}, " +
-                        $"SourceSurfaceComponentBuilds={(!usePreparedConnectivity && sourceSurfaceComponents != null ? 1 : 0)}, " +
-                        $"ConnectivityFallbacks={(useSharedMeshConnectivityCache && !usePreparedConnectivity ? 1 : 0)}, " +
-                        $"ConnectivityFallback={(usePreparedConnectivity ? "None" : connectivityFallback)}, CheckedSkinnedSeams={checkedSkinnedSeams}, " +
-                        $"BvhFallback={bvhFallback ?? "None"}, BvhNodes={bvh.Nodes?.Length ?? 0}, " +
-                        $"BvhFallbacks={(useTriangleBvh && activeBvhBounds == null ? 1 : 0)}, " +
-                        $"BvhRefits={(refitBounds == null ? 0 : 1)}, RefitTriangles={(refitBounds == null ? 0 : triangleCount)}, " +
-                        $"Success={cutSucceeded}, SourceVertices={sourceVertices.Count}, SourceTriangles={triangleCount}, " +
-                        $"OutputTriangles={outputTriangles}, FinalPieces={(cutSucceeded ? splitPieces?.Count ?? 0 : 0)}");
-                    LogPlaneDistanceCacheDiagnostic(
-                        sourceVertices.Count,
-                        returnPlaneDistanceGenerationsToPool,
-                        planeDistanceCacheCandidateCount,
-                        planeDistanceCacheRequestCount,
-                        planeDistanceCalculationCount,
-                        planeDistanceCacheHitCount);
-                }
             }
 
-            pieceMeshes = splitPieces;
             if (cutEmissionSources != null)
                 CutSurfaceEmissionData.Build(cutEmissionSources, cutEmissionData);
             return true;
@@ -772,7 +682,6 @@ public sealed partial class ChainsawMeshCutProcessor
         ReleaseReusableList(triangleClassificationListPool, buffers);
     }
 
-
     private bool TryCutWithCandidatePlanes(
         IReadOnlyList<Vector3> sourceVertices,
         IReadOnlyList<List<int>> sourceTrianglesBySubMesh,
@@ -788,34 +697,24 @@ public sealed partial class ChainsawMeshCutProcessor
         Matrix4x4 sourceToCutRangeSpace,
         MeshCutRangeAxis cutRangeAxis,
         Bounds cutRangeSpaceBounds,
-        float cutRangeMinimumNormalized,
-        float cutRangeMaximumNormalized,
         float cutRangeMinimum,
         float cutRangeMaximum,
         float geometryEpsilon,
         float cutRangeGeometryEpsilon,
-        bool enableDiagnostics,
-        ref int planeDistanceCacheCandidateCount,
-        ref int planeDistanceCacheRequestCount,
-        ref int planeDistanceCalculationCount,
-        ref int planeDistanceCacheHitCount,
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
         string lastTrajectoryCandidateFailure = null;
         string lastTrajectorySplitFailure = null;
         int sampleCount = localTipPositions.Count;
-
-        // 事前検証で棄却した候補は数えず、実際の分割試行だけをFallbackまで通し番号で記録する。
-        int cutRequestId = enableDiagnostics
-            ? Interlocked.Increment(ref diagnosticCutRequestSequence)
-            : 0;
-        int splitAttemptCount = 0;
+        var cutRangeMatrices = new CutRangeMatrices(sourceToCutRangeSpace);
 
         // Plane候補ごとにListを生成せず、軌跡候補とFallback候補で同じ領域を再利用する。
-        var intersectionPointBuffer =
-            new List<Vector3>(3);
-        var testedPlanes = new List<Plane>(sampleCount * 3 + 11);
+        using var intersectionPointsLease = EnemyCutListPool<Vector3>.Get(out var intersectionPointBuffer);
+        using var testedPlanesLease = EnemyCutListPool<Plane>.Get(out var testedPlanes);
+        int testedPlaneCapacity = sampleCount * 3 + 11;
+        if (testedPlanes.Capacity < testedPlaneCapacity)
+            testedPlanes.Capacity = testedPlaneCapacity;
 
         // 軌跡末尾の候補よりも1サンプル前の候補で分割に成功した計測結果を踏まえ、
         // 最初の2候補の評価順だけを入れ替える。末尾の候補も予備として残し、全候補を探索可能にする。
@@ -852,13 +751,12 @@ public sealed partial class ChainsawMeshCutProcessor
 
             if (!TryClampPlanePointToCutRange(
                     originalPlanePoint,
-                    sourceToCutRangeSpace,
+                    ref cutRangeMatrices,
                     cutRangeAxis,
                     cutRangeMinimum,
                     cutRangeMaximum,
                     out Vector3 correctedPlanePoint,
                     out Vector3 originalPointInCutRangeSpace,
-                    out Vector3 correctedPointInCutRangeSpace,
                     out candidateFailureReason))
             {
                 lastTrajectoryCandidateFailure =
@@ -870,9 +768,6 @@ public sealed partial class ChainsawMeshCutProcessor
                 planeNormal,
                 correctedPlanePoint);
 
-            float intersectionMinimum = 0.0f;
-            float intersectionMaximum = 0.0f;
-            int intersectionSegmentCount = 0;
             bool hasPlaneTouchingEdges = false;
 
             // 範囲検証だけでなく断面生成が失敗した場合にも、元の軌跡に近い補正Planeを試す。
@@ -884,15 +779,13 @@ public sealed partial class ChainsawMeshCutProcessor
                     if (!TryCorrectPlaneToCutRange(
                             planeNormal,
                             originalPointInCutRangeSpace,
-                            sourceToCutRangeSpace,
+                            ref cutRangeMatrices,
                             cutRangeAxis,
                             cutRangeSpaceBounds,
                             cutRangeMinimum,
                             cutRangeMaximum,
                             cutRangeGeometryEpsilon,
-                            out Plane rangeCorrectedPlane,
-                            out Vector3 rangeCorrectedPoint,
-                            out Vector3 rangeCorrectedPointInRangeSpace))
+                            out Plane rangeCorrectedPlane))
                     {
                         break;
                     }
@@ -904,8 +797,6 @@ public sealed partial class ChainsawMeshCutProcessor
                     }
 
                     candidatePlane = rangeCorrectedPlane;
-                    correctedPlanePoint = rangeCorrectedPoint;
-                    correctedPointInCutRangeSpace = rangeCorrectedPointInRangeSpace;
                 }
 
                 if (!RegisterNewPlane(testedPlanes, candidatePlane))
@@ -930,15 +821,6 @@ public sealed partial class ChainsawMeshCutProcessor
                         geometryEpsilon,
                         cutRangeGeometryEpsilon,
                         intersectionPointBuffer,
-                        enableDiagnostics,
-                        cutRequestId,
-                        ref planeDistanceCacheCandidateCount,
-                        ref planeDistanceCacheRequestCount,
-                        ref planeDistanceCalculationCount,
-                        ref planeDistanceCacheHitCount,
-                        out intersectionMinimum,
-                        out intersectionMaximum,
-                        out intersectionSegmentCount,
                         out hasPlaneTouchingEdges,
                         out candidateFailureReason))
                 {
@@ -946,58 +828,13 @@ public sealed partial class ChainsawMeshCutProcessor
                     continue;
                 }
 
-                string selectionMode = validationAttempt == 1 ? "TrajectoryRangeCorrected" : "Trajectory";
-
                 // 次の候補を検証する前に、このPlaneに対応する距離・分類バッファで分割を試す。
                 string splitFailure = trySplitCandidate(candidatePlane, hasPlaneTouchingEdges);
-                if (enableDiagnostics)
-                {
-                    LogSplitAttemptDiagnostic(
-                        cutRequestId,
-                        ++splitAttemptCount,
-                        selectionMode,
-                        candidateIndex,
-                        sampleCount,
-                        startIndex,
-                        endIndex,
-                        candidatePlane,
-                        correctedPlanePoint,
-                        originalPointInCutRangeSpace,
-                        correctedPointInCutRangeSpace,
-                        cutRangeAxis,
-                        cutRangeMinimum,
-                        cutRangeMaximum,
-                        intersectionMinimum,
-                        intersectionMaximum,
-                        intersectionSegmentCount,
-                        hasPlaneTouchingEdges,
-                        splitFailure);
-                }
 
                 if (splitFailure != null)
                 {
                     lastTrajectorySplitFailure = splitFailure;
                     continue;
-                }
-
-                if (enableDiagnostics)
-                {
-                    LogCutRangePlaneSelectionDiagnostic(
-                        selectionMode,
-                        cutRangeAxis,
-                        cutRangeSpaceBounds,
-                        cutRangeMinimumNormalized,
-                        cutRangeMaximumNormalized,
-                        cutRangeMinimum,
-                        cutRangeMaximum,
-                        startIndex,
-                        endIndex,
-                        originalPointInCutRangeSpace,
-                        correctedPointInCutRangeSpace,
-                        intersectionMinimum,
-                        intersectionMaximum,
-                        intersectionSegmentCount,
-                        cutRangeGeometryEpsilon);
                 }
 
                 failureReason = null;
@@ -1019,24 +856,15 @@ public sealed partial class ChainsawMeshCutProcessor
                 activeBvhBounds,
                 localTipPositions,
                 localRootPositions,
-                sourceToCutRangeSpace,
+                ref cutRangeMatrices,
                 cutRangeAxis,
                 cutRangeSpaceBounds,
-                cutRangeMinimumNormalized,
-                cutRangeMaximumNormalized,
                 cutRangeMinimum,
                 cutRangeMaximum,
                 geometryEpsilon,
                 cutRangeGeometryEpsilon,
                 intersectionPointBuffer,
                 testedPlanes,
-                enableDiagnostics,
-                cutRequestId,
-                ref splitAttemptCount,
-                ref planeDistanceCacheCandidateCount,
-                ref planeDistanceCacheRequestCount,
-                ref planeDistanceCalculationCount,
-                ref planeDistanceCacheHitCount,
                 trySplitCandidate,
                 out failureReason))
         {
@@ -1256,20 +1084,19 @@ public sealed partial class ChainsawMeshCutProcessor
     }
     private static bool TryClampPlanePointToCutRange(
         Vector3 originalPlanePoint,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         float cutRangeMinimum,
         float cutRangeMaximum,
         out Vector3 correctedPlanePoint,
         out Vector3 originalPlanePointInCutRangeSpace,
-        out Vector3 correctedPlanePointInCutRangeSpace,
         out string failureReason)
     {
         originalPlanePointInCutRangeSpace =
-            sourceToCutRangeSpace.MultiplyPoint3x4(
+            cutRangeMatrices.SourceToRange.MultiplyPoint3x4(
                 originalPlanePoint);
 
-        correctedPlanePointInCutRangeSpace =
+        Vector3 correctedPlanePointInCutRangeSpace =
             originalPlanePointInCutRangeSpace;
 
         if (!IsFinite(
@@ -1294,11 +1121,8 @@ public sealed partial class ChainsawMeshCutProcessor
                 cutRangeMinimum,
                 cutRangeMaximum));
 
-        Matrix4x4 cutRangeSpaceToSource =
-            sourceToCutRangeSpace.inverse;
-
         correctedPlanePoint =
-            cutRangeSpaceToSource.MultiplyPoint3x4(
+            cutRangeMatrices.RangeToSource.MultiplyPoint3x4(
                 correctedPlanePointInCutRangeSpace);
 
         if (!IsFinite(
@@ -1321,23 +1145,18 @@ public sealed partial class ChainsawMeshCutProcessor
     private static bool TryCorrectPlaneToCutRange(
         Vector3 sourcePlaneNormal,
         Vector3 planePointInCutRangeSpace,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         Bounds cutRangeSpaceBounds,
         float cutRangeMinimum,
         float cutRangeMaximum,
         float cutRangeGeometryEpsilon,
-        out Plane correctedPlane,
-        out Vector3 correctedPointInSourceSpace,
-        out Vector3 correctedPointInCutRangeSpace)
+        out Plane correctedPlane)
     {
         correctedPlane = default;
-        correctedPointInSourceSpace = default;
-        correctedPointInCutRangeSpace = default;
 
-        Matrix4x4 cutRangeSpaceToSource = sourceToCutRangeSpace.inverse;
         Vector3 normalInCutRangeSpace =
-            cutRangeSpaceToSource.transpose.MultiplyVector(sourcePlaneNormal);
+            cutRangeMatrices.RangeToSourceTranspose.MultiplyVector(sourcePlaneNormal);
 
         if (!IsFinite(normalInCutRangeSpace) ||
             normalInCutRangeSpace.sqrMagnitude <= MIN_DIRECTION_SQR_MAGNITUDE)
@@ -1405,12 +1224,12 @@ public sealed partial class ChainsawMeshCutProcessor
             ? Mathf.Clamp(preferredAxisPosition, centerMinimum, centerMaximum)
             : safeMinimum + safeHalfWidth;
 
-        correctedPointInCutRangeSpace = boundsCenter;
+        Vector3 correctedPointInCutRangeSpace = boundsCenter;
         SetAxisValue(ref correctedPointInCutRangeSpace, cutRangeAxis, correctedAxisPosition);
-        correctedPointInSourceSpace = cutRangeSpaceToSource.MultiplyPoint3x4(correctedPointInCutRangeSpace);
+        Vector3 correctedPointInSourceSpace = cutRangeMatrices.RangeToSource.MultiplyPoint3x4(correctedPointInCutRangeSpace);
 
         // 非一様Scale・反転を含む場合も、点は逆行列、法線は転置行列でSourceへ戻す。
-        Vector3 correctedNormalInSourceSpace = sourceToCutRangeSpace.transpose.MultiplyVector(
+        Vector3 correctedNormalInSourceSpace = cutRangeMatrices.SourceToRangeTranspose.MultiplyVector(
             correctedNormalInCutRangeSpace.normalized);
         if (!IsFinite(correctedPointInSourceSpace) ||
             !IsFinite(correctedNormalInSourceSpace) ||
@@ -1440,26 +1259,12 @@ public sealed partial class ChainsawMeshCutProcessor
         float geometryEpsilon,
         float cutRangeGeometryEpsilon,
         List<Vector3> intersectionPointBuffer,
-        bool enableCacheDiagnostics,
-        int cutRequestId,
-        ref int planeDistanceCacheCandidateCount,
-        ref int planeDistanceCacheRequestCount,
-        ref int planeDistanceCalculationCount,
-        ref int planeDistanceCacheHitCount,
-        out float intersectionMinimum,
-        out float intersectionMaximum,
-        out int intersectionSegmentCount,
         out bool hasPlaneTouchingEdges,
         out string failureReason)
     {
-        intersectionMinimum =
-            float.PositiveInfinity;
-
-        intersectionMaximum =
-            float.NegativeInfinity;
-
-        intersectionSegmentCount =
-            0;
+        float intersectionMinimum = float.PositiveInfinity;
+        float intersectionMaximum = float.NegativeInfinity;
+        int intersectionSegmentCount = 0;
 
         hasPlaneTouchingEdges = false;
         bool hasPositiveTouchingEdge = false;
@@ -1477,11 +1282,6 @@ public sealed partial class ChainsawMeshCutProcessor
             failureReason =
                 "Cut Plane検証結果の作業バッファ構成がSource Meshと一致していません。";
             return false;
-        }
-
-        if (enableCacheDiagnostics)
-        {
-            planeDistanceCacheCandidateCount++;
         }
 
         int currentPlaneDistanceGeneration =
@@ -1508,15 +1308,9 @@ public sealed partial class ChainsawMeshCutProcessor
             }
         }
 
-        BvhPlaneCounts bvhCounts = activeBvhBounds != null
-            ? ClassifyBvh(bvh, activeBvhBounds, cutPlane, geometryEpsilon, triangleClassificationsBySubMesh)
-            : default;
-        int detailedTriangles = 0;
+        bool hasPrunedSubtree = activeBvhBounds != null &&
+            ClassifyBvh(bvh, activeBvhBounds, cutPlane, geometryEpsilon, triangleClassificationsBySubMesh);
         int intersectionTriangles = 0;
-        int distanceCountBefore = planeDistanceCalculationCount;
-        bool accepted = false;
-        try
-        {
         // BVH順ではなく元SubMesh・面順で評価し、範囲外判定と境界生成の順序を揃える。
         for (int subMeshIndex = 0; subMeshIndex < sourceTrianglesBySubMesh.Count; subMeshIndex++)
         {
@@ -1524,15 +1318,13 @@ public sealed partial class ChainsawMeshCutProcessor
             Span<byte> classifications = triangleClassificationsBySubMesh[subMeshIndex].AsSpan(0, triangles.Count / 3);
             for (int face = 0; face < classifications.Length; face++)
             {
-                if (bvhCounts.PrunedSubtrees != 0 && classifications[face] != 0)
+                if (hasPrunedSubtree && classifications[face] != 0)
                 {
                     int next = classifications.Slice(face).IndexOf((byte)0);
                     if (next < 0)
                         break;
                     face += next;
                 }
-                if (enableCacheDiagnostics)
-                    detailedTriangles++;
                 int triangleIndex = face * 3;
                 int indexA =
                     triangles[triangleIndex];
@@ -1559,11 +1351,7 @@ public sealed partial class ChainsawMeshCutProcessor
                         cutPlane,
                         sourceVertexPlaneDistances,
                         sourceVertexPlaneDistanceGenerations,
-                        currentPlaneDistanceGeneration,
-                        enableCacheDiagnostics,
-                        ref planeDistanceCacheRequestCount,
-                        ref planeDistanceCalculationCount,
-                        ref planeDistanceCacheHitCount);
+                        currentPlaneDistanceGeneration);
 
                 float distanceB =
                     GetOrCalculatePlaneDistance(
@@ -1572,11 +1360,7 @@ public sealed partial class ChainsawMeshCutProcessor
                         cutPlane,
                         sourceVertexPlaneDistances,
                         sourceVertexPlaneDistanceGenerations,
-                        currentPlaneDistanceGeneration,
-                        enableCacheDiagnostics,
-                        ref planeDistanceCacheRequestCount,
-                        ref planeDistanceCalculationCount,
-                        ref planeDistanceCacheHitCount);
+                        currentPlaneDistanceGeneration);
 
                 float distanceC =
                     GetOrCalculatePlaneDistance(
@@ -1585,11 +1369,7 @@ public sealed partial class ChainsawMeshCutProcessor
                         cutPlane,
                         sourceVertexPlaneDistances,
                         sourceVertexPlaneDistanceGenerations,
-                        currentPlaneDistanceGeneration,
-                        enableCacheDiagnostics,
-                        ref planeDistanceCacheRequestCount,
-                        ref planeDistanceCalculationCount,
-                        ref planeDistanceCacheHitCount);
+                        currentPlaneDistanceGeneration);
 
                 if (!IsFinite(distanceA) ||
                     !IsFinite(distanceB) ||
@@ -1721,55 +1501,22 @@ public sealed partial class ChainsawMeshCutProcessor
             return false;
         }
 
-        accepted = true;
         failureReason = null;
         return true;
-        }
-        finally
-        {
-            if (enableCacheDiagnostics)
-            {
-                Debug.Log($"[MeshCutBvhPlane] Request={cutRequestId}, Candidate={planeDistanceCacheCandidateCount}, " +
-                    $"AcceptedForSplit={accepted}, VisitedNodes={bvhCounts.VisitedNodes}, PrunedSubtrees={bvhCounts.PrunedSubtrees}, " +
-                    $"SkippedDescendantNodes={bvhCounts.SkippedDescendantNodes}, " +
-                    $"BulkPositive={bvhCounts.BulkPositiveTriangles}, BulkNegative={bvhCounts.BulkNegativeTriangles}, " +
-                    $"DetailedTriangles={detailedTriangles}, IntersectingTriangles={intersectionTriangles}, " +
-                    $"PlaneDistanceVertices={planeDistanceCalculationCount - distanceCountBefore}, " +
-                    $"Traversal={(activeBvhBounds == null ? "Linear" : bvhCounts.PrunedSubtrees == 0 ? "NoPrunedSubtrees" : "Bvh")}");
-            }
-        }
     }
-  private static float GetOrCalculatePlaneDistance(
+
+    private static float GetOrCalculatePlaneDistance(
         int sourceVertexIndex,
         Vector3 sourceVertexPosition,
         Plane cutPlane,
         float[] sourceVertexPlaneDistances,
         int[] sourceVertexPlaneDistanceGenerations,
-        int currentPlaneDistanceGeneration,
-        bool enableCacheDiagnostics,
-        ref int planeDistanceCacheRequestCount,
-        ref int planeDistanceCalculationCount,
-        ref int planeDistanceCacheHitCount)
+        int currentPlaneDistanceGeneration)
     {
-        if (enableCacheDiagnostics)
-        {
-            planeDistanceCacheRequestCount++;
-        }
-
         if (sourceVertexPlaneDistanceGenerations[sourceVertexIndex] ==
             currentPlaneDistanceGeneration)
         {
-            if (enableCacheDiagnostics)
-            {
-                planeDistanceCacheHitCount++;
-            }
-
             return sourceVertexPlaneDistances[sourceVertexIndex];
-        }
-
-        if (enableCacheDiagnostics)
-        {
-            planeDistanceCalculationCount++;
         }
 
         float distance =
@@ -1943,35 +1690,6 @@ public sealed partial class ChainsawMeshCutProcessor
             point);
     }
 
-    private static void LogPlaneDistanceCacheDiagnostic(
-        int sourceVertexCount,
-        bool usedArrayPoolGenerationBuffer,
-        int candidateCount,
-        int requestCount,
-        int calculationCount,
-        int cacheHitCount)
-    {
-        float cacheHitRate =
-            requestCount > 0
-                ? cacheHitCount * 100.0f / requestCount
-                : 0.0f;
-
-        string generationBufferSource =
-            usedArrayPoolGenerationBuffer
-                ? "ArrayPool"
-                : "Retained";
-
-        Debug.Log(
-            "[PlaneDistanceCache] " +
-            $"Vertices={sourceVertexCount}, " +
-            $"Candidates={candidateCount}, " +
-            $"Requests={requestCount}, " +
-            $"Calculations={calculationCount}, " +
-            $"CacheHits={cacheHitCount}, " +
-            $"HitRate={cacheHitRate:F2}%, " +
-            $"GenerationBuffer={generationBufferSource}");
-    }
-
     private static int[] AcquireSourceVertexPlaneDistanceGenerationBuffer(
         int requiredLength,
         out bool returnToPool,
@@ -2045,37 +1763,28 @@ public sealed partial class ChainsawMeshCutProcessor
         BvhBounds[] activeBvhBounds,
         IReadOnlyList<Vector3> localTipPositions,
         IReadOnlyList<Vector3> localRootPositions,
-        Matrix4x4 sourceToCutRangeSpace,
+        ref CutRangeMatrices cutRangeMatrices,
         MeshCutRangeAxis cutRangeAxis,
         Bounds cutRangeSpaceBounds,
-        float cutRangeMinimumNormalized,
-        float cutRangeMaximumNormalized,
         float cutRangeMinimum,
         float cutRangeMaximum,
         float geometryEpsilon,
         float cutRangeGeometryEpsilon,
         List<Vector3> intersectionPointBuffer,
         List<Plane> testedPlanes,
-        bool enableDiagnostics,
-        int cutRequestId,
-        ref int splitAttemptCount,
-        ref int planeDistanceCacheCandidateCount,
-        ref int planeDistanceCacheRequestCount,
-        ref int planeDistanceCalculationCount,
-        ref int planeDistanceCacheHitCount,
         Func<Plane, bool, string> trySplitCandidate,
         out string failureReason)
     {
-        Matrix4x4 cutRangeSpaceToSource =
-            sourceToCutRangeSpace.inverse;
+        Matrix4x4 sourceToCutRangeSpace = cutRangeMatrices.SourceToRange;
 
         Vector3 cutRangeAxisNormal =
             GetAxisDirection(
                 cutRangeAxis);
 
-        var candidateAxisPositions =
-            new List<float>(
-                localTipPositions.Count + 1);
+        using var axisPositionsLease = EnemyCutListPool<float>.Get(out var candidateAxisPositions);
+        int axisPositionCapacity = localTipPositions.Count + 1;
+        if (candidateAxisPositions.Capacity < axisPositionCapacity)
+            candidateAxisPositions.Capacity = axisPositionCapacity;
 
         for (int sampleIndex = localTipPositions.Count - 1;
              sampleIndex >= 0;
@@ -2163,8 +1872,6 @@ public sealed partial class ChainsawMeshCutProcessor
                 float tilt = Mathf.Min(0.2f, tiltMargin / tangentRadius);
                 candidateNormalInRangeSpace += tangent * ((tiltIndex % 2 == 0) ? tilt : -tilt);
             }
-            string selectionMode = isTilted ? "RangeTiltedFallback" : "AxisAlignedFallback";
-
             Vector3 planePointInCutRangeSpace =
                 cutRangeSpaceBounds.center;
 
@@ -2176,11 +1883,11 @@ public sealed partial class ChainsawMeshCutProcessor
             // TransformPlaneは非単位Scaleで法線と距離の縮尺がずれる場合がある。
             // Plane上の点と逆転置法線から再構成し、Source空間での切断位置を維持する。
             Vector3 planePointInSourceSpace =
-                cutRangeSpaceToSource.MultiplyPoint3x4(
+                cutRangeMatrices.RangeToSource.MultiplyPoint3x4(
                     planePointInCutRangeSpace);
 
             Vector3 planeNormalInSourceSpace =
-                sourceToCutRangeSpace.transpose.MultiplyVector(
+                cutRangeMatrices.SourceToRangeTranspose.MultiplyVector(
                     candidateNormalInRangeSpace);
 
             Plane planeInSourceSpace =
@@ -2219,15 +1926,6 @@ public sealed partial class ChainsawMeshCutProcessor
                     geometryEpsilon,
                     cutRangeGeometryEpsilon,
                     intersectionPointBuffer,
-                    enableDiagnostics,
-                    cutRequestId,
-                    ref planeDistanceCacheCandidateCount,
-                    ref planeDistanceCacheRequestCount,
-                    ref planeDistanceCalculationCount,
-                    ref planeDistanceCacheHitCount,
-                    out float intersectionMinimum,
-                    out float intersectionMaximum,
-                    out int intersectionSegmentCount,
                     out bool hasPlaneTouchingEdges,
                     out string candidateFailureReason))
             {
@@ -2237,54 +1935,11 @@ public sealed partial class ChainsawMeshCutProcessor
             }
 
             string splitFailure = trySplitCandidate(planeInSourceSpace, hasPlaneTouchingEdges);
-            if (enableDiagnostics)
-            {
-                LogSplitAttemptDiagnostic(
-                    cutRequestId,
-                    ++splitAttemptCount,
-                    selectionMode,
-                    candidateIndex,
-                    localTipPositions.Count,
-                    -1,
-                    -1,
-                    planeInSourceSpace,
-                    planePointInSourceSpace,
-                    planePointInCutRangeSpace,
-                    planePointInCutRangeSpace,
-                    cutRangeAxis,
-                    cutRangeMinimum,
-                    cutRangeMaximum,
-                    intersectionMinimum,
-                    intersectionMaximum,
-                    intersectionSegmentCount,
-                    hasPlaneTouchingEdges,
-                    splitFailure);
-            }
 
             if (splitFailure != null)
             {
                 lastSplitFailure = splitFailure;
                 continue;
-            }
-
-            if (enableDiagnostics)
-            {
-                LogCutRangePlaneSelectionDiagnostic(
-                    selectionMode,
-                    cutRangeAxis,
-                    cutRangeSpaceBounds,
-                    cutRangeMinimumNormalized,
-                    cutRangeMaximumNormalized,
-                    cutRangeMinimum,
-                    cutRangeMaximum,
-                    -1,
-                    -1,
-                    planePointInCutRangeSpace,
-                    planePointInCutRangeSpace,
-                    intersectionMinimum,
-                    intersectionMaximum,
-                    intersectionSegmentCount,
-                    cutRangeGeometryEpsilon);
             }
 
             failureReason = null;
@@ -2571,117 +2226,140 @@ public sealed partial class ChainsawMeshCutProcessor
         }
     }
 
-    private static bool TryValidateFinalCutBoundaryWithinRange(
-        IReadOnlyList<Vector3> cutBoundaryPoints,
-        Matrix4x4 sourceToCutRangeSpace,
-        MeshCutRangeAxis cutRangeAxis,
-        Bounds cutRangeSpaceBounds,
-        float cutRangeMinimum,
-        float cutRangeMaximum,
-        float cutRangeGeometryEpsilon,
-        bool enableDiagnostics,
-        out string failureReason)
+    // 候補が共有するのは同じ要求の行列だけ。実際に使う変換を初回に求める。
+    private struct CutRangeMatrices
     {
-        float boundaryMinimum =
-            float.PositiveInfinity;
+        internal readonly Matrix4x4 SourceToRange;
+        private Matrix4x4? rangeToSource;
+        private Matrix4x4? rangeToSourceTranspose;
+        private Matrix4x4? sourceToRangeTranspose;
 
-        float boundaryMaximum =
-            float.NegativeInfinity;
-
-        // Cap修復経路は線分の端点ペアではなく、グラフの頂点集合を渡すことがある。
-        // 有効範囲の判定に必要なのは各点の座標であり、点数の偶奇は条件ではない。
-        if (cutBoundaryPoints == null || cutBoundaryPoints.Count == 0)
+        internal CutRangeMatrices(Matrix4x4 sourceToRange)
         {
-            failureReason =
-                "最終切断境界点が取得できませんでした。";
-            return false;
+            SourceToRange = sourceToRange;
+            rangeToSource = null;
+            rangeToSourceTranspose = null;
+            sourceToRangeTranspose = null;
         }
 
-        for (int pointIndex = 0;
-             pointIndex < cutBoundaryPoints.Count;
-             pointIndex++)
+        internal Matrix4x4 RangeToSource
         {
-            if (!TryExpandCutBoundaryAxisRange(
-                    cutBoundaryPoints[pointIndex],
-                    sourceToCutRangeSpace,
-                    cutRangeAxis,
-                    ref boundaryMinimum,
-                    ref boundaryMaximum))
+            get
             {
-                failureReason =
-                    "最終CutSegmentをCut Range空間へ変換できませんでした。";
-                return false;
+                rangeToSource ??= SourceToRange.inverse;
+                return rangeToSource.Value;
             }
         }
 
-        float allowedMinimum =
-            cutRangeMinimum -
-            cutRangeGeometryEpsilon;
-
-        float allowedMaximum =
-            cutRangeMaximum +
-            cutRangeGeometryEpsilon;
-
-        if (boundaryMinimum < allowedMinimum ||
-            boundaryMaximum > allowedMaximum)
+        internal Matrix4x4 RangeToSourceTranspose
         {
-            failureReason =
-                "最終切断境界がCut Range外まで到達したため、Mesh生成を中止しました。" +
-                $" Boundary=[{boundaryMinimum:F6}, {boundaryMaximum:F6}]," +
-                $" Allowed=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}]," +
-                $" Axis={cutRangeAxis}";
-            return false;
+            get
+            {
+                rangeToSourceTranspose ??= RangeToSource.transpose;
+                return rangeToSourceTranspose.Value;
+            }
         }
 
-        if (enableDiagnostics)
+        internal Matrix4x4 SourceToRangeTranspose
         {
-            Debug.Log(
-                "[MeshCutBoundaryDiagnostic][FinalCutRangeValidation] " +
-                $"Axis={cutRangeAxis}, " +
-                $"MeshBounds=[{GetAxisValue(cutRangeSpaceBounds.min, cutRangeAxis):F6}, " +
-                $"{GetAxisValue(cutRangeSpaceBounds.max, cutRangeAxis):F6}], " +
-                $"AllowedRange=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}], " +
-                $"BoundaryRange=[{boundaryMinimum:F6}, {boundaryMaximum:F6}], " +
-                $"PointCount={cutBoundaryPoints.Count}");
+            get
+            {
+                sourceToRangeTranspose ??= SourceToRange.transpose;
+                return sourceToRangeTranspose.Value;
+            }
         }
-
-        failureReason = null;
-        return true;
-
     }
 
-    private static bool TryExpandCutBoundaryAxisRange(
-        Vector3 sourceSpacePoint,
-        Matrix4x4 sourceToCutRangeSpace,
-        MeshCutRangeAxis cutRangeAxis,
-        ref float boundaryMinimum,
-        ref float boundaryMaximum)
+    internal readonly struct CutBoundaryRange
     {
-        Vector3 pointInCutRangeSpace =
-            sourceToCutRangeSpace.MultiplyPoint3x4(
-                sourceSpacePoint);
+        private const string MissingBoundary = "最終切断境界点が取得できませんでした。";
+        private const string InvalidPosition = "最終CutSegmentをCut Range空間へ変換できませんでした。";
 
-        if (!IsFinite(pointInCutRangeSpace))
+        private readonly Matrix4x4 sourceToRange;
+        private readonly MeshCutRangeAxis axis;
+        private readonly float minimum;
+        private readonly float maximum;
+        private readonly float epsilon;
+
+        internal CutBoundaryRange(Matrix4x4 sourceToRange, MeshCutRangeAxis axis,
+            float minimum, float maximum, float epsilon)
         {
-            return false;
+            this.sourceToRange = sourceToRange;
+            this.axis = axis;
+            this.minimum = minimum;
+            this.maximum = maximum;
+            this.epsilon = epsilon;
         }
 
-        float axisPosition =
-            GetAxisValue(
-                pointInCutRangeSpace,
-                cutRangeAxis);
+        internal string ValidateSegments(List<MeshPlaneSplitter.CutSegment> segments)
+        {
+            if (segments.Count == 0)
+                return MissingBoundary;
 
-        boundaryMinimum =
-            Mathf.Min(
-                boundaryMinimum,
-                axisPosition);
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            foreach (var segment in segments)
+            {
+                if (!TryExpand(segment.First, ref boundaryMinimum, ref boundaryMaximum) ||
+                    !TryExpand(segment.Second, ref boundaryMinimum, ref boundaryMaximum))
+                    return InvalidPosition;
+            }
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
 
-        boundaryMaximum =
-            Mathf.Max(
-                boundaryMaximum,
-                axisPosition);
+        internal string ValidateNodes(List<CutBoundaryPlanarGraph.Node> nodes)
+        {
+            if (nodes.Count == 0)
+                return MissingBoundary;
 
-        return true;
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            foreach (var node in nodes)
+            {
+                if (!TryExpand(node.Position, ref boundaryMinimum, ref boundaryMaximum))
+                    return InvalidPosition;
+            }
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
+
+        internal string ValidateRepairedEdges(Vector3 first, Vector3 sharedPoint, Vector3 last)
+        {
+            // 修復で入れ替わった2本の辺を、従来と同じ端点順で検証する。
+            float boundaryMinimum = float.PositiveInfinity;
+            float boundaryMaximum = float.NegativeInfinity;
+            if (!TryExpand(first, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(sharedPoint, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(sharedPoint, ref boundaryMinimum, ref boundaryMaximum) ||
+                !TryExpand(last, ref boundaryMinimum, ref boundaryMaximum))
+                return InvalidPosition;
+            return ValidateExtents(boundaryMinimum, boundaryMaximum);
+        }
+
+        private bool TryExpand(Vector3 point, ref float boundaryMinimum, ref float boundaryMaximum)
+        {
+            Vector3 pointInCutRangeSpace = sourceToRange.MultiplyPoint3x4(point);
+            if (!IsFinite(pointInCutRangeSpace))
+                return false;
+
+            float axisPosition = GetAxisValue(pointInCutRangeSpace, axis);
+            boundaryMinimum = Mathf.Min(boundaryMinimum, axisPosition);
+            boundaryMaximum = Mathf.Max(boundaryMaximum, axisPosition);
+            return true;
+        }
+
+        private string ValidateExtents(float boundaryMinimum, float boundaryMaximum)
+        {
+            float allowedMinimum = minimum - epsilon;
+            float allowedMaximum = maximum + epsilon;
+            if (boundaryMinimum < allowedMinimum || boundaryMaximum > allowedMaximum)
+            {
+                return "最終切断境界がCut Range外まで到達したため、Mesh生成を中止しました。" +
+                    $" Boundary=[{boundaryMinimum:F6}, {boundaryMaximum:F6}]," +
+                    $" Allowed=[{minimum:F6}, {maximum:F6}]," +
+                    $" Axis={axis}";
+            }
+            return null;
+        }
     }
 
     private static bool IsValidVertexIndex(
@@ -2700,96 +2378,22 @@ public sealed partial class ChainsawMeshCutProcessor
         return (first - second).sqrMagnitude <=
                geometryEpsilon * geometryEpsilon;
     }
+}
 
-    /// <summary>
-    /// 分割を実行した候補の入力Planeと成否を、成功・失敗にかかわらず1試行につき1件記録する。
-    /// CandidateIndexは各探索内の0始まりの評価順。Fallbackでは重複除外・優先順位適用後の軸位置順を表す。
-    /// </summary>
-    private static void LogSplitAttemptDiagnostic(
-        int cutRequestId,
-        int splitAttempt,
-        string selectionMode,
-        int candidateIndex,
-        int sampleCount,
-        int trajectoryStartIndex,
-        int trajectoryEndIndex,
-        Plane plane,
-        Vector3 planePointInSourceSpace,
-        Vector3 originalPointInCutRangeSpace,
-        Vector3 correctedPointInCutRangeSpace,
-        MeshCutRangeAxis cutRangeAxis,
-        float cutRangeMinimum,
-        float cutRangeMaximum,
-        float intersectionMinimum,
-        float intersectionMaximum,
-        int intersectionSegmentCount,
-        bool hasPlaneTouchingEdges,
-        string splitFailure)
+// 切断の同期呼び出しごとに別のListを貸し出す。極端に大きい入力の容量はシーンをまたいで保持しない。
+internal static class EnemyCutListPool<T>
+{
+    private const int MaximumRetainedCapacity = 1024;
+    private static readonly ObjectPool<List<T>> pool =
+        new ObjectPool<List<T>>(() => new List<T>(), actionOnRelease: Release, maxSize: 8);
+
+    internal static PooledObject<List<T>> Get(out List<T> list) => pool.Get(out list);
+
+    private static void Release(List<T> list)
     {
-        string trajectorySamples = trajectoryStartIndex >= 0
-            ? $"{trajectoryStartIndex}-{trajectoryEndIndex}"
-            : "N/A";
-
-        Debug.Log(
-            "[MeshCutSplitAttemptDiagnostic] " +
-            $"CutRequestId={cutRequestId}, Frame={Time.frameCount}, " +
-            $"SplitAttempt={splitAttempt}, Mode={selectionMode}, " +
-            $"CandidateIndex={candidateIndex}, SampleCount={sampleCount}, " +
-            $"TrajectorySamples={trajectorySamples}, " +
-            $"Success={splitFailure == null}\n" +
-            $"PlanePointSourceSpace={FormatDiagnosticVector3(planePointInSourceSpace)}, " +
-            $"PlaneNormalSourceSpace={FormatDiagnosticVector3(plane.normal)}, " +
-            $"PlaneDistance={plane.distance:R}\n" +
-            $"OriginalPointCutRangeSpace={FormatDiagnosticVector3(originalPointInCutRangeSpace)}, " +
-            $"CorrectedPointCutRangeSpace={FormatDiagnosticVector3(correctedPointInCutRangeSpace)}\n" +
-            $"Axis={cutRangeAxis}, AllowedRange=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}], " +
-            $"BoundaryRange=[{intersectionMinimum:F6}, {intersectionMaximum:F6}], " +
-            $"IntersectionSegmentCount={intersectionSegmentCount}, " +
-            $"HasPlaneTouchingEdges={hasPlaneTouchingEdges}\n" +
-            $"FailureReason={splitFailure ?? "None"}");
-    }
-
-    /// <summary>
-    /// 採用したCut Planeが、実切断境界まで含めてCut Range内に収まっていることを記録する。
-    /// </summary>
-    private static void LogCutRangePlaneSelectionDiagnostic(
-        string selectionMode,
-        MeshCutRangeAxis cutRangeAxis,
-        Bounds cutRangeSpaceBounds,
-        float cutRangeMinimumNormalized,
-        float cutRangeMaximumNormalized,
-        float cutRangeMinimum,
-        float cutRangeMaximum,
-        int trajectoryStartIndex,
-        int trajectoryEndIndex,
-        Vector3 originalPlanePointInCutRangeSpace,
-        Vector3 correctedPlanePointInCutRangeSpace,
-        float intersectionMinimum,
-        float intersectionMaximum,
-        int intersectionSegmentCount,
-        float cutRangeGeometryEpsilon)
-    {
-        Debug.Log(
-            "[MeshCutBoundaryDiagnostic][CutRangePlaneSelection] " +
-            $"Mode={selectionMode}, " +
-            $"Axis={cutRangeAxis}, " +
-            $"MeshBounds=[{GetAxisValue(cutRangeSpaceBounds.min, cutRangeAxis):F6}, " +
-            $"{GetAxisValue(cutRangeSpaceBounds.max, cutRangeAxis):F6}], " +
-            $"NormalizedRange=[{cutRangeMinimumNormalized:F6}, {cutRangeMaximumNormalized:F6}], " +
-            $"AllowedRange=[{cutRangeMinimum:F6}, {cutRangeMaximum:F6}], " +
-            $"BoundaryRange=[{intersectionMinimum:F6}, {intersectionMaximum:F6}], " +
-            $"BoundarySegmentCount={intersectionSegmentCount}, " +
-            $"TrajectorySamples={trajectoryStartIndex}-{trajectoryEndIndex}, " +
-            $"CutRangeGeometryEpsilon={cutRangeGeometryEpsilon:E6}\n" +
-            $"OriginalPointCutRangeSpace={FormatDiagnosticVector3(originalPlanePointInCutRangeSpace)}\n" +
-            $"CorrectedPointCutRangeSpace={FormatDiagnosticVector3(correctedPlanePointInCutRangeSpace)}");
-    }
-
-    private static string FormatDiagnosticVector3(
-        Vector3 value)
-    {
-        return
-            $"({value.x:F6}, {value.y:F6}, {value.z:F6})";
+        list.Clear();
+        if (list.Capacity > MaximumRetainedCapacity)
+            list.Capacity = 0;
     }
 }
 

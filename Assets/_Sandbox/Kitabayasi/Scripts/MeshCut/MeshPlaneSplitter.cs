@@ -16,11 +16,6 @@ using UnityEngine.Rendering;
 public sealed class MeshPlaneSplitter
 {
 
-    private (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
-        bool FinalMeshGenerationStarted, int DeferredSourceTriangles) normalSplitProgress;
-    internal (bool CapAttempted, bool CapSucceeded, bool PieceGenerationStarted,
-        bool FinalMeshGenerationStarted, int DeferredSourceTriangles) LastNormalSplitProgress => normalSplitProgress;
-
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
     // 8分割1回のCreatePieceMeshBuildersだけを対象にする。途中で文字列/配列を生成しない。
     private static bool targetCountBuilderDiagnosticsEnabled;
@@ -753,7 +748,6 @@ public sealed class MeshPlaneSplitter
         PLANE_TOUCHING_EDGE_POSITIVE_SIDE_MASK |
         PLANE_TOUCHING_EDGE_NEGATIVE_SIDE_MASK;
 
-    private const int MAX_DEGENERATE_SEGMENT_DIAGNOSTIC_DETAILS = 30;
     private const float SOURCE_SPLIT_VERTEX_MATCH_EPSILON_SCALE = 0.1f;
     // 現在のProfiler結果と既知のSource Vertex数（約30,002）を収容する。
     // 通常のEnemy死亡ではこの専用Bufferを直接再利用し、ArrayPoolへ所有権を渡さない。
@@ -787,10 +781,6 @@ public sealed class MeshPlaneSplitter
     private static readonly Stack<List<int>> cutPointIndexListPool =
         new Stack<List<int>>();
 
-    // 食い込み分割の境界構築中だけ借りるセル索引。ノードは既存ListのIndexで参照する。
-    private static readonly Stack<Dictionary<Vector3Int, int>> boundarySpatialLookupPool =
-        new Stack<Dictionary<Vector3Int, int>>();
-
     private static readonly Stack<List<Vector3>> sourceNormalListPool =
         new Stack<List<Vector3>>();
 
@@ -805,11 +795,6 @@ public sealed class MeshPlaneSplitter
     // 貸し出し中のBuilderはこのListへ含めず、同時分割でも共有しない。
     private static readonly List<PieceMeshBuilder> pieceMeshBuilderPool =
         new List<PieceMeshBuilder>(NORMAL_SPLIT_OUTPUT_COUNT);
-
-    // Boundary診断がSource Triangleを再取得する場合だけ使用する。
-    // 通常分割本体のTriangleはChainsawMeshCutProcessorから受け取るため、再取得しない。
-    private static readonly Stack<List<int>> diagnosticTriangleIndexListPool =
-        new Stack<List<int>>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void InitializeSourceVertexDataBuffer()
@@ -1001,8 +986,8 @@ public sealed class MeshPlaneSplitter
                     null, null, null, null, null,
                     "MeshPlaneSplit_FirstPiece",
                     "MeshPlaneSplit_SecondPiece",
-                    null, false, false, false, false,
-                    out _, out _, out _,
+                    null, false, false, false,
+                    out _, out _, null,
                     out firstPiece, out secondPiece,
                     out failureReason,
                     cutEmissionSources: cutEmissionSources);
@@ -1040,107 +1025,57 @@ public sealed class MeshPlaneSplitter
         out Mesh secondPieceMesh,
         out string failureReason)
     {
-        return TrySplit(
+        return TrySplitInternal(
             sourceMesh,
             cutPlane,
             cutSurfaceUvScale,
+            null,
+            null,
+            null,
+            null,
+            null,
             "MeshPlaneSplit_FirstPiece",
             "MeshPlaneSplit_SecondPiece",
             null,
             false,
             false,
+            false,
             out firstPieceMesh,
             out secondPieceMesh,
+            null,
             out failureReason);
     }
 
-    /// <summary>
-    /// Mesh分割に加えて、生成された切断境界へ利用側固有の制約を適用する。
-    /// </summary>
-    /// <remarks>
-    /// 境界検証はCutSegment生成後かつCap生成前に行う。通常攻撃のCut Rangeのような
-    /// 利用側固有ルールをMesh分割アルゴリズムへ依存させず、補正済みPlaneの実切断境界も検証するための内部入口。
-    /// Plane上頂点fan対応は呼び出し側で必要な場合だけ有効にする。
-    /// </remarks>
-    internal bool TrySplit(
-        Mesh sourceMesh,
-        Plane cutPlane,
-        float cutSurfaceUvScale,
-        string firstPieceMeshName,
-        string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
-        bool enableDiagnostics,
-        bool enablePlaneTouchingVertexFanHandling,
-        out Mesh firstPieceMesh,
-        out Mesh secondPieceMesh,
-        out string failureReason)
+    // TryCutが同じ元Mesh（または1回のBake結果）を使う候補試行の間だけBufferを所有する。
+    internal sealed class NormalSplitSourceData : IDisposable
     {
-        return TrySplitInternal(
-            sourceMesh,
-            cutPlane,
-            cutSurfaceUvScale,
-            null,
-            null,
-            null,
-            null,
-            null,
-            firstPieceMeshName,
-            secondPieceMeshName,
-            cutBoundaryValidator,
-            enableDiagnostics,
-            enablePlaneTouchingVertexFanHandling,
-            false,
-            false,
-            out firstPieceMesh,
-            out secondPieceMesh,
-            out _,
-            out failureReason);
-    }
+        private bool returnToPool;
+        internal bool HasCurrentTriangleIndices { get; }
+        internal VertexData[] Vertices { get; private set; }
+        internal bool HasTangents { get; private set; }
+        internal int FirstCutConnectivityVertexId { get; private set; }
+        internal int DeferredTriangleCount { get; private set; }
 
-    /// <summary>
-    /// 事前に同じPlaneで検証済みのTriangle情報を再利用してMeshを分割する。
-    /// </summary>
-    /// <remarks>
-    /// 通常攻撃のCut Plane検証で確定済みの頂点距離とTriangle分類を再利用し、
-    /// 採用Planeに対するGetTriangles・Plane距離計算・Triangle再分類を繰り返さない。
-    /// Mesh構築、頂点属性補間、切断面生成は従来どおりこのクラスが担当する。
-    /// </remarks>
-    internal bool TrySplit(
-        Mesh sourceMesh,
-        Plane cutPlane,
-        float cutSurfaceUvScale,
-        IReadOnlyList<Vector3> sourceVertices,
-        IReadOnlyList<List<int>> sourceTrianglesBySubMesh,
-        float[] sourceVertexPlaneDistances,
-        IReadOnlyList<byte[]> triangleClassificationsBySubMesh,
-        string firstPieceMeshName,
-        string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
-        bool enableDiagnostics,
-        out Mesh firstPieceMesh,
-        out Mesh secondPieceMesh,
-        out string failureReason)
-    {
-        return TrySplitInternal(
-            sourceMesh,
-            cutPlane,
-            cutSurfaceUvScale,
-            sourceVertices,
-            sourceTrianglesBySubMesh,
-            sourceVertexPlaneDistances,
-            triangleClassificationsBySubMesh,
-            null,
-            firstPieceMeshName,
-            secondPieceMeshName,
-            cutBoundaryValidator,
-            enableDiagnostics,
-            false,
-            false,
-            false,
-            out firstPieceMesh,
-            out secondPieceMesh,
-            out _,
-            out failureReason);
+        internal NormalSplitSourceData(bool hasCurrentTriangleIndices)
+        {
+            HasCurrentTriangleIndices = hasCurrentTriangleIndices;
+        }
+
+        internal void Store(VertexData[] vertices, bool pooled, bool hasTangents,
+            int firstCutConnectivityVertexId, int deferredTriangleCount)
+        {
+            returnToPool = pooled;
+            HasTangents = hasTangents;
+            FirstCutConnectivityVertexId = firstCutConnectivityVertexId;
+            DeferredTriangleCount = deferredTriangleCount;
+            Vertices = vertices;
+        }
+
+        public void Dispose()
+        {
+            ReleaseSourceVertexDataBuffer(Vertices, returnToPool);
+            Vertices = null;
+        }
     }
 
     /// <summary>
@@ -1162,21 +1097,22 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> sourceConnectivityVertexIds,
         string firstSideMeshNamePrefix,
         string secondSideMeshNamePrefix,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
-        bool enableDiagnostics,
+        ChainsawMeshCutProcessor.CutBoundaryRange cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool keepCutSidesAsSinglePieces,
-        out List<Mesh> pieceMeshes,
+        List<Mesh> pieceMeshes,
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = true,
-        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null,
+        NormalSplitSourceData normalSplitSourceData = null)
     {
-        normalSplitProgress = default;
         cutEmissionSources?.Clear();
-        bool succeeded =
-            TrySplitInternal(
+        bool succeeded = false;
+        try
+        {
+            succeeded = TrySplitInternal(
                 sourceMesh,
                 cutPlane,
                 cutSurfaceUvScale,
@@ -1187,26 +1123,30 @@ public sealed class MeshPlaneSplitter
                 sourceConnectivityVertexIds,
                 firstSideMeshNamePrefix,
                 secondSideMeshNamePrefix,
-                cutBoundaryValidator,
-                enableDiagnostics,
+                cutBoundaryRange,
                 enablePlaneTouchingVertexFanHandling,
                 true,
                 keepCutSidesAsSinglePieces,
                 out _,
                 out _,
-                out pieceMeshes,
+                pieceMeshes,
                 out failureReason,
                 getSourceSurfaceComponents,
                 sourcePlaneDistanceCache,
                 useCapFastPath,
-                cutEmissionSources);
-
-        if (!succeeded && pieceMeshes == null)
-        {
-            pieceMeshes = new List<Mesh>();
+                cutEmissionSources,
+                normalSplitSourceData);
+            return succeeded;
         }
-
-        return succeeded;
+        finally
+        {
+            if (!succeeded)
+            {
+                DestroyMeshes(pieceMeshes);
+                pieceMeshes.Clear();
+                cutEmissionSources?.Clear();
+            }
+        }
     }
 
     private bool TrySplitInternal(
@@ -1220,28 +1160,23 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> cachedSourceConnectivityVertexIds,
         string firstPieceMeshName,
         string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
-        bool enableDiagnostics,
+        ChainsawMeshCutProcessor.CutBoundaryRange? cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool splitConnectedComponents,
         bool keepCutSidesAsSinglePieces,
         out Mesh firstPieceMesh,
         out Mesh secondPieceMesh,
-        out List<Mesh> connectedPieceMeshes,
+        List<Mesh> connectedPieceMeshes,
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false,
-        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null,
+        NormalSplitSourceData normalSplitSourceData = null)
     {
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
-        connectedPieceMeshes = null;
-
-#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
-        enableDiagnostics = false;
-#endif
 
         if (!ValidateInputs(
                 sourceMesh,
@@ -1267,21 +1202,11 @@ public sealed class MeshPlaneSplitter
                 triangleClassificationsBySubMesh,
                 out failureReason))
         {
-            if (splitConnectedComponents)
-            {
-                failureReason =
-                    "通常攻撃の事前検証済みTriangle情報が不正なため、" +
-                    "Source Meshの再走査へフォールバックせず分割を中止します。 " +
-                    failureReason;
-                return false;
-            }
-
-            // 従来の2Mesh分割経路では互換性を維持し、キャッシュ不整合時のみ再走査へ戻す。
-            sourceVertices = null;
-            sourceTrianglesBySubMesh = null;
-            sourceVertexPlaneDistances = null;
-            triangleClassificationsBySubMesh = null;
-            failureReason = null;
+            failureReason =
+                "通常攻撃の事前検証済みTriangle情報が不正なため、" +
+                "Source Meshの再走査へフォールバックせず分割を中止します。 " +
+                failureReason;
+            return false;
         }
 
         float geometryEpsilon =
@@ -1300,21 +1225,21 @@ public sealed class MeshPlaneSplitter
             cachedSourceConnectivityVertexIds,
             firstPieceMeshName,
             secondPieceMeshName,
-            cutBoundaryValidator,
-            enableDiagnostics,
+            cutBoundaryRange,
             enablePlaneTouchingVertexFanHandling,
             splitConnectedComponents,
             keepCutSidesAsSinglePieces,
             out firstPieceMesh,
             out secondPieceMesh,
-            out connectedPieceMeshes,
+            connectedPieceMeshes,
             out _,
             out _,
             out failureReason,
             getSourceSurfaceComponents,
             sourcePlaneDistanceCache,
             useCapFastPath,
-            cutEmissionSources);
+            cutEmissionSources,
+            normalSplitSourceData);
 
         }
     }
@@ -1471,26 +1396,25 @@ public sealed class MeshPlaneSplitter
         IReadOnlyList<int> cachedSourceConnectivityVertexIds,
         string firstPieceMeshName,
         string secondPieceMeshName,
-        Func<IReadOnlyList<Vector3>, string> cutBoundaryValidator,
-        bool enableDiagnostics,
+        ChainsawMeshCutProcessor.CutBoundaryRange? cutBoundaryRange,
         bool enablePlaneTouchingVertexFanHandling,
         bool splitConnectedComponents,
         bool keepCutSidesAsSinglePieces,
         out Mesh firstPieceMesh,
         out Mesh secondPieceMesh,
-        out List<Mesh> connectedPieceMeshes,
+        List<Mesh> connectedPieceMeshes,
         out PieceMeshBuilder firstWorkingPiece,
         out PieceMeshBuilder secondWorkingPiece,
         out string failureReason,
         Func<int[][]> getSourceSurfaceComponents = null,
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false,
-        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null)
+        List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null,
+        NormalSplitSourceData normalSplitSourceData = null)
     {
         {
         firstPieceMesh = null;
         secondPieceMesh = null;
-        connectedPieceMeshes = null;
         firstWorkingPiece = null;
         secondWorkingPiece = null;
 
@@ -1507,10 +1431,12 @@ public sealed class MeshPlaneSplitter
             cachedSourceVertices != null;
         bool deferUncutTriangles = splitConnectedComponents && useCachedTriangleValidation && !useWorkingPiece;
 
-        IReadOnlyList<Vector3> sourceVertices;
-        IReadOnlyList<Vector3> sourceNormals;
-        IReadOnlyList<Vector2> sourceUv;
-        IReadOnlyList<Vector4> sourceTangents;
+        IReadOnlyList<Vector3> sourceVertices = useWorkingPiece ? sourceWorkingPiece.Vertices : cachedSourceVertices;
+        IReadOnlyList<Vector3> sourceNormals = null;
+        IReadOnlyList<Vector2> sourceUv = null;
+        IReadOnlyList<Vector4> sourceTangents = null;
+        bool hasUv = false;
+        bool hasTangents = normalSplitSourceData?.HasTangents ?? false;
 
         List<Vector3> sourceVertexBuffer = null;
         List<Vector3> sourceNormalBuffer = null;
@@ -1532,7 +1458,9 @@ public sealed class MeshPlaneSplitter
         HashSet<int> planeSourceIds = null;
         List<CutBoundaryPlanarGraph> validatedCapGraphs = null;
         bool capFastPathSucceeded = false;
-        VertexData[] sourceVertexDataByIndex = null;
+        VertexData[] sourceVertexDataByIndex = normalSplitSourceData?.Vertices;
+        bool reuseSourceVertexData = sourceVertexDataByIndex != null;
+        VertexData[] ownedSourceVertexData = null;
         bool returnSourceVertexDataBufferToPool = false;
         float[] sourcePlaneDistances = null;
         int deferredTriangleCursor = 0;
@@ -1541,68 +1469,57 @@ public sealed class MeshPlaneSplitter
 
         try
         {
-            if (useWorkingPiece)
+            if (sourceVertices == null)
             {
-                // 中間Pieceを読み取る。Unity Mesh化もList間コピーも不要。
-                sourceVertices = sourceWorkingPiece.Vertices;
-                sourceNormals = sourceWorkingPiece.Normals;
-                sourceUv = sourceWorkingPiece.Uv;
-                sourceTangents = sourceWorkingPiece.Tangents;
+                sourceVertexBuffer = AcquireReusableList(sourceVertexListPool, sourceMesh.vertexCount);
+                sourceMesh.GetVertices(sourceVertexBuffer);
+                sourceVertices = sourceVertexBuffer;
             }
-            else
+
+            if (!reuseSourceVertexData)
             {
-                if (useCachedTriangleValidation)
+                if (useWorkingPiece)
                 {
-                    sourceVertices = cachedSourceVertices;
+                    // 中間Pieceを読み取る。Unity Mesh化もList間コピーも不要。
+                    sourceNormals = sourceWorkingPiece.Normals;
+                    sourceUv = sourceWorkingPiece.Uv;
+                    sourceTangents = sourceWorkingPiece.Tangents;
                 }
                 else
                 {
-                    sourceVertexBuffer = AcquireReusableList(
-                        sourceVertexListPool, sourceMesh.vertexCount);
-                    sourceMesh.GetVertices(sourceVertexBuffer);
-                    sourceVertices = sourceVertexBuffer;
-                }
-
-                sourceNormalBuffer = AcquireReusableList(
-                    sourceNormalListPool, sourceVertices.Count);
-                sourceUvBuffer = AcquireReusableList(
-                    sourceUvListPool, sourceVertices.Count);
-                sourceTangentBuffer = AcquireReusableList(
-                    sourceTangentListPool, sourceVertices.Count);
-
-                // 通常攻撃の取得経路は変更しない。
-                {
+                    sourceNormalBuffer = AcquireReusableList(sourceNormalListPool, sourceVertices.Count);
+                    sourceUvBuffer = AcquireReusableList(sourceUvListPool, sourceVertices.Count);
+                    sourceTangentBuffer = AcquireReusableList(sourceTangentListPool, sourceVertices.Count);
                     sourceMesh.GetNormals(sourceNormalBuffer);
                     sourceMesh.GetUVs(0, sourceUvBuffer);
                     sourceMesh.GetTangents(sourceTangentBuffer);
+                    sourceNormals = sourceNormalBuffer;
+                    sourceUv = sourceUvBuffer;
+                    sourceTangents = sourceTangentBuffer;
                 }
-                sourceNormals = sourceNormalBuffer;
-                sourceUv = sourceUvBuffer;
-                sourceTangents = sourceTangentBuffer;
-            }
 
-            if (sourceNormals.Count != sourceVertices.Count)
-            {
-                failureReason =
-                    "切断対象Meshに頂点数と一致するNormalがありません。";
-                return false;
-            }
+                if (sourceNormals.Count != sourceVertices.Count)
+                {
+                    failureReason =
+                        "切断対象Meshに頂点数と一致するNormalがありません。";
+                    return false;
+                }
 
-            bool hasUv = sourceUv.Count > 0;
-            if (hasUv && sourceUv.Count != sourceVertices.Count)
-            {
-                failureReason =
-                    "切断対象MeshのUV0数が頂点数と一致していません。";
-                return false;
-            }
+                hasUv = sourceUv.Count > 0;
+                if (hasUv && sourceUv.Count != sourceVertices.Count)
+                {
+                    failureReason =
+                        "切断対象MeshのUV0数が頂点数と一致していません。";
+                    return false;
+                }
 
-            bool hasTangents =
-                sourceTangents.Count > 0;
-            if (hasTangents && sourceTangents.Count != sourceVertices.Count)
-            {
-                failureReason =
-                    "切断対象MeshのTangent数が頂点数と一致していません。";
-                return false;
+                hasTangents = sourceTangents.Count > 0;
+                if (hasTangents && sourceTangents.Count != sourceVertices.Count)
+                {
+                    failureReason =
+                        "切断対象MeshのTangent数が頂点数と一致していません。";
+                    return false;
+                }
             }
 
         int originalSubMeshCount = useWorkingPiece
@@ -1624,8 +1541,10 @@ public sealed class MeshPlaneSplitter
             : cachedSourceConnectivityVertexIds ??
                 MeshConnectedComponentSplitter.BuildConnectedVertexIds(sourceVertices, sourceBounds);
 
-        int nextConnectivityVertexId = GetNextConnectivityVertexId(sourceConnectivityVertexIds);
-        int firstCutConnectivityVertexId = nextConnectivityVertexId;
+        int firstCutConnectivityVertexId = reuseSourceVertexData
+            ? normalSplitSourceData.FirstCutConnectivityVertexId
+            : GetNextConnectivityVertexId(sourceConnectivityVertexIds);
+        int nextConnectivityVertexId = firstCutConnectivityVertexId;
         var cutConnectivityVertexIdsBySourceEdge = new Dictionary<long, int>();
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -1651,12 +1570,6 @@ public sealed class MeshPlaneSplitter
         cutPointSourceEdgeVertexIndexB = AcquireReusableList(cutPointIndexListPool, 3);
         cutPointConnectivityVertexIds = AcquireReusableList(cutPointIndexListPool, 3);
 
-        int positiveOnlyTriangleCount = 0;
-        int negativeOnlyTriangleCount = 0;
-        int intersectingTriangleCount = 0;
-        int degenerateCutSegmentCount = 0;
-        int loggedDegenerateCutSegmentCount = 0;
-
         int positiveSourceVertexCount = 0;
         int negativeSourceVertexCount = 0;
         int onPlaneSourceVertexCount = 0;
@@ -1666,28 +1579,25 @@ public sealed class MeshPlaneSplitter
             deferredTriangleSides[index] = side;
             int sideIndex = side == TRIANGLE_CLASSIFICATION_POSITIVE ? 0 : 1;
             deferredTriangleCounts[subMesh * 2 + sideIndex]++;
-            if (enableDiagnostics)
-            {
-                normalSplitProgress.DeferredSourceTriangles++;
-                if (side == TRIANGLE_CLASSIFICATION_POSITIVE) positiveOnlyTriangleCount++;
-                else negativeOnlyTriangleCount++;
-            }
         }
 
         {
-                sourceVertexDataByIndex =
-                    AcquireSourceVertexDataBuffer(
-                        sourceVertices.Count,
-                        out returnSourceVertexDataBufferToPool);
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (isTargetCountSplit && triangleLoopDiagnosticsActive)
+                if (!reuseSourceVertexData)
                 {
-                    if (returnSourceVertexDataBufferToPool)
-                        triangleLoopTemporarySourceArrayPoolRents++;
-                    else
-                        triangleLoopDedicatedSourceBufferUses++;
-                }
+                    sourceVertexDataByIndex = ownedSourceVertexData =
+                        AcquireSourceVertexDataBuffer(
+                            sourceVertices.Count,
+                            out returnSourceVertexDataBufferToPool);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    if (isTargetCountSplit && triangleLoopDiagnosticsActive)
+                    {
+                        if (returnSourceVertexDataBufferToPool)
+                            triangleLoopTemporarySourceArrayPoolRents++;
+                        else
+                            triangleLoopDedicatedSourceBufferUses++;
+                    }
 #endif
+                }
 
                 if (isTargetCountSplit && !useCachedTriangleValidation)
                 {
@@ -1700,72 +1610,74 @@ public sealed class MeshPlaneSplitter
 #endif
                 }
 
-                // Source Mesh由来の頂点属性はTriangle間で共有されるため、
-                // Source Vertexごとに一度だけVertexData化し、TriangleループではIndex参照だけを行う。
-                // Plane交差で生成されるCut VertexはこのBufferへ入れず、従来どおり補間処理で生成する。
+                int deferredTriangleCount = 0;
                 if (deferUncutTriangles)
                 {
-                    int triangleCount = 0;
-                    foreach (var indices in cachedSourceTrianglesBySubMesh)
-                        triangleCount = checked(triangleCount + indices.Count / 3);
-                    deferredTriangleSides = ArrayPool<byte>.Shared.Rent(triangleCount);
+                    if (reuseSourceVertexData)
+                        deferredTriangleCount = normalSplitSourceData.DeferredTriangleCount;
+                    else
+                        foreach (var indices in cachedSourceTrianglesBySubMesh)
+                            deferredTriangleCount = checked(deferredTriangleCount + indices.Count / 3);
+                    deferredTriangleSides = ArrayPool<byte>.Shared.Rent(deferredTriangleCount);
                     deferredTriangleCounts = ArrayPool<int>.Shared.Rent(checked(originalSubMeshCount * 2));
                     Array.Clear(deferredTriangleCounts, 0, originalSubMeshCount * 2);
                 }
 
+                bool collectPlaneSourceIds = deferUncutTriangles && enablePlaneTouchingVertexFanHandling;
+                if (!reuseSourceVertexData || collectPlaneSourceIds || sourcePlaneDistances != null)
                 {
 #if UNITY_EDITOR
-                List<Vector3> sourceEmissionUv = sourceWorkingPiece?.GetEmissionUv();
+                    List<Vector3> sourceEmissionUv = sourceWorkingPiece?.GetEmissionUv();
 #endif
-                for (int sourceVertexIndex = 0;
-                     sourceVertexIndex < sourceVertices.Count;
-                     sourceVertexIndex++)
-                {
-                    sourceVertexDataByIndex[sourceVertexIndex] =
-                        CreateVertexData(
-                            sourceVertexIndex,
-                            sourceVertices,
-                            sourceNormals,
-                            sourceUv,
-                            sourceTangents,
-                            hasUv,
-                            hasTangents,
-                            sourceConnectivityVertexIds);
+                    for (int sourceVertexIndex = 0; sourceVertexIndex < sourceVertices.Count; sourceVertexIndex++)
+                    {
+                        if (!reuseSourceVertexData)
+                        {
+                            VertexData vertex = CreateVertexData(sourceVertexIndex, sourceVertices, sourceNormals,
+                                sourceUv, sourceTangents, hasUv, hasTangents, sourceConnectivityVertexIds);
 #if UNITY_EDITOR
-                    if (sourceEmissionUv != null && sourceEmissionUv[sourceVertexIndex].z > 0f)
-                        sourceVertexDataByIndex[sourceVertexIndex] =
-                            sourceVertexDataByIndex[sourceVertexIndex].WithEmissionUv(sourceEmissionUv[sourceVertexIndex]);
+                            if (sourceEmissionUv != null && sourceEmissionUv[sourceVertexIndex].z > 0f)
+                                vertex = vertex.WithEmissionUv(sourceEmissionUv[sourceVertexIndex]);
 #endif
-                    // Plane上Edge用の経路では鞍点走査をしないため、ここで近傍IDを収集する。
-                    if (deferUncutTriangles && enablePlaneTouchingVertexFanHandling &&
-                        Mathf.Abs(GetSourcePlaneDistance(sourceVertexIndex, sourceVertices, cutPlane,
-                            cachedSourceVertexPlaneDistances, sourcePlaneDistanceCache, onlyNearPlane: true)) <= geometryEpsilon)
-                    {
-                        planeSourceIds ??= new HashSet<int>();
-                        planeSourceIds.Add(sourceConnectivityVertexIds[sourceVertexIndex]);
-                    }
-                    if (sourcePlaneDistances != null)
-                    {
-                        float signedDistance =
-                            cutPlane.GetDistanceToPoint(sourceVertices[sourceVertexIndex]);
-                        sourcePlaneDistances[sourceVertexIndex] = signedDistance;
+                            ownedSourceVertexData[sourceVertexIndex] = vertex;
+                        }
+                        // Plane上Edge用の経路では鞍点走査をしないため、ここで近傍IDを収集する。
+                        if (collectPlaneSourceIds &&
+                            Mathf.Abs(GetSourcePlaneDistance(sourceVertexIndex, sourceVertices, cutPlane,
+                                cachedSourceVertexPlaneDistances, sourcePlaneDistanceCache, onlyNearPlane: true)) <= geometryEpsilon)
+                        {
+                            planeSourceIds ??= new HashSet<int>();
+                            planeSourceIds.Add(sourceConnectivityVertexIds[sourceVertexIndex]);
+                        }
+                        if (sourcePlaneDistances != null)
+                        {
+                            float signedDistance =
+                                cutPlane.GetDistanceToPoint(sourceVertices[sourceVertexIndex]);
+                            sourcePlaneDistances[sourceVertexIndex] = signedDistance;
 
-                        // 食い込み分割で既に計算する距離を利用する。Triangleの再走査は不要。
-                        // Plane上のSource頂点は両側で使われ得るため別に数える。
-                        if (signedDistance > geometryEpsilon)
-                        {
-                            positiveSourceVertexCount++;
-                        }
-                        else if (signedDistance < -geometryEpsilon)
-                        {
-                            negativeSourceVertexCount++;
-                        }
-                        else
-                        {
-                            onPlaneSourceVertexCount++;
+                            // 食い込み分割で既に計算する距離を利用する。Triangleの再走査は不要。
+                            // Plane上のSource頂点は両側で使われ得るため別に数える。
+                            if (signedDistance > geometryEpsilon)
+                            {
+                                positiveSourceVertexCount++;
+                            }
+                            else if (signedDistance < -geometryEpsilon)
+                            {
+                                negativeSourceVertexCount++;
+                            }
+                            else
+                            {
+                                onPlaneSourceVertexCount++;
+                            }
                         }
                     }
                 }
+                if (ownedSourceVertexData != null && normalSplitSourceData != null)
+                {
+                    // 全要素を初期化してから要求側へ所有権を移す。以後の試行は読み取り専用。
+                    normalSplitSourceData.Store(ownedSourceVertexData, returnSourceVertexDataBufferToPool,
+                        hasTangents, firstCutConnectivityVertexId, deferredTriangleCount);
+                    ownedSourceVertexData = null;
                 }
 
             // 許容幅内の非ゼロ距離をPlane上とみなすと、鞍点で正負の境界fanの組が異なる。
@@ -1800,8 +1712,6 @@ public sealed class MeshPlaneSplitter
                         cutVertexAllowance);
             }
 
-            if (splitConnectedComponents && !deferUncutTriangles)
-                normalSplitProgress.PieceGenerationStarted = true;
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 // 通常分割やTargetCountのSource取得を集計から除外する。
@@ -2070,10 +1980,6 @@ public sealed class MeshPlaneSplitter
                     if (triangleClassification ==
                         TRIANGLE_CLASSIFICATION_POSITIVE)
                     {
-                        if (enableDiagnostics)
-                        {
-                            positiveOnlyTriangleCount++;
-                        }
 
                             firstBuilder.AddTriangle(
                                 vertexA,
@@ -2088,10 +1994,6 @@ public sealed class MeshPlaneSplitter
                     if (triangleClassification ==
                         TRIANGLE_CLASSIFICATION_NEGATIVE)
                     {
-                        if (enableDiagnostics)
-                        {
-                            negativeOnlyTriangleCount++;
-                        }
 
                             secondBuilder.AddTriangle(
                                 vertexA,
@@ -2109,11 +2011,6 @@ public sealed class MeshPlaneSplitter
                         failureReason =
                             "Triangle分類結果に未定義値が含まれています。";
                         return false;
-                    }
-
-                    if (enableDiagnostics)
-                    {
-                        intersectingTriangleCount++;
                     }
 
                             TriangleIntersectionData triangleIntersections =
@@ -2245,35 +2142,7 @@ public sealed class MeshPlaneSplitter
                                 // 2交点が得られている場合は、距離が短くてもTopologyを維持するため
                                 // TryGetCutSegment側でCutSegmentとして残す。
                                 if (isDegenerateSegment)
-                                {
-                                    if (enableDiagnostics)
-                                    {
-                                        degenerateCutSegmentCount++;
-
-                                        if (loggedDegenerateCutSegmentCount <
-                                            MAX_DEGENERATE_SEGMENT_DIAGNOSTIC_DETAILS)
-                                        {
-                                            LogDegenerateCutSegmentDiagnostic(
-                                                subMeshIndex,
-                                                triangleIndex / 3,
-                                                triangleIndex,
-                                                vertexA,
-                                                vertexB,
-                                                vertexC,
-                                                indexA,
-                                                indexB,
-                                                indexC,
-                                                distanceA,
-                                                distanceB,
-                                                distanceC,
-                                                geometryEpsilon);
-
-                                            loggedDegenerateCutSegmentCount++;
-                                        }
-                                    }
-
                                     continue;
-                                }
 
                                 failureReason =
                                     "交差Triangleの切断線分計算中にNaN / Infinity等の不正値を検出しました。";
@@ -2328,7 +2197,8 @@ public sealed class MeshPlaneSplitter
                 ArrayPool<float>.Shared.Return(sourcePlaneDistances);
                 sourcePlaneDistances = null;
             }
-            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
+            ReleaseSourceVertexDataBuffer(ownedSourceVertexData, returnSourceVertexDataBufferToPool);
+            ownedSourceVertexData = null;
             sourceVertexDataByIndex = null;
         }
 
@@ -2336,8 +2206,10 @@ public sealed class MeshPlaneSplitter
         // この追加Topology走査は、平面上の辺を境界候補として扱う場合だけ実行する。
         if (enablePlaneTouchingVertexFanHandling)
         {
+            // 事前生成したIndexは同じレイアウトでの書き換えを検出できないため、fanでは実Meshから読む。
             if (!TryAddPlaneTouchingVertexFanBoundarySegments(
                     sourceMesh,
+                    normalSplitSourceData?.HasCurrentTriangleIndices == true ? cachedSourceTrianglesBySubMesh : null,
                     sourceVertices,
                     cutPlane,
                     geometryEpsilon,
@@ -2347,19 +2219,6 @@ public sealed class MeshPlaneSplitter
             {
                 return false;
             }
-        }
-
-        if (enableDiagnostics && !deferUncutTriangles)
-        {
-            LogSplitDiagnostic(
-                geometryEpsilon,
-                positiveOnlyTriangleCount,
-                negativeOnlyTriangleCount,
-                intersectingTriangleCount,
-                cutSegments.Count,
-                degenerateCutSegmentCount,
-                firstBuilder.OriginalTriangleCount,
-                secondBuilder.OriginalTriangleCount);
         }
 
         if (firstBuilder.OriginalTriangleCount == 0)
@@ -2382,24 +2241,9 @@ public sealed class MeshPlaneSplitter
 
         // 切断境界に対する利用側固有の制約は、Mesh分割処理へ持ち込まず呼び出し側で検証する。
         // 通常攻撃では候補選定時のPlane補正後も、実切断境界がCut Range内かここで最終検証する。
-        if (cutBoundaryValidator != null)
+        if (cutBoundaryRange.HasValue)
         {
-            var cutBoundaryPoints =
-                new List<Vector3>(cutSegments.Count * 2);
-
-            for (int segmentIndex = 0;
-                 segmentIndex < cutSegments.Count;
-                 segmentIndex++)
-            {
-                CutSegment segment =
-                    cutSegments[segmentIndex];
-
-                cutBoundaryPoints.Add(segment.First);
-                cutBoundaryPoints.Add(segment.Second);
-            }
-
-            string boundaryValidationFailure =
-                cutBoundaryValidator(cutBoundaryPoints);
+            string boundaryValidationFailure = cutBoundaryRange.Value.ValidateSegments(cutSegments);
 
             if (!string.IsNullOrEmpty(boundaryValidationFailure))
             {
@@ -2408,9 +2252,6 @@ public sealed class MeshPlaneSplitter
                 return false;
             }
         }
-
-        if (splitConnectedComponents)
-            normalSplitProgress.CapAttempted = true;
 
         // 過去の断面を含む入力全体をSurfaceとして扱い、今回の断面には新しいSubMeshを使う。
         int[][] sourceComponents = getSourceSurfaceComponents != null
@@ -2423,7 +2264,7 @@ public sealed class MeshPlaneSplitter
         if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
                 firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
                 geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
-                cutBoundaryValidator, enableDiagnostics, useCapFastPath || useWorkingPiece, deferUncutTriangles,
+                cutBoundaryRange, useCapFastPath || useWorkingPiece, deferUncutTriangles,
                 out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionSources))
         {
             return false;
@@ -2437,12 +2278,8 @@ public sealed class MeshPlaneSplitter
             return false;
         }
 
-        if (splitConnectedComponents)
-            normalSplitProgress.CapSucceeded = true;
-
         if (deferUncutTriangles)
         {
-            normalSplitProgress.PieceGenerationStarted = true;
             {
                 firstBuilder.ReserveVertexAttributeCapacity(firstEstimatedVertexCapacity);
                 secondBuilder.ReserveVertexAttributeCapacity(secondEstimatedVertexCapacity);
@@ -2469,8 +2306,9 @@ public sealed class MeshPlaneSplitter
                     }
                 }
             }
-            // 以後はBuilderのみで完結する。成功候補のSource作業領域もここで返却する。
-            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
+            // 以後はBuilderのみで完結する。要求側が所有するBufferは試行終了後も保持する。
+            ReleaseSourceVertexDataBuffer(ownedSourceVertexData, returnSourceVertexDataBufferToPool);
+            ownedSourceVertexData = null;
             sourceVertexDataByIndex = null;
             if (!capFastPathSucceeded)
             {
@@ -2480,43 +2318,29 @@ public sealed class MeshPlaneSplitter
                     failureReason = "最終PieceのSurfaceとCDT断面の境界が一致しません。";
                     return false;
                 }
-                if (enableDiagnostics) Debug.Log("[MeshCutBoundaryDiagnostic][FinalValidation] Runs=1");
-            }
-            if (enableDiagnostics)
-            {
-                LogSplitDiagnostic(geometryEpsilon, positiveOnlyTriangleCount, negativeOnlyTriangleCount,
-                    intersectingTriangleCount, cutSegments.Count, degenerateCutSegmentCount,
-                    firstBuilder.OriginalTriangleCount, secondBuilder.OriginalTriangleCount);
             }
         }
 
-        if (splitConnectedComponents)
-        {
-            normalSplitProgress.FinalMeshGenerationStarted = true;
-        }
         if (splitConnectedComponents && keepCutSidesAsSinglePieces)
         {
             // 既存の切断境界・Cap生成・Builder Poolを維持したまま、
             // 非連結部分だけは独立Piece化せず同じ側のMeshへ含める。
             Mesh positiveSideMesh =
                 firstBuilder.BuildMesh(firstPieceMeshName);
+            if (positiveSideMesh != null)
+                connectedPieceMeshes.Add(positiveSideMesh);
 
             Mesh negativeSideMesh =
                 secondBuilder.BuildMesh(secondPieceMeshName);
+            if (negativeSideMesh != null)
+                connectedPieceMeshes.Add(negativeSideMesh);
 
             if (positiveSideMesh == null || negativeSideMesh == null)
             {
-                DestroyMeshes(new[] { positiveSideMesh, negativeSideMesh });
                 failureReason =
                     "切断Planeの両側から2個のMeshを生成できませんでした。";
                 return false;
             }
-
-            connectedPieceMeshes = new List<Mesh>(2)
-            {
-                positiveSideMesh,
-                negativeSideMesh
-            };
 
             failureReason = null;
             return true;
@@ -2535,7 +2359,7 @@ public sealed class MeshPlaneSplitter
                     firstBuilder.TotalTriangleCount,
                     firstBuilder.BuilderBounds,
                     firstPieceMeshName,
-                    out List<Mesh> firstSideComponents,
+                    connectedPieceMeshes,
                     out string firstSideFailureReason,
                     firstBuilder.GetEmissionUv()))
             {
@@ -2556,31 +2380,18 @@ public sealed class MeshPlaneSplitter
                     secondBuilder.TotalTriangleCount,
                     secondBuilder.BuilderBounds,
                     secondPieceMeshName,
-                    out List<Mesh> secondSideComponents,
+                    connectedPieceMeshes,
                     out string secondSideFailureReason,
                     secondBuilder.GetEmissionUv()))
             {
-                DestroyMeshes(firstSideComponents);
-
                 failureReason =
                     "Negative側のConnected Component判定に失敗しました。" +
                     $" {secondSideFailureReason}";
                 return false;
             }
 
-            connectedPieceMeshes =
-                new List<Mesh>(
-                    firstSideComponents.Count +
-                    secondSideComponents.Count);
-
-            connectedPieceMeshes.AddRange(firstSideComponents);
-            connectedPieceMeshes.AddRange(secondSideComponents);
-
             if (connectedPieceMeshes.Count < 2)
             {
-                DestroyMeshes(connectedPieceMeshes);
-                connectedPieceMeshes.Clear();
-
                 failureReason =
                     "Connected Component確定後に2個以上の最終Pieceを生成できませんでした。";
                 return false;
@@ -2641,7 +2452,7 @@ public sealed class MeshPlaneSplitter
                 ArrayPool<int>.Shared.Return(deferredTriangleCounts);
             if (sourcePlaneDistances != null)
                 ArrayPool<float>.Shared.Return(sourcePlaneDistances);
-            ReleaseSourceVertexDataBuffer(sourceVertexDataByIndex, returnSourceVertexDataBufferToPool);
+            ReleaseSourceVertexDataBuffer(ownedSourceVertexData, returnSourceVertexDataBufferToPool);
             // 通常攻撃・食い込み攻撃の双方がここでBuilderの所有権を返す。
             // 途中returnや例外でも保持済みの作業領域を解放する。
             ReleasePieceMeshBuilder(secondBuilder);
@@ -2701,7 +2512,6 @@ public sealed class MeshPlaneSplitter
         }
     }
 
-
     private static bool IsValidVertexIndex(
         int index,
         int vertexCount)
@@ -2727,8 +2537,6 @@ public sealed class MeshPlaneSplitter
 
         return maximumConnectivityVertexId + 1;
     }
-
-
 
     private static void EnsurePooledListAvailable<T>(
         Stack<List<T>> pool,
@@ -3408,6 +3216,7 @@ public sealed class MeshPlaneSplitter
     /// </remarks>
     private static bool TryAddPlaneTouchingVertexFanBoundarySegments(
         Mesh sourceMesh,
+        IReadOnlyList<List<int>> cachedSourceTrianglesBySubMesh,
         IReadOnlyList<Vector3> sourceVertices,
         Plane cutPlane,
         float geometryEpsilon,
@@ -3471,8 +3280,7 @@ public sealed class MeshPlaneSplitter
         var candidateIndicesByConnectivityEdge =
             new Dictionary<long, List<int>>();
 
-        var triangleIndices =
-            new List<int>();
+        var scratch = cachedSourceTrianglesBySubMesh == null ? new List<int>() : null;
 
         for (int subMeshIndex = 0;
              subMeshIndex < sourceMesh.subMeshCount;
@@ -3486,10 +3294,12 @@ public sealed class MeshPlaneSplitter
                 return false;
             }
 
-            triangleIndices.Clear();
-            sourceMesh.GetTriangles(
-                triangleIndices,
-                subMeshIndex);
+            if (scratch != null)
+            {
+                scratch.Clear();
+                sourceMesh.GetTriangles(scratch, subMeshIndex);
+            }
+            var triangleIndices = scratch ?? cachedSourceTrianglesBySubMesh[subMeshIndex];
 
             if (triangleIndices.Count % 3 != 0)
             {
@@ -4295,145 +4105,6 @@ public sealed class MeshPlaneSplitter
     {
         return (first - second).sqrMagnitude <=
                geometryEpsilon * geometryEpsilon;
-    }
-
-    /// <summary>
-    /// 交差Triangleから有効なCutSegmentを作れなかった場合に、
-    /// Planeとの距離と元Edgeを残す。
-    /// </summary>
-    private static void LogDegenerateCutSegmentDiagnostic(
-        int subMeshIndex,
-        int triangleIndex,
-        int triangleIndexBufferOffset,
-        VertexData vertexA,
-        VertexData vertexB,
-        VertexData vertexC,
-        int sourceVertexIndexA,
-        int sourceVertexIndexB,
-        int sourceVertexIndexC,
-        float distanceA,
-        float distanceB,
-        float distanceC,
-        float geometryEpsilon)
-    {
-        var edgeDetails =
-            new List<string>(3);
-
-        AddDegenerateCutSegmentEdgeDiagnostic(
-            edgeDetails,
-            0,
-            vertexA,
-            vertexB,
-            sourceVertexIndexA,
-            sourceVertexIndexB,
-            distanceA,
-            distanceB,
-            geometryEpsilon);
-
-        AddDegenerateCutSegmentEdgeDiagnostic(
-            edgeDetails,
-            1,
-            vertexB,
-            vertexC,
-            sourceVertexIndexB,
-            sourceVertexIndexC,
-            distanceB,
-            distanceC,
-            geometryEpsilon);
-
-        AddDegenerateCutSegmentEdgeDiagnostic(
-            edgeDetails,
-            2,
-            vertexC,
-            vertexA,
-            sourceVertexIndexC,
-            sourceVertexIndexA,
-            distanceC,
-            distanceA,
-            geometryEpsilon);
-
-        Debug.LogWarning(
-            "[MeshCutBoundaryDiagnostic][DegenerateCutSegment]\n" +
-            $"SubMesh={subMeshIndex}, " +
-            $"Triangle={triangleIndex}, " +
-            $"TriangleIndexBufferOffset={triangleIndexBufferOffset}, " +
-            $"SourceVertexIndices=({sourceVertexIndexA}, {sourceVertexIndexB}, {sourceVertexIndexC}), " +
-            $"GeometryEpsilon={geometryEpsilon:E6}\n" +
-            $"Vertex[0]={FormatDiagnosticVector3(vertexA.Position)}, Distance={distanceA:E6}\n" +
-            $"Vertex[1]={FormatDiagnosticVector3(vertexB.Position)}, Distance={distanceB:E6}\n" +
-            $"Vertex[2]={FormatDiagnosticVector3(vertexC.Position)}, Distance={distanceC:E6}\n" +
-            string.Join("\n", edgeDetails));
-    }
-
-    private static void AddDegenerateCutSegmentEdgeDiagnostic(
-        List<string> edgeDetails,
-        int edgeIndex,
-        VertexData currentVertex,
-        VertexData nextVertex,
-        int currentSourceVertexIndex,
-        int nextSourceVertexIndex,
-        float currentDistance,
-        float nextDistance,
-        float geometryEpsilon)
-    {
-        GetCanonicalEdgeVertexIndices(
-            currentSourceVertexIndex,
-            nextSourceVertexIndex,
-            out int edgeVertexIndexA,
-            out int edgeVertexIndexB);
-
-        bool crossesPlane =
-            (currentDistance > geometryEpsilon &&
-             nextDistance < -geometryEpsilon) ||
-            (currentDistance < -geometryEpsilon &&
-             nextDistance > geometryEpsilon);
-
-        bool currentOnPlane =
-            Mathf.Abs(currentDistance) <= geometryEpsilon;
-
-        bool nextOnPlane =
-            Mathf.Abs(nextDistance) <= geometryEpsilon;
-
-        edgeDetails.Add(
-            $"  Edge[{edgeIndex}]: SourceEdge=({edgeVertexIndexA}, {edgeVertexIndexB}), " +
-            $"Distance=({currentDistance:E6}, {nextDistance:E6}), " +
-            $"CurrentOnPlane={currentOnPlane}, " +
-            $"NextOnPlane={nextOnPlane}, " +
-            $"CrossesPlane={crossesPlane}, " +
-            $"PositionA={FormatDiagnosticVector3(currentVertex.Position)}, " +
-            $"PositionB={FormatDiagnosticVector3(nextVertex.Position)}");
-    }
-
-    /// <summary>
-    /// Triangle分類と切断線分生成の結果を、境界ループ構築前にまとめて出力する。
-    /// </summary>
-    private static void LogSplitDiagnostic(
-        float geometryEpsilon,
-        int positiveOnlyTriangleCount,
-        int negativeOnlyTriangleCount,
-        int intersectingTriangleCount,
-        int validCutSegmentCount,
-        int degenerateCutSegmentCount,
-        int firstPieceTriangleCount,
-        int secondPieceTriangleCount)
-    {
-        Debug.Log(
-            "[MeshCutBoundaryDiagnostic][SplitSummary] " +
-            $"GeometryEpsilon={geometryEpsilon:E6}, " +
-            $"PositiveOnlyTriangles={positiveOnlyTriangleCount}, " +
-            $"NegativeOnlyTriangles={negativeOnlyTriangleCount}, " +
-            $"IntersectingTriangles={intersectingTriangleCount}, " +
-            $"ValidCutSegments={validCutSegmentCount}, " +
-            $"DegenerateSegments={degenerateCutSegmentCount}, " +
-            $"FirstPieceOriginalTriangles={firstPieceTriangleCount}, " +
-            $"SecondPieceOriginalTriangles={secondPieceTriangleCount}");
-    }
-
-    private static string FormatDiagnosticVector3(
-        Vector3 value)
-    {
-        return
-            $"({value.x:F6}, {value.y:F6}, {value.z:F6})";
     }
 
     private static int FindOrCreateBoundaryNode(

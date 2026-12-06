@@ -20,6 +20,8 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
     private Collider physicalPieceCollider;
     private Transform playerRoot;
     private Collider activeTriggerCollider;
+    private BoxCollider boxTrigger;
+    private CapsuleCollider capsuleTrigger;
 
     private float contactDistance;
     private float pushSpeedMultiplier;
@@ -35,6 +37,11 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
     /// </summary>
     public static void CreateForPiece(GameObject pieceObject)
     {
+        CreateForPiece(pieceObject, out _);
+    }
+
+    internal static void CreateForPiece(GameObject pieceObject, out EnemyCutPiecePlayerPushReaction reaction)
+    {
         var triggerObject = new GameObject("PlayerPushTrigger");
         triggerObject.transform.SetParent(pieceObject.transform, false);
 
@@ -46,7 +53,9 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
         capsuleTrigger.isTrigger = true;
         capsuleTrigger.enabled = false;
 
-        triggerObject.AddComponent<EnemyCutPiecePlayerPushReaction>();
+        reaction = triggerObject.AddComponent<EnemyCutPiecePlayerPushReaction>();
+        reaction.boxTrigger = boxTrigger;
+        reaction.capsuleTrigger = capsuleTrigger;
     }
 
     /// <summary>
@@ -86,10 +95,14 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
         pushReadyFixedTime = Time.fixedTime + Mathf.Max(0f, initialPushDelay);
         lastPushFixedTime = float.NegativeInfinity;
 
-        BoxCollider boxTrigger = GetComponent<BoxCollider>();
-        CapsuleCollider capsuleTrigger = GetComponent<CapsuleCollider>();
-        boxTrigger.enabled = false;
-        capsuleTrigger.enabled = false;
+        if (boxTrigger == null)
+            boxTrigger = GetComponent<BoxCollider>();
+        if (capsuleTrigger == null)
+            capsuleTrigger = GetComponent<CapsuleCollider>();
+        if (boxTrigger != null)
+            boxTrigger.enabled = false;
+        if (capsuleTrigger != null)
+            capsuleTrigger.enabled = false;
 
         if (targetRigidbody == null || physicalCollider == null ||
             maximumPushSpeed <= 0f || maximumVelocityChangePerStep <= 0f ||
@@ -99,7 +112,7 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
         }
 
         // Triggerだけを拡張して候補を受け取り、本体Colliderの大きさは変更しない。
-        if (physicalCollider is CapsuleCollider physicalCapsule)
+        if (physicalCollider is CapsuleCollider physicalCapsule && capsuleTrigger != null)
         {
             capsuleTrigger.center = physicalCapsule.center;
             capsuleTrigger.direction = physicalCapsule.direction;
@@ -110,7 +123,7 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
             capsuleTrigger.enabled = true;
             activeTriggerCollider = capsuleTrigger;
         }
-        else if (physicalCollider is BoxCollider physicalBox)
+        else if (physicalCollider is BoxCollider physicalBox && boxTrigger != null)
         {
             boxTrigger.center = physicalBox.center;
             boxTrigger.size = physicalBox.size + Vector3.one * (contactDistance * 2f);
@@ -234,5 +247,53 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
         }
 
         lastPushFixedTime = Time.fixedTime;
+    }
+}
+
+// 通常切断とベイク済み破片が、それぞれ作成した殻のComponent参照を所有する。
+internal struct EnemyCutPieceShell
+{
+    internal readonly GameObject Object;
+    internal MeshFilter MeshFilter;
+    internal MeshRenderer MeshRenderer;
+    internal CapsuleCollider CapsuleCollider;
+    internal BoxCollider BoxCollider;
+    internal Rigidbody Rigidbody;
+    internal EnemyCutPiecePlayerPushReaction PushReaction;
+
+    internal EnemyCutPieceShell(GameObject piece, MeshFilter meshFilter, MeshRenderer meshRenderer,
+        CapsuleCollider capsuleCollider, Rigidbody rigidbody, EnemyCutPiecePlayerPushReaction pushReaction,
+        BoxCollider boxCollider = null)
+    {
+        Object = piece;
+        MeshFilter = meshFilter;
+        MeshRenderer = meshRenderer;
+        CapsuleCollider = capsuleCollider;
+        BoxCollider = boxCollider;
+        Rigidbody = rigidbody;
+        PushReaction = pushReaction;
+    }
+
+    internal bool TryResolveComponents(bool requiresBoxCollider)
+    {
+        if (Object == null)
+            return false;
+
+        // Unity Objectの比較で、破棄済みの参照だけを再解決する。
+        if (MeshFilter == null)
+            MeshFilter = Object.GetComponent<MeshFilter>();
+        if (MeshRenderer == null)
+            MeshRenderer = Object.GetComponent<MeshRenderer>();
+        if (CapsuleCollider == null)
+            CapsuleCollider = Object.GetComponent<CapsuleCollider>();
+        if (requiresBoxCollider && BoxCollider == null)
+            BoxCollider = Object.GetComponent<BoxCollider>();
+        if (Rigidbody == null)
+            Rigidbody = Object.GetComponent<Rigidbody>();
+        if (PushReaction == null)
+            PushReaction = Object.GetComponentInChildren<EnemyCutPiecePlayerPushReaction>(true);
+
+        return MeshFilter != null && MeshRenderer != null && CapsuleCollider != null &&
+            (!requiresBoxCollider || BoxCollider != null) && Rigidbody != null && PushReaction != null;
     }
 }

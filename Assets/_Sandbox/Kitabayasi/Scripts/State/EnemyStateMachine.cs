@@ -142,6 +142,10 @@ public class EnemyStateMachine : MonoBehaviour
 
     public IEnemyState CurrentState { get; private set; }
 
+    internal bool UsesExistingModelsForNormalDeath =>
+        deathStrategy is StandardEnemyDeathStrategy standardDeathStrategy &&
+        standardDeathStrategy.UsesExistingModelsForNormalDeath;
+
     private void Awake()
     {
         enemyHealth =

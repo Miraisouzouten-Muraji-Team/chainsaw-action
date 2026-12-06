@@ -83,8 +83,8 @@ internal static class MeshCutValidation
                 Mesh original = renderer != null ? renderer.sharedMesh : filter.sharedMesh;
                 if (original != cutter.FindProperty("skinnedConnectivitySource").objectReferenceValue) asset = null;
                 Debug.Log($"[MeshCutModel] Enemy={name}, Mesh={original.name}, Path={AssetDatabase.GetAssetPath(original)}, Skinned={renderer != null}, Readable={original.isReadable}, Vertices={original.vertexCount}, BlendShapes={original.blendShapeCount}, Asset={asset != null}");
-                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, true, asset });
-                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, true, asset });
+                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });
+                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });
                 Mesh source = renderer != null ? bake : original;
                 var animator = renderer != null ? renderer.GetComponentInParent<Animator>() : null;
                 var clips = animator != null && animator.runtimeAnimatorController != null
@@ -132,7 +132,7 @@ internal static class MeshCutValidation
                             long start = Stopwatch.GetTimestamp();
                             bool success;
                             List<Mesh> pieces;
-                            success = RunProcessor(mode, false, out pieces, out _);
+                            success = RunProcessor(mode, out pieces, out _);
                             double ms = (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
                             if (cases == 0) first[mode] = ms;
                             else times[mode].Add(ms);
@@ -141,13 +141,6 @@ internal static class MeshCutValidation
                             foreach (var piece in pieces) Object.DestroyImmediate(piece);
 
                         }
-                        // 診断出力はこのケースの全計測後に実行する。
-                        if (name == "ChargeEnemy" || cases == 0)
-                            for (int mode = 2; mode < 4; mode++)
-                            {
-                                RunProcessor(mode, true, out var pieces, out _);
-                                foreach (var piece in pieces) Object.DestroyImmediate(piece);
-                            }
                         if (!results[0].Equals(results[2]) || !results[1].Equals(results[3]))
                         {
                             fastResultDifferences++;
@@ -160,11 +153,11 @@ internal static class MeshCutValidation
                         }
                         cases++;
 
-                        bool RunProcessor(int mode, bool diagnostics, out List<Mesh> pieces, out string failure)
+                        bool RunProcessor(int mode, out List<Mesh> pieces, out string failure)
                         {
                             return processors[mode].TryCut(source, (mode & 1) != 0, singlePiece, tips, roots,
-                                directionSamples, sourceToRange, rangeAxis, rangeMin, rangeMax, uvScale, diagnostics,
-                                out pieces, out failure, diagnostics ? $"{name}/{cases}/{mode}" : null, true,
+                                directionSamples, sourceToRange, rangeAxis, rangeMin, rangeMax, uvScale,
+                                out pieces, out failure, true,
                                 renderer != null ? original : null,
                                 asset, (mode & 2) != 0);
                         }
@@ -382,13 +375,13 @@ internal static class MeshCutValidation
         var arguments = new object[]
         {
             mesh, new Plane(Vector3.up, -height), 1f, null, null, null, null, null,
-            "Validation_Positive", "Validation_Negative", null, false, false, false, null, null,
-            null, default((int[], int, bool[])), true
+            "Validation_Positive", "Validation_Negative", null, false, false, null, null,
+            null, default((int[], int, bool[])), true, null, null
         };
         bool success = (bool)Split.Invoke(splitter, arguments);
-        var pieces = (List<Mesh>)arguments[14];
+        var pieces = (List<Mesh>)arguments[13];
         Debug.Log(FormattableString.Invariant(
-            $"[MeshCutValidation] Case={label}, PlaneDistance={-height:R}, Success={success}, Pieces={pieces.Count}, Failure={arguments[15]}"));
+            $"[MeshCutValidation] Case={label}, PlaneDistance={-height:R}, Success={success}, Pieces={pieces.Count}, Failure={arguments[14]}"));
         foreach (var piece in pieces) Object.DestroyImmediate(piece);
         return success;
     }

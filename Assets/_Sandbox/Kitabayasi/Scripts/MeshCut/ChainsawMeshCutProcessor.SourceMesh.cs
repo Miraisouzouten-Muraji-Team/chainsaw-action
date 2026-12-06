@@ -30,11 +30,11 @@ public sealed partial class ChainsawMeshCutProcessor
         public int[] SkinnedConnectivity;
         public int[][] SkinnedSurfaceComponents;
         public (int Vertex, int Root)[] SkinnedSeams;
-        public string SkinnedConnectivityUnavailable;
+        public bool SkinnedConnectivityUnavailable;
         public TextAsset SkinnedConnectivityAsset;
         public bool[] ReferencedVertices;
         public TriangleBvh Bvh;
-        public string BvhUnavailableReason;
+        public bool BvhUnavailable;
     }
 
     // UnityのMeshには内容の変更番号がない。同じMeshを書き換える呼び出し元は
@@ -47,7 +47,7 @@ public sealed partial class ChainsawMeshCutProcessor
 
     internal static void PrepareSourceMesh(
         Mesh sourceMesh, SkinnedMeshRenderer skinnedRenderer, Scene scene,
-        bool prebuildConnectivity, bool useTriangleBvh, bool enableDiagnostics,
+        bool prebuildConnectivity, bool useTriangleBvh,
         TextAsset skinnedConnectivityAsset = null)
     {
         if (sourceMesh == null || (!prebuildConnectivity && !useTriangleBvh) ||
@@ -63,10 +63,10 @@ public sealed partial class ChainsawMeshCutProcessor
             prepared.SceneHandles.Add(scene.handle);
         bool buildFixedConnectivity = prebuildConnectivity && fixedGeometry && prepared.Connectivity == null;
         bool buildSkinnedConnectivity = prebuildConnectivity && !fixedGeometry && prepared.SkinnedConnectivity == null &&
-            (prepared.SkinnedConnectivityUnavailable == null ||
+            (!prepared.SkinnedConnectivityUnavailable ||
              !sourceMesh.isReadable && skinnedConnectivityAsset != null &&
              prepared.SkinnedConnectivityAsset != skinnedConnectivityAsset);
-        bool buildBvh = useTriangleBvh && prepared.Bvh.Nodes == null && prepared.BvhUnavailableReason == null;
+        bool buildBvh = useTriangleBvh && prepared.Bvh.Nodes == null && !prepared.BvhUnavailable;
         bool retainGeometry = fixedGeometry && prepared.Vertices == null;
         if (!buildFixedConnectivity && !buildSkinnedConnectivity && !buildBvh && !retainGeometry)
             return;
@@ -129,9 +129,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 int[] ids = sourceMesh.isReadable
                     ? BuildSkinnedConnectivity(sourceMesh, vertices, triangles)
                     : ReadSkinnedConnectivity(sourceMesh, skinnedConnectivityAsset, triangles);
-                prepared.SkinnedConnectivityUnavailable = ids != null ? null :
-                    skinnedConnectivityAsset == null && !sourceMesh.isReadable ? "UnreadableWithoutPreparedData" :
-                    "InvalidSkinnedConnectivityData";
+                prepared.SkinnedConnectivityUnavailable = ids == null;
                 if (ids != null)
                 {
                     prepared.Triangles = triangles;
@@ -146,7 +144,10 @@ public sealed partial class ChainsawMeshCutProcessor
             }
 
             if (buildBvh)
-                prepared.Bvh = BuildTriangleBvh(vertices, triangles, out prepared.BvhUnavailableReason);
+            {
+                prepared.Bvh = BuildTriangleBvh(vertices, triangles);
+                prepared.BvhUnavailable = prepared.Bvh.Nodes == null;
+            }
 
             if (fixedGeometry && prepared.Bvh.Nodes != null && prepared.ReferencedVertices == null)
             {
@@ -165,13 +166,6 @@ public sealed partial class ChainsawMeshCutProcessor
             if (!found && vertices != null)
                 WarmSourceValidationBuffers(vertices.Count, triangles);
             preparedSources[sourceMesh] = prepared;
-
-            if (enableDiagnostics && (buildFixedConnectivity || buildSkinnedConnectivity || buildBvh))
-                Debug.Log($"[MeshCutSourcePreparation] Mesh={sourceMesh.name}, Vertices={sourceMesh.vertexCount}, " +
-                    $"ConnectivityBuilds={(buildFixedConnectivity || buildSkinnedConnectivity && prepared.SkinnedConnectivity != null ? 1 : 0)}, " +
-                    $"SkinnedSeams={prepared.SkinnedSeams?.Length ?? 0}, ConnectivityUnavailable={prepared.SkinnedConnectivityUnavailable ?? "None"}, " +
-                    $"BvhBuilds={(buildBvh && prepared.Bvh.Nodes != null ? 1 : 0)}, Nodes={prepared.Bvh.Nodes?.Length ?? 0}, " +
-                    $"BvhUnavailable={prepared.BvhUnavailableReason ?? "None"}, InitialBake={temporaryBake != null}");
         }
         finally
         {
@@ -186,13 +180,11 @@ public sealed partial class ChainsawMeshCutProcessor
     }
 
     private static bool CheckSkinnedSeams(PreparedSourceData prepared, List<Vector3> vertices,
-        float tolerance, out int checkedCount)
+        float tolerance)
     {
-        checkedCount = 0;
         float squaredTolerance = tolerance * tolerance;
         foreach (var seam in prepared.SkinnedSeams)
         {
-            checkedCount++;
             if (!((vertices[seam.Vertex] - vertices[seam.Root]).sqrMagnitude <= squaredTolerance))
                 return false;
         }

@@ -36,7 +36,6 @@ internal sealed class CutBoundaryPlanarGraph
     private readonly Vector3 origin, axisU, axisV;
     private readonly float positionTolerance;
     internal int IntersectionCount { get; private set; }
-    internal int IntersectionPairTests { get; private set; }
 
     private struct SweepEdge : IComparable<SweepEdge>
     {
@@ -199,6 +198,7 @@ internal sealed class CutBoundaryPlanarGraph
     {
         reason = null;
         int count = SourceEdges.Count;
+        int pairTests = 0;
         var order = ArrayPool<SweepEdge>.Shared.Rent(count);
         try
         {
@@ -223,7 +223,7 @@ internal sealed class CutBoundaryPlanarGraph
                 {
                     var second = order[j];
                     if (second.MinX > first.MaxX) break;
-                    if (++IntersectionPairTests > MAX_PAIR_TESTS) { reason = "境界交差判定の安全上限を超えました。"; return false; }
+                    if (++pairTests > MAX_PAIR_TESTS) { reason = "境界交差判定の安全上限を超えました。"; return false; }
                     if (second.MinY > first.MaxY || first.MinY > second.MaxY) continue;
                     var c = Nodes[second.A].Point;
                     var d = Nodes[second.B].Point;
@@ -383,7 +383,7 @@ internal sealed class CutBoundaryPlanarGraph
     }
 
     internal bool TryFindOverlappingFold(IReadOnlyList<int> triangles, int[] winding,
-        out (List<BoundaryEdge> Arc, int Intersection, HashSet<int> InteriorNodes, int FaceCount) repair)
+        out (List<BoundaryEdge> Arc, int Intersection, HashSet<int> InteriorNodes) repair)
     {
         repair = default;
         if (IntersectionCount != 1) return false;
@@ -407,7 +407,7 @@ internal sealed class CutBoundaryPlanarGraph
             (entry, exit) = (exit, entry);
             if (!TryFindFoldArc(entry, exit, crossing.Node, perimeter, out arc, out interiorNodes)) return false;
         }
-        repair = (arc, crossing.Node, interiorNodes, overlapFaces);
+        repair = (arc, crossing.Node, interiorNodes);
         return true;
     }
 

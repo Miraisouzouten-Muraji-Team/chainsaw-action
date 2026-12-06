@@ -35,15 +35,6 @@ public sealed partial class ChainsawMeshCutProcessor
         public int[] SubMeshTriangleCounts;
     }
 
-    private struct BvhPlaneCounts
-    {
-        public int VisitedNodes;
-        public int PrunedSubtrees;
-        public int SkippedDescendantNodes;
-        public int BulkPositiveTriangles;
-        public int BulkNegativeTriangles;
-    }
-
     private static readonly IComparer<(BvhTriangle Triangle, Vector3 Center)>[] centroidComparers =
     {
         Comparer<(BvhTriangle, Vector3)>.Create((a, b) => a.Item2.x.CompareTo(b.Item2.x)),
@@ -52,15 +43,12 @@ public sealed partial class ChainsawMeshCutProcessor
     };
 
     private static TriangleBvh BuildTriangleBvh(
-        List<Vector3> vertices, List<List<int>> indices, out string unavailableReason)
+        List<Vector3> vertices, List<List<int>> indices)
     {
         for (int vertex = 0; vertex < vertices.Count; vertex++)
         {
             if (!IsFinite(vertices[vertex]))
-            {
-                unavailableReason = "InvalidReferenceVertices";
                 return default;
-            }
         }
 
         int triangleCount = 0;
@@ -73,10 +61,7 @@ public sealed partial class ChainsawMeshCutProcessor
 
         // 1リーフの場合は空間分割できないので従来の走査を使う。
         if (triangleCount <= BVH_LEAF_TRIANGLE_COUNT)
-        {
-            unavailableReason = "SingleLeaf";
             return default;
-        }
 
         var sortedTriangles = new (BvhTriangle Triangle, Vector3 Center)[triangleCount];
         int cursor = 0;
@@ -105,7 +90,6 @@ public sealed partial class ChainsawMeshCutProcessor
         for (int triangle = 0; triangle < triangleCount; triangle++)
             bvh.Triangles[triangle] = sortedTriangles[triangle].Triangle;
         UpdateBvhBounds(bvh, vertices, indices, bvh.Bounds, null);
-        unavailableReason = null;
         return bvh;
     }
 
@@ -187,15 +171,14 @@ public sealed partial class ChainsawMeshCutProcessor
         }
     }
 
-    private static BvhPlaneCounts ClassifyBvh(
+    private static bool ClassifyBvh(
         TriangleBvh bvh, BvhBounds[] bounds, Plane plane, float epsilon,
         IReadOnlyList<byte[]> classifications)
     {
-        var counts = new BvhPlaneCounts();
+        bool hasPrunedSubtree = false;
         for (int index = 0; index < bvh.Nodes.Length;)
         {
             BvhNode node = bvh.Nodes[index];
-            counts.VisitedNodes++;
             byte side = ClassifyBvhBounds(bounds[index], plane, epsilon);
             if (side == 0)
             {
@@ -203,17 +186,12 @@ public sealed partial class ChainsawMeshCutProcessor
                 continue;
             }
 
-            if (counts.PrunedSubtrees == 0)
+            if (!hasPrunedSubtree)
             {
                 for (int sub = 0; sub < classifications.Count; sub++)
                     Array.Clear(classifications[sub], 0, bvh.SubMeshTriangleCounts[sub]);
+                hasPrunedSubtree = true;
             }
-            counts.PrunedSubtrees++;
-            counts.SkippedDescendantNodes += node.NextSibling - index - 1;
-            if (side == MeshPlaneSplitter.TRIANGLE_CLASSIFICATION_BULK_POSITIVE)
-                counts.BulkPositiveTriangles += node.TriangleCount;
-            else
-                counts.BulkNegativeTriangles += node.TriangleCount;
 
             // AABBで証明できた側だけを、後段が読む元SubMesh・面番号へ反映する。
             for (int i = node.FirstTriangle; i < node.FirstTriangle + node.TriangleCount; i++)
@@ -223,7 +201,7 @@ public sealed partial class ChainsawMeshCutProcessor
             }
             index = node.NextSibling;
         }
-        return counts;
+        return hasPrunedSubtree;
     }
 
     private static byte ClassifyBvhBounds(BvhBounds bounds, Plane plane, float epsilon)

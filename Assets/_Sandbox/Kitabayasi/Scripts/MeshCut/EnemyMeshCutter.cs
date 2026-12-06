@@ -91,7 +91,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField, Min(0f)]
     private float playerPushInitialDelay = 0.15f;
 
-
     [Header("分割片コライダー")]
 
     [Tooltip(
@@ -177,8 +176,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [Header("診断ログ")]
 
     [Tooltip(
-        "通常攻撃によるMesh分割の共通診断ログ設定。" +
-        "死亡Strategyの軌跡選択・復元から、切断Plane・Mesh分割・切断片生成までの段階ログを制御する。" +
+        "通常攻撃の切断失敗時の追加警告、軌跡座標の検証、切断範囲Gizmoの警告を制御する。" +
         "EditorとDevelopment Buildのみ有効。")]
     [SerializeField]
     private bool enableDiagnosticLogs = false;
@@ -242,7 +240,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             ? targetSkinnedMeshRenderer.sharedMesh
             : targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
         ChainsawMeshCutProcessor.PrepareSourceMesh(sharedMesh, targetSkinnedMeshRenderer, gameObject.scene,
-            usePrebuiltConnectivity, useTriangleBvh, ShouldRunDiagnostics,
+            usePrebuiltConnectivity, useTriangleBvh,
             sharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null);
     }
 
@@ -270,28 +268,12 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     {
         bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
         {
-        if (ShouldRunDiagnostics)
-        {
-            LogDiagnostic(
-                "Cutter-01 Request",
-                trajectory == null
-                    ? "TryCutを受信しました。trajectory=null"
-                    : $"TryCutを受信しました。{BuildTrajectorySummary(trajectory)}");
-        }
-
         if (hasCompletedCut)
         {
             Debug.LogWarning(
                 $"{nameof(EnemyMeshCutter)}: "
                 + "このEnemyは既にMesh分割済みです。",
                 this);
-
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnosticWarning(
-                    "Cutter-01 Request",
-                    "hasCompletedCut=trueのため再分割を中止しました。");
-            }
 
             return false;
         }
@@ -300,13 +282,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 trajectory,
                 out string failureReason))
         {
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnosticWarning(
-                    "Cutter-01 Request",
-                    $"入力・Inspector設定の検証で停止しました。{failureReason}");
-            }
-
             LogCutFailure(failureReason);
             return false;
         }
@@ -318,13 +293,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 out bool destroySourceMeshAfterCut,
                 out failureReason))
         {
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnosticWarning(
-                    "Cutter-02 Source",
-                    $"切断対象Meshの取得で停止しました。{failureReason}");
-            }
-
             LogCutFailure(failureReason);
             return false;
         }
@@ -333,27 +301,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         MaterialPropertyBlock cutProperties = null;
         try
         {
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-02 Source",
-                    $"切断対象を取得しました。{BuildMeshSummary(sourceMesh)} / " +
-                    $"Renderer={sourceRenderer.name}, {BuildTransformSummary(sourceRenderer.transform)}, " +
-                    $"CutRangeOwner={BuildTransformSummary(transform)}");
-            }
-
             if (!ValidateSourceMeshMaterialLayout(
                     sourceMesh,
                     sourceRenderer,
                     out failureReason))
             {
-                if (ShouldRunDiagnostics)
-                {
-                    LogDiagnosticWarning(
-                        "Cutter-02 Source",
-                        $"Mesh / Material構成の検証で停止しました。{failureReason}");
-                }
-
                 LogCutFailure(failureReason);
                 return false;
             }
@@ -368,30 +320,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 out localRootPositions);
             }
 
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-03 LocalTrajectory",
-                    BuildLocalTrajectorySummary(
-                        localTipPositions,
-                        localRootPositions));
-            }
-
             Matrix4x4 sourceToCutRangeSpace =
                 transform.worldToLocalMatrix
                 * sourceMeshLocalToWorldMatrix;
-
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-04 Processor",
-                    "ChainsawMeshCutProcessor.TryCutを開始します。" +
-                    $" CutDirectionSampleCount={cutDirectionSampleCount}," +
-                    $" CutRangeAxis={cutRangeAxis}," +
-                    $" CutRange={cutRangeMinimumNormalized:F3}-{cutRangeMaximumNormalized:F3}," +
-                    $" CutSurfaceUvScale={cutSurfaceUvScale:F4}," +
-                    $" SourceToCutRangeDeterminant={sourceToCutRangeSpace.determinant:F6}");
-            }
 
             Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
             if (cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId) &&
@@ -411,10 +342,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutRangeMinimumNormalized,
                 cutRangeMaximumNormalized,
                 cutSurfaceUvScale,
-                ShouldRunDiagnostics,
                 out List<Mesh> finalPieceMeshes,
                 out failureReason,
-                ShouldRunDiagnostics ? gameObject.name : null,
                 useTriangleBvh,
                 skinnedSharedMesh,
                 skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
@@ -424,14 +353,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             if (!succeeded)
             {
                 DestroyRuntimeMeshes(finalPieceMeshes);
-
-                if (ShouldRunDiagnostics)
-                {
-                    LogDiagnosticWarning(
-                        "Cutter-04 Processor",
-                        "ChainsawMeshCutProcessor内で停止しました。" +
-                        $" failureReason={failureReason}");
-                }
 
                 LogCutFailure(failureReason);
                 return false;
@@ -444,13 +365,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
                 failureReason =
                     "MeshPlaneSplitterの成功後に2個以上の切断Pieceを取得できませんでした。";
-
-                if (ShouldRunDiagnostics)
-                {
-                    LogDiagnosticWarning(
-                        "Cutter-04 Processor",
-                        failureReason);
-                }
 
                 LogCutFailure(failureReason);
                 return false;
@@ -485,15 +399,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 cutEmissionData = null;
             }
 
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-05 FinalPieces",
-                    useSinglePiecePerSide
-                        ? $"切断Planeの両側から各1Piece、合計{finalPieceMeshes.Count}個を取得しました。"
-                        : $"中間First / Second Meshを生成せず、Connected Component確定後の最終Pieceを{finalPieceMeshes.Count}個取得しました。");
-            }
-
             Material[] pieceMaterials =
                 BuildPieceMaterials(sourceRenderer);
 
@@ -525,25 +430,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             }
             }
 
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-06 PieceObjects",
-                    $"切断片GameObjectを{pieceObjects.Count}個構成して有効化しました。" +
-                    $" ParentRenderer={sourceRenderer.name}");
-            }
-
             sourceRenderer.enabled = false;
 
             hasCompletedCut = true;
-
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Cutter-07 Complete",
-                    $"元Rendererを無効化し、{pieceObjects.Count}個の物理切断片生成を完了しました。" +
-                    " 各切断片は個別のRigidbodyと形状に応じたColliderを持ちます。");
-            }
 
             return true;
         }
@@ -858,14 +747,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     $"{targetSkinnedMeshRenderer.name}_DeathBake"
             };
 
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Scale-01 BeforeBake",
-                    BuildSkinnedMeshScaleDiagnostic(
-                        targetSkinnedMeshRenderer));
-            }
-
             // useScale=falseではRendererのTransform Scaleが頂点へ反映される。
             // Scaleを含まない位置・回転だけの行列をMesh LocalToWorldとして使用し、
             // 軌跡・Cut Range・Piece表示を同じScale焼き込み済み座標へ統一する。
@@ -874,17 +755,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 false);
 
             bakedMesh.RecalculateBounds();
-
-            if (ShouldRunDiagnostics)
-            {
-                LogDiagnostic(
-                    "Scale-02 AfterBake",
-                    $"BakeMesh(false)直後。{BuildMeshSummary(bakedMesh)} / " +
-                    $"RendererLocalScale={FormatVector3(targetSkinnedMeshRenderer.transform.localScale)}, " +
-                    $"RendererLossyScale={FormatVector3(targetSkinnedMeshRenderer.transform.lossyScale)}, " +
-                    $"RendererWorldBoundsCenter={FormatVector3(targetSkinnedMeshRenderer.bounds.center)}, " +
-                    $"RendererWorldBoundsSize={FormatVector3(targetSkinnedMeshRenderer.bounds.size)}");
-            }
 
             sourceMesh = bakedMesh;
             sourceRenderer = targetSkinnedMeshRenderer;
@@ -1336,28 +1206,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         pieceObject.SetActive(
             true);
 
-        if (ShouldRunDiagnostics)
-        {
-            LogDiagnostic(
-                "Scale-03 PieceCreated",
-                $"Piece='{pieceObject.name}', " +
-                $"MeshBoundsCenter={FormatVector3(mesh.bounds.center)}, " +
-                $"MeshBoundsSize={FormatVector3(mesh.bounds.size)}, " +
-                $"PseudoVolume={(meshBounds.size.x * meshBounds.size.y * meshBounds.size.z):F6}, " +
-                $"Mass={pieceRigidbody.mass:F6}, " +
-                $"Collider={pieceCollider.GetType().Name}, " +
-                $"LocalScale={FormatVector3(pieceTransform.localScale)}, " +
-                $"LossyScale={FormatVector3(pieceTransform.lossyScale)}, " +
-                $"Parent='{(pieceTransform.parent != null ? pieceTransform.parent.name : "null")}', " +
-                $"ParentLossyScale={FormatVector3(pieceTransform.parent != null ? pieceTransform.parent.lossyScale : Vector3.one)}, " +
-                $"SourceRendererLocalScale={FormatVector3(sourceRenderer.transform.localScale)}, " +
-                $"SourceRendererLossyScale={FormatVector3(sourceRenderer.transform.lossyScale)}, " +
-                $"PieceWorldBoundsCenter={FormatVector3(meshRenderer.bounds.center)}, " +
-                $"PieceWorldBoundsSize={FormatVector3(meshRenderer.bounds.size)}, " +
-                $"SourceWorldBoundsCenter={FormatVector3(sourceRenderer.bounds.center)}, " +
-                $"SourceWorldBoundsSize={FormatVector3(sourceRenderer.bounds.size)}");
-        }
-
     }
 
     /// <summary>
@@ -1515,110 +1363,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             source.sortingOrder;
     }
 
-    private string BuildTrajectorySummary(
-        ChainsawAttackTrajectory trajectory)
-    {
-        if (trajectory == null ||
-            trajectory.SampleCount == 0)
-        {
-            return "Trajectoryにサンプルがありません。";
-        }
-
-        int lastIndex =
-            trajectory.SampleCount - 1;
-
-        int directionWindowStartIndex =
-            Mathf.Max(
-                0,
-                trajectory.SampleCount -
-                cutDirectionSampleCount);
-
-        ChainsawBladeTrajectorySample firstSample =
-            trajectory.Samples[0];
-
-        ChainsawBladeTrajectorySample directionStartSample =
-            trajectory.Samples[directionWindowStartIndex];
-
-        ChainsawBladeTrajectorySample lastSample =
-            trajectory.Samples[lastIndex];
-
-        return
-            $"Samples={trajectory.SampleCount}, " +
-            $"DirectionWindow={directionWindowStartIndex}-{lastIndex}, " +
-            $"FirstCenter={FormatVector3(GetSampleCenter(firstSample))}, " +
-            $"DirectionWindowStartCenter={FormatVector3(GetSampleCenter(directionStartSample))}, " +
-            $"LastCenter={FormatVector3(GetSampleCenter(lastSample))}, " +
-            $"LastTip={FormatVector3(lastSample.TipPosition)}, " +
-            $"LastRoot={FormatVector3(lastSample.RootPosition)}, " +
-            $"LastSampleTime={lastSample.SampleTime:F4}";
-    }
-
-    private string BuildLocalTrajectorySummary(
-        IReadOnlyList<Vector3> localTipPositions,
-        IReadOnlyList<Vector3> localRootPositions)
-    {
-        if (localTipPositions == null ||
-            localRootPositions == null ||
-            localTipPositions.Count == 0 ||
-            localRootPositions.Count == 0)
-        {
-            return "Renderer Local軌跡にサンプルがありません。";
-        }
-
-        int sampleCount =
-            Mathf.Min(
-                localTipPositions.Count,
-                localRootPositions.Count);
-
-        int lastIndex =
-            sampleCount - 1;
-
-        int directionWindowStartIndex =
-            Mathf.Max(
-                0,
-                sampleCount -
-                cutDirectionSampleCount);
-
-        Vector3 firstCenter =
-            GetBladeCenter(
-                localTipPositions[0],
-                localRootPositions[0]);
-
-        Vector3 directionWindowStartCenter =
-            GetBladeCenter(
-                localTipPositions[directionWindowStartIndex],
-                localRootPositions[directionWindowStartIndex]);
-
-        Vector3 lastCenter =
-            GetBladeCenter(
-                localTipPositions[lastIndex],
-                localRootPositions[lastIndex]);
-
-        return
-            $"Renderer Local軌跡: Samples={sampleCount}, " +
-            $"DirectionWindow={directionWindowStartIndex}-{lastIndex}, " +
-            $"FirstCenter={FormatVector3(firstCenter)}, " +
-            $"DirectionWindowStartCenter={FormatVector3(directionWindowStartCenter)}, " +
-            $"LastCenter={FormatVector3(lastCenter)}, " +
-            $"LastTip={FormatVector3(localTipPositions[lastIndex])}, " +
-            $"LastRoot={FormatVector3(localRootPositions[lastIndex])}";
-    }
-
-    private static Vector3 GetSampleCenter(
-        ChainsawBladeTrajectorySample sample)
-    {
-        return GetBladeCenter(
-            sample.TipPosition,
-            sample.RootPosition);
-    }
-
-    private static Vector3 GetBladeCenter(
-        Vector3 tipPosition,
-        Vector3 rootPosition)
-    {
-        return (tipPosition + rootPosition) * 0.5f;
-    }
-
     private static string BuildMeshSummary(
         Mesh mesh)
     {
@@ -1654,94 +1398,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             $"BoundsSize={FormatVector3(bounds.size)}";
     }
 
-    private static string BuildSkinnedMeshScaleDiagnostic(
-        SkinnedMeshRenderer renderer)
-    {
-        if (renderer == null)
-        {
-            return "SkinnedMeshRenderer=null";
-        }
-
-        Transform rendererTransform =
-            renderer.transform;
-
-        Transform parentTransform =
-            rendererTransform.parent;
-
-        Mesh sharedMesh =
-            renderer.sharedMesh;
-
-        string sharedMeshSummary =
-            sharedMesh != null
-                ? BuildMeshSummary(sharedMesh)
-                : "SharedMesh=null";
-
-        string parentSummary =
-            parentTransform != null
-                ? $"Parent='{parentTransform.name}', " +
-                  $"ParentLocalScale={FormatVector3(parentTransform.localScale)}, " +
-                  $"ParentLossyScale={FormatVector3(parentTransform.lossyScale)}"
-                : "Parent=null";
-
-        return
-            $"Renderer='{renderer.name}', " +
-            $"RendererLocalScale={FormatVector3(rendererTransform.localScale)}, " +
-            $"RendererLossyScale={FormatVector3(rendererTransform.lossyScale)}, " +
-            $"RendererWorldBoundsCenter={FormatVector3(renderer.bounds.center)}, " +
-            $"RendererWorldBoundsSize={FormatVector3(renderer.bounds.size)}, " +
-            $"RendererLocalBoundsCenter={FormatVector3(renderer.localBounds.center)}, " +
-            $"RendererLocalBoundsSize={FormatVector3(renderer.localBounds.size)}, " +
-            $"{parentSummary}, {sharedMeshSummary}";
-    }
-
-    private static string BuildTransformSummary(
-        Transform targetTransform)
-    {
-        if (targetTransform == null)
-        {
-            return "Transform=null";
-        }
-
-        return
-            $"Transform='{targetTransform.name}', " +
-            $"WorldPosition={FormatVector3(targetTransform.position)}, " +
-            $"WorldRotationEuler={FormatVector3(targetTransform.rotation.eulerAngles)}, " +
-            $"LossyScale={FormatVector3(targetTransform.lossyScale)}";
-    }
-
     private static string FormatVector3(
         Vector3 value)
     {
         return
             $"({value.x:F4}, {value.y:F4}, {value.z:F4})";
-    }
-
-    private void LogDiagnostic(
-        string stage,
-        string message)
-    {
-        if (!ShouldRunDiagnostics)
-        {
-            return;
-        }
-
-        Debug.Log(
-            $"[MeshCutDiagnostic][{stage}] {message}",
-            this);
-    }
-
-    private void LogDiagnosticWarning(
-        string stage,
-        string message)
-    {
-        if (!ShouldRunDiagnostics)
-        {
-            return;
-        }
-
-        Debug.LogWarning(
-            $"[MeshCutDiagnostic][{stage}] {message}",
-            this);
     }
 
     /// <summary>
@@ -1901,18 +1562,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             return;
         }
 
-#if UNITY_EDITOR
-        if (ShouldRunDiagnostics)
-        {
-            LogGizmoDiagnostic(
-                "Gizmo-01 Enter",
-                $"OnDrawGizmosSelectedへ到達しました。" +
-                $" ShowCutRangeGizmo={showCutRangeGizmo}," +
-                $" Enabled={enabled}, ActiveInHierarchy={gameObject.activeInHierarchy}," +
-                $" Owner={BuildTransformSummary(transform)}");
-        }
-#endif
-
         if (!TryGetPreviewBounds(
                 out Bounds sourceBounds,
                 out string previewFailureReason))
@@ -1928,19 +1577,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 #endif
             return;
         }
-
-#if UNITY_EDITOR
-        if (ShouldRunDiagnostics)
-        {
-            LogGizmoDiagnostic(
-                "Gizmo-02 PreviewBounds",
-                "Preview Bounds取得に成功しました。 " +
-                $"Center={FormatVector3(sourceBounds.center)}, " +
-                $"Size={FormatVector3(sourceBounds.size)}, " +
-                $"Min={FormatVector3(sourceBounds.min)}, " +
-                $"Max={FormatVector3(sourceBounds.max)}");
-        }
-#endif
 
         if (!ChainsawMeshCutProcessor.TryCalculateCutRangeBounds(
                 sourceBounds,
@@ -1960,24 +1596,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 #endif
             return;
         }
-
-#if UNITY_EDITOR
-        Vector3 cutRangeWorldCenter =
-            transform.TransformPoint(
-                cutRangeBounds.center);
-
-        if (ShouldRunDiagnostics)
-        {
-            LogGizmoDiagnostic(
-                "Gizmo-03 CutRangeBounds",
-                "Cut Range Bounds計算に成功しました。 " +
-                $"Axis={cutRangeAxis}, " +
-                $"Normalized={cutRangeMinimumNormalized:F4}-{cutRangeMaximumNormalized:F4}, " +
-                $"LocalCenter={FormatVector3(cutRangeBounds.center)}, " +
-                $"LocalSize={FormatVector3(cutRangeBounds.size)}, " +
-                $"WorldCenter={FormatVector3(cutRangeWorldCenter)}");
-        }
-#endif
 
         Matrix4x4 previousMatrix =
             Gizmos.matrix;
@@ -2019,17 +1637,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Gizmos.color =
             previousColor;
 
-#if UNITY_EDITOR
-        if (ShouldRunDiagnostics)
-        {
-            LogGizmoDiagnostic(
-                "Gizmo-04 Draw",
-                "Gizmos.DrawCube / DrawWireCubeまで到達しました。 " +
-                "このログが出ているのにScene Viewで見えない場合は、" +
-                "コード内の早期returnではなくScene View側のGizmos表示、" +
-                "描画位置・サイズ、または表示状態を確認してください。");
-        }
-#endif
     }
 
     /// <summary>
@@ -2050,17 +1657,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
-#if UNITY_EDITOR
-            if (ShouldRunDiagnostics)
-            {
-                LogGizmoDiagnostic(
-                    "Gizmo-02A Source",
-                    "MeshFilter経路を使用します。 " +
-                    $"{BuildMeshSummary(targetMeshFilter.sharedMesh)} / " +
-                    $"{BuildTransformSummary(targetMeshFilter.transform)}");
-            }
-#endif
-
             return TryCalculateBoundsInCutRangeSpace(
                 targetMeshFilter.sharedMesh,
                 targetMeshFilter.transform.localToWorldMatrix,
@@ -2079,18 +1675,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
-#if UNITY_EDITOR
-            if (ShouldRunDiagnostics)
-            {
-                LogGizmoDiagnostic(
-                    "Gizmo-02A Source",
-                    "SkinnedMeshRenderer経路を使用します。 " +
-                    $"Renderer='{targetSkinnedMeshRenderer.name}', " +
-                    $"SharedMesh={BuildMeshSummary(targetSkinnedMeshRenderer.sharedMesh)} / " +
-                    $"{BuildTransformSummary(targetSkinnedMeshRenderer.transform)}");
-            }
-#endif
-
             var previewMesh = new Mesh
             {
                 name =
@@ -2108,16 +1692,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     false);
 
                 previewMesh.RecalculateBounds();
-
-#if UNITY_EDITOR
-                if (ShouldRunDiagnostics)
-                {
-                    LogGizmoDiagnostic(
-                        "Gizmo-02B BakeMesh",
-                        "BakeMesh(false)に成功しました。 " +
-                        BuildMeshSummary(previewMesh));
-                }
-#endif
 
                 bool succeeded =
                     TryCalculateBoundsInCutRangeSpace(
@@ -2205,19 +1779,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Matrix4x4 sourceToCutRangeSpace =
             transform.worldToLocalMatrix
             * sourceMeshLocalToWorldMatrix;
-
-#if UNITY_EDITOR
-        if (ShouldRunDiagnostics)
-        {
-            LogGizmoDiagnostic(
-                "Gizmo-02C CoordinateSpace",
-                "Mesh頂点をEnemyMeshCutterローカル空間へ変換します。 " +
-                $"Mesh='{mesh.name}', Vertices={mesh.vertexCount}, " +
-                $"MatrixDeterminant={sourceToCutRangeSpace.determinant:F8}, " +
-                $"Source={BuildTransformSummary(sourceTransform)}, " +
-                $"Target={BuildTransformSummary(transform)}");
-        }
-#endif
 
         if (!ChainsawMeshCutProcessor.TryCalculateMeshBoundsInSpace(
                 mesh,
@@ -2330,30 +1891,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     }
 
 #if UNITY_EDITOR
-    private void LogGizmoDiagnostic(
-        string stage,
-        string message)
-    {
-        LogGizmoDiagnosticInternal(
-            stage,
-            message,
-            false);
-    }
-
     private void LogGizmoDiagnosticWarning(
         string stage,
         string message)
-    {
-        LogGizmoDiagnosticInternal(
-            stage,
-            message,
-            true);
-    }
-
-    private void LogGizmoDiagnosticInternal(
-        string stage,
-        string message,
-        bool isWarning)
     {
         if (!ShouldRunDiagnostics)
         {
@@ -2366,32 +1906,21 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 new Dictionary<string, string>();
         }
 
-        string signature =
-            $"{isWarning}:{message}";
-
         if (lastGizmoDiagnosticMessages.TryGetValue(
                 stage,
-                out string previousSignature) &&
-            previousSignature == signature)
+                out string previousMessage) &&
+            previousMessage == message)
         {
             return;
         }
 
         lastGizmoDiagnosticMessages[stage] =
-            signature;
+            message;
 
         string formattedMessage =
             $"[MeshCutDiagnostic][{stage}] {message}";
 
-        if (isWarning)
-        {
-            Debug.LogWarning(
-                formattedMessage,
-                this);
-            return;
-        }
-
-        Debug.Log(
+        Debug.LogWarning(
             formattedMessage,
             this);
     }

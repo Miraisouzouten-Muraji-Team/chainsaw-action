@@ -7,6 +7,7 @@ public class ChainsawAttack : MonoBehaviour
 {
     private PlayerAnimator weakAttackAnimator;
     private PlayerSoundPlayer weakAttackSound;
+    private bool weakSwingPlayed;
     private bool weakAttackStartedInAir;
     private MonoBehaviour weakDigTarget;
     private Collider weakDigCollider;
@@ -259,6 +260,7 @@ public class ChainsawAttack : MonoBehaviour
         attackShakeMagnitude = Mathf.Max(0f, data.cameraShack);
 
         weakDiggingHitsRemaining = Mathf.Max(1, AttackSettings.weakDiggingHitCount);
+        weakSwingPlayed = false;
         attackPrepared = true;
     }
 
@@ -269,6 +271,11 @@ public class ChainsawAttack : MonoBehaviour
             weakAttackContactAccepted || weakDigHolding)
             return;
 
+        if (!weakSwingPlayed)
+        {
+            weakSwingPlayed = true;
+            weakAttackSound?.PlayLightAttackSwing();
+        }
         hitWindowOpen = true;
         hitBox.enabled = true;
         ScanWeakAttackHitBox();

@@ -1404,7 +1404,7 @@ public class SensorPlayerController : MonoBehaviour
             jumpPending = false;
             velocity.x = pendingWallJumpVelocity.x;
             velocity.y = pendingWallJumpVelocity.y;
-            playerSound?.PlayJump(inAir: false);
+            playerSound?.PlayWallKick();
             wallJumpHorizontalVelocity = velocity.x;
             wallJumpDirectionHoldRemaining = playerParameter.surfaceStickJumpNoOverrideTime;
             ClearJumpGroundState();
@@ -4363,7 +4363,7 @@ public class SensorPlayerController : MonoBehaviour
             return false;
         }
 
-        BeginDiggingImpactStun(0f);
+        BeginDiggingImpactStun(0f, ChainsawSurface.Wall);
         return true;
     }
     // 設定アセットの閾値を使い、壁・天井への物理衝突で硬直を判定する。
@@ -4471,14 +4471,15 @@ public class SensorPlayerController : MonoBehaviour
             }
 
             BeginDiggingImpactStun(
-                hitsWall ? Mathf.Sign(normal.x) : 0f
+                hitsWall ? Mathf.Sign(normal.x) : 0f,
+                hitsCeiling ? ChainsawSurface.Wall : wasSliding ? ChainsawSurface.Floor : ChainsawSurface.Ceiling
             );
 
             return;
         }
     }
     // 設定アセットの時間と揺れの値を使い、硬直とカメラシェイクを開始する。
-    private void BeginDiggingImpactStun(float bounceDirection)
+    private void BeginDiggingImpactStun(float bounceDirection, ChainsawSurface origin)
     {
         ClearCeilingJumpRelease();
         ResetCeilingTravelImpact();
@@ -4502,7 +4503,7 @@ public class SensorPlayerController : MonoBehaviour
 
         impactStunRemaining =
             Mathf.Max(0.01f, playerParameter.diggingImpactStunDuration);
-        playerSound?.PlayCollision();
+        playerSound?.PlayImpact(origin);
 
         // 床→壁の場合は、硬直終了後に既存ののけぞりを行う。
         impactBounceDirection = bounceDirection;
@@ -5009,7 +5010,10 @@ public class SensorPlayerController : MonoBehaviour
             Time.time - effectAirStartedAt >= playerParameter.landingEffectMinimumAirSeconds &&
             !jumpPending && !wallJumpLaunchPending && wallJumpStunRemaining <= 0f &&
             chainsawDigging != null && !chainsawDigging.IsDigging)
+        {
+            playerSound?.PlayLand();
             SpawnMovementEffect(landingEffect);
+        }
 
         effectWasSupported = supported;
     }

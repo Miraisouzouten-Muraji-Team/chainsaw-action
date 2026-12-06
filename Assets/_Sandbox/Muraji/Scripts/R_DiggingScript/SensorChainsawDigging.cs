@@ -137,6 +137,7 @@ public class SensorChainsawDigging : MonoBehaviour
     public void EndWeakEnemyAttack()
     {
         if (!IsWeakEnemyAttack) return;
+        if (isActiveAndEnabled) playerSound?.PlayBiteRelease();
         IsWeakEnemyAttack = false;
         weakTarget = null;
         activeWeakAttackDiggingData = null;
@@ -279,6 +280,8 @@ public class SensorChainsawDigging : MonoBehaviour
     public Vector3 SurfaceNormal =>
         contact.Normal;
 
+    private PlayerSoundPlayer playerSound;
+    private bool normalEnemyBiteConnected;
     private ChainsawSurface particleFrameSurface = ChainsawSurface.None;
 
     // 面別の停止キーフレームへ到達した食い込みだけ、パーティクルの継続放出を許可する。
@@ -554,6 +557,7 @@ public class SensorChainsawDigging : MonoBehaviour
     // 必要な参照を自動取得し、設定アセットが未登録なら処理を止める。
     private void Awake()
     {
+        playerSound = GetComponent<PlayerSoundPlayer>();
         if (diggingParameter == null)
         {
             Debug.LogError("Digging Parameterを設定してください。", this);
@@ -821,6 +825,24 @@ public class SensorChainsawDigging : MonoBehaviour
         }
     }
 
+    // 面ごとの振り始めのフレームで、地形食い込みの振り音を有効にする。
+    public void OnFloorDiggingSwingStart(AnimationEvent animationEvent) =>
+        BeginTerrainDiggingSwing(ChainsawSurface.Floor, animationEvent);
+
+    public void OnWallDiggingSwingStart(AnimationEvent animationEvent) =>
+        BeginTerrainDiggingSwing(ChainsawSurface.Wall, animationEvent);
+
+    public void OnCeilingDiggingSwingStart(AnimationEvent animationEvent) =>
+        BeginTerrainDiggingSwing(ChainsawSurface.Ceiling, animationEvent);
+
+    private void BeginTerrainDiggingSwing(ChainsawSurface surface, AnimationEvent animationEvent)
+    {
+        if (playerAnimator == null) return;
+        playerAnimator.SynchronizeAnimatorWeakAttackExit();
+        if (IsMovementDigging && IsRequested && Surface == surface)
+            playerAnimator.BeginTerrainDiggingSwing(animationEvent);
+    }
+
     // 床に食い込んでいる場合だけ、床用の姿勢でアニメーションを止める。
     public void OnFloorDiggingFrame(AnimationEvent animationEvent = null) =>
         HoldSurfaceAnimation(ChainsawSurface.Floor, animationEvent);
@@ -880,6 +902,7 @@ public class SensorChainsawDigging : MonoBehaviour
         else if (!bonusThresholdUsed && IsDigging && diggingParameter.bonusActiveSeconds > 0f)
         {
             bonusThresholdUsed = true;
+            playerSound?.PlayBiteBonus();
             bonusActiveUntil = Time.timeAsDouble + diggingParameter.bonusActiveSeconds;
             // 前回の食い込みを解除したときの追加回避は、新しい発動に持ち越さない。
             evadeUntil = 0f;
@@ -1202,6 +1225,9 @@ public class SensorChainsawDigging : MonoBehaviour
                 // 被弾通知中にプレイヤーが無効化・解除された場合は新しい反動を予約しない。
                 if (!isActiveAndEnabled || Surface != ChainsawSurface.Enemy || contact.Enemy != target)
                     return;
+
+                if (chainsawAttack.LastHitDealtDamage)
+                    playerSound?.BeginEnemyDamageLoop(EnemyDiggingEntryVersion);
 
                 // 倒したときは低アクセルの跳ね返りより撃破ジャンプを優先する。
                 if (TryEndDefeatedEnemyDigging())
@@ -1537,6 +1563,7 @@ public class SensorChainsawDigging : MonoBehaviour
                 return false;
             }
 
+            playerSound?.PlayEnemyBiteSwing();
             ResetMovementEnemyDiggingWindow();
             lowSpeedHitCount = 0;
             attachedEnemyHealth = contact.Enemy.GetComponentInParent<EnemyHealth>();
@@ -1601,6 +1628,8 @@ public class SensorChainsawDigging : MonoBehaviour
         else if (Surface == ChainsawSurface.Enemy)
         {
             unchecked { EnemyDiggingEntryVersion++; }
+            normalEnemyBiteConnected = true;
+            playerSound?.OnEnemyBiteConnected();
         }
 
         LogDiggingContact();
@@ -1954,6 +1983,9 @@ public class SensorChainsawDigging : MonoBehaviour
             if (chainsawAttack != null) chainsawAttack.EndWeakEnemyDamage();
             return;
         }
+        if (isActiveAndEnabled && (IsParticleFrameActive || normalEnemyBiteConnected))
+            playerSound?.PlayBiteRelease();
+        normalEnemyBiteConnected = false;
         bool releasedMovementDigging = Surface == ChainsawSurface.Floor ||
             Surface == ChainsawSurface.Wall || Surface == ChainsawSurface.Ceiling;
         Vector3 releasedNormal = contact.Normal;

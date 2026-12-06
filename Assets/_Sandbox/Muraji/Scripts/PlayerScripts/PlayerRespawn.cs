@@ -641,6 +641,7 @@ public sealed class PlayerRespawn : MonoBehaviour
         animator.Play(Animator.StringToHash(respawnState), 0, 0f);
 
         ChangePhase(RespawnPhase.RespawnMotion);
+        playerController.GetComponent<PlayerSoundPlayer>()?.PlayRespawn();
         SpawnEffect(respawnEffectPrefab, selectedPoint.Position);
         respawnStarted.Invoke();
     }

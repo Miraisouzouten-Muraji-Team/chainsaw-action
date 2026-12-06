@@ -299,18 +299,28 @@ public class PlayerAnimator : MonoBehaviour
     private int diggingStateHash;
     private int diggingStartFrame;
     private bool blendingFromAttackToDigging;
+    private bool terrainDiggingSwingStarted;
 
     // 終了モーション中もtrue。
     // 実際に食い込んでいるかどうかとは別の、演出用の状態。
     public bool IsDiggingAnimationActive =>
         diggingAnimationPhase != DiggingAnimationPhase.None;
 
-    // 空中で構えを止めても、接触を待っている間は接触前SEを続ける。
-    internal bool IsDiggingApproachActive(bool waitingForContact) =>
+    private bool IsDiggingSwingPlaying =>
         isActiveAndEnabled && animator != null && animator.isActiveAndEnabled &&
         (diggingAnimationPhase == DiggingAnimationPhase.Starting ||
-         diggingAnimationPhase == DiggingAnimationPhase.Playing ||
-         (waitingForContact && diggingAnimationPhase == DiggingAnimationPhase.Holding));
+         diggingAnimationPhase == DiggingAnimationPhase.Playing);
+
+    internal bool IsTerrainDiggingSwingActive => terrainDiggingSwingStarted && IsDiggingSwingPlaying;
+
+    internal bool IsDiggingPoseHeld =>
+        isActiveAndEnabled && diggingAnimationPhase == DiggingAnimationPhase.Holding;
+
+    internal void BeginTerrainDiggingSwing(AnimationEvent animationEvent)
+    {
+        if (IsDiggingSwingPlaying && IsActionAnimationEvent(animationEvent, diggingStateHash))
+            terrainDiggingSwingStarted = true;
+    }
 
 
     // 食い込み開始時にControllerから呼ぶ。
@@ -387,6 +397,7 @@ public class PlayerAnimator : MonoBehaviour
         animator.SetFloat(DIGGING_PLAYBACK_SPEED, 1f);
 
         diggingAnimationPhase = DiggingAnimationPhase.Starting;
+        terrainDiggingSwingStarted = false;
         diggingStartFrame = Time.frameCount;
         blendingFromAttackToDigging = blend;
 

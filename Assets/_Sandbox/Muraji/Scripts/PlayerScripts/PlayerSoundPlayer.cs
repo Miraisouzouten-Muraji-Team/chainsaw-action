@@ -17,15 +17,36 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private AudioSource idleEngineSource;
     private AudioSource revEngineSource;
     private AudioSource diggingSource;
+    private AudioSource terrainApproachSource;
     private AudioSource enemyDiggingStartSource;
+    private AudioSource surfaceLayerSource;
+    private AudioSource enemyDamageSource;
+    private LoopFade diggingFade;
+    private LoopFade surfaceLayerFade;
+    private LoopFade enemyDamageFade;
+    private PlayerHealth health;
+    private int weakHitIndex;
+    private int enemyDamageIndex;
+    private uint? enemyDamageEntry;
+    private PlayerSoundData.Cue activeEnemyDamageLoop;
     private double nextFootstepTime;
     private double nextDamageTime;
     private uint? lastPlayedTerrainContactEntry;
     private uint? lastEnemyDiggingEntry;
 
+    private struct LoopFade
+    {
+        public double StartedAt;
+        public float Duration;
+        public float StartVolume;
+    }
+
     // 一回再生・エンジンの2レイヤー・食い込み用に、独立した再生元を用意する。
     private void Awake()
     {
+        health = GetComponentInChildren<PlayerHealth>(true);
+        surfaceLayerSource = CreateSource(true);
+        enemyDamageSource = CreateSource(true);
         controller = GetComponent<SensorPlayerController>();
         digging = GetComponent<SensorChainsawDigging>();
         playerAnimator = GetComponent<PlayerAnimator>();
@@ -34,13 +55,14 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         idleEngineSource = CreateSource(true);
         revEngineSource = CreateSource(true);
         diggingSource = CreateSource(true);
+        terrainApproachSource = CreateSource(true);
         enemyDiggingStartSource = CreateSource(false);
     }
 
     // アクセル値と食い込み面に合わせて各ループ音を更新する。
     private void LateUpdate()
     {
-        if (soundData == null || controller == null || !controller.isActiveAndEnabled)
+        if (soundData == null || controller == null || !controller.isActiveAndEnabled || (health != null && health.IsDead))
         {
             StopContinuousSounds();
             nextFootstepTime = 0d;
@@ -57,38 +79,61 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         UpdateDiggingSound();
     }
 
-    // 地形に接触するまでは、食い込み中のループ音を接触前SEに置き換える。
+    // 地形への振り始めから接触までは振り音、接触後は食い込みの継続音を鳴らす。
     private void UpdateDiggingSound()
     {
         PlayerSoundData.Cue cue = default;
+        PlayerSoundData.Cue approach = default;
+        PlayerSoundData.Cue surfaceLayer = default;
         if (digging != null && digging.isActiveAndEnabled)
         {
             if (digging.Surface == ChainsawSurface.Enemy && !digging.IsWeakEnemyAttack)
             {
-                UpdateEnemyDiggingSound();
+                OnEnemyBiteConnected();
                 return;
             }
 
-            PlayerSoundData.Cue approach = soundData.TerrainDiggingApproach;
-            if (approach.Clip != null && approach.Volume > 0f && digging.IsRequested &&
-                digging.Surface != ChainsawSurface.Enemy && playerAnimator != null &&
-                playerAnimator.IsDiggingApproachActive(waitingForContact: !digging.IsDigging))
-            {
-                cue = approach;
-            }
-            else if (digging.IsDigging)
+            if (digging.IsWeakEnemyAttack)
             {
                 cue = soundData.TerrainDigging;
             }
+            else if (digging.IsMovementDigging && digging.IsRequested && playerAnimator != null)
+            {
+                if (playerAnimator.IsTerrainDiggingSwingActive)
+                    approach = soundData.TerrainDiggingApproach;
+                else if (playerAnimator.IsDiggingPoseHeld)
+                {
+                    cue = soundData.TerrainDigging;
+                    surfaceLayer = digging.Surface switch
+                    {
+                        ChainsawSurface.Floor => soundData.FloorBiteLoop,
+                        ChainsawSurface.Wall => soundData.WallBiteLoop,
+                        ChainsawSurface.Ceiling => soundData.CeilingBiteLoop,
+                        _ => default
+                    };
+                }
+            }
         }
+        SetPlayback(terrainApproachSource, approach, 1f, 1f);
         SetPlayback(enemyDiggingStartSource, default, 0f, 1f);
-        SetPlayback(diggingSource, cue, 1f, 1f);
+        SetDiggingLoop(diggingSource, cue, ref diggingFade);
+        SetDiggingLoop(surfaceLayerSource, surfaceLayer, ref surfaceLayerFade);
+        SetDiggingLoop(enemyDamageSource, default, ref enemyDamageFade);
+    }
+
+    internal void OnEnemyBiteConnected()
+    {
+        if (!isActiveAndEnabled || soundData == null || diggingSource == null) return;
+        SetPlayback(terrainApproachSource, default, 0f, 1f);
+        SetDiggingLoop(surfaceLayerSource, default, ref surfaceLayerFade);
+        UpdateEnemyDiggingSound();
     }
 
     // 新しく敵に食い込んだフレームで開始音とループ音の両方を再生する。
     private void UpdateEnemyDiggingSound()
     {
         uint entry = digging.EnemyDiggingEntryVersion;
+        SetDiggingLoop(enemyDamageSource, enemyDamageEntry == entry ? activeEnemyDamageLoop : default, ref enemyDamageFade);
         if (lastEnemyDiggingEntry != entry)
         {
             lastEnemyDiggingEntry = entry;
@@ -97,7 +142,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
             SetPlayback(enemyDiggingStartSource, soundData.EnemyDiggingStart, 1f, 1f);
         }
 
-        SetPlayback(diggingSource, soundData.EnemyDigging, 1f, 1f);
+        SetDiggingLoop(diggingSource, soundData.EnemyDigging, ref diggingFade);
     }
 
     // アニメーションイベントで指定した位置で、移動食い込み一回につき一度だけ鳴らす。
@@ -139,7 +184,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
 
     internal void PlayWeakAttackDiggingHit()
     {
-        if (soundData != null) TryPlayOneShot(soundData.WeakAttackDiggingHit);
+        if (soundData != null) TryPlayOneShot(soundData.NextWeakHit(ref weakHitIndex));
     }
 
     internal void PlayWeakAttackFinisher()
@@ -159,6 +204,77 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     public void PlayCollision()
     {
         if (soundData != null) TryPlayOneShot(soundData.Collision);
+    }
+
+    // 一度の接続につき最初の与ダメージで一種類を選び、解除まで途切れず流す。
+    internal void BeginEnemyDamageLoop(uint entry)
+    {
+        if (soundData == null || !isActiveAndEnabled || enemyDamageEntry == entry) return;
+        enemyDamageEntry = entry;
+        activeEnemyDamageLoop = soundData.NextEnemyDamageLoop(ref enemyDamageIndex);
+        SetDiggingLoop(enemyDamageSource, activeEnemyDamageLoop, ref enemyDamageFade);
+    }
+
+    internal void CheckLowHealth(float previous, float current, float maximum)
+    {
+        if (soundData == null || maximum <= 0f || current <= 0f) return;
+        float threshold = maximum * soundData.LowHealthRatio;
+        if (previous > threshold && current <= threshold) TryPlayOneShot(soundData.LowHP);
+    }
+
+    internal void PlayWallKick()
+    {
+        if (soundData != null)
+            TryPlayOneShot(soundData.WallKick.Clip != null ? soundData.WallKick : soundData.Jump);
+    }
+
+    internal void PlayImpact(ChainsawSurface origin)
+    {
+        if (soundData == null) return;
+        var cue = origin == ChainsawSurface.Wall ? soundData.WallTopCeilingHit :
+            origin == ChainsawSurface.Floor ? soundData.FloorBiteWallCrash : default;
+        TryPlayOneShot(cue.Clip != null ? cue : soundData.Collision);
+    }
+
+    internal void PlayLand()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.Land);
+    }
+
+    internal void PlayEnemyBiteSwing()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.EnemyBiteSwing);
+    }
+
+    internal void PlayBiteRelease()
+    {
+        if (soundData != null && (health == null || !health.IsDead)) TryPlayOneShot(soundData.BiteRelease);
+    }
+
+    internal void PlayBiteBonus()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.BiteBonus);
+    }
+
+    internal void PlayLightAttackSwing()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.LightAttackSwing);
+    }
+
+    internal void PlayAutoHealStart()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.AutoHealStart);
+    }
+
+    internal void PlayDeath()
+    {
+        StopContinuousSounds();
+        if (soundData != null) TryPlayOneShot(soundData.Death);
+    }
+
+    internal void PlayRespawn()
+    {
+        if (soundData != null) TryPlayOneShot(soundData.Respawn);
     }
 
     // 無効な素材は無視し、他のループ音を止めずに単発音を重ねる。
@@ -197,9 +313,51 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (!source.isPlaying) source.Play();
     }
 
+    // 再生中のループの再生位置を保ち、解除時の音量から減衰させる。
+    private void SetDiggingLoop(AudioSource source, PlayerSoundData.Cue cue, ref LoopFade fade)
+    {
+        if (source == null) return;
+        if (cue.Clip != null && cue.Volume > 0f)
+        {
+            // フェード中に食い込み直したときは、その場で通常の再生に戻す。
+            fade = default;
+            SetPlayback(source, cue, 1f, 1f);
+            return;
+        }
+
+        float duration = soundData.BiteReleaseFadeSeconds;
+        if (duration > 0f && source.isPlaying && source.clip != null)
+        {
+            double now = Time.unscaledTimeAsDouble;
+            if (fade.Duration == 0f)
+            {
+                fade.StartedAt = now;
+                fade.Duration = duration;
+                fade.StartVolume = source.volume;
+            }
+
+            // ヒットストップ中も余韻を進め、残り時間が短いほど滑らかに消す。
+            float remaining = 1f - Mathf.Clamp01((float)((now - fade.StartedAt) / fade.Duration));
+            if (remaining > 0f)
+            {
+                source.volume = fade.StartVolume * remaining * remaining;
+                return;
+            }
+        }
+
+        fade = default;
+        SetPlayback(source, default, 0f, 1f);
+    }
+
     // 退場や操作停止に合わせ、食い込みの開始音と継続音を停止する。
     private void StopContinuousSounds()
     {
+        diggingFade = default;
+        surfaceLayerFade = default;
+        enemyDamageFade = default;
+        SetPlayback(terrainApproachSource, default, 0f, 1f);
+        SetPlayback(surfaceLayerSource, default, 0f, 1f);
+        SetPlayback(enemyDamageSource, default, 0f, 1f);
         SetPlayback(idleEngineSource, default, 0f, 1f);
         SetPlayback(revEngineSource, default, 0f, 1f);
         SetPlayback(diggingSource, default, 0f, 1f);

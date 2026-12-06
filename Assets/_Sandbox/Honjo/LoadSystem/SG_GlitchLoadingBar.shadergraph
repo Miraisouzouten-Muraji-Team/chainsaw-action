@@ -179,6 +179,12 @@
         },
         {
             "m_Id": "db0ab65e539e42029ab31b3d255e3295"
+        },
+        {
+            "m_Id": "132d3fd1dd6d468c8363fe9caba471a8"
+        },
+        {
+            "m_Id": "4e7ac991566441f78dff0399f344e64f"
         }
     ],
     "m_GroupDatas": [],
@@ -263,6 +269,20 @@
             "m_InputSlot": {
                 "m_Node": {
                     "m_Id": "b0aa49c641494455bd8911bb04c4089b"
+                },
+                "m_SlotId": 0
+            }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
+                    "m_Id": "132d3fd1dd6d468c8363fe9caba471a8"
+                },
+                "m_SlotId": 1
+            },
+            "m_InputSlot": {
+                "m_Node": {
+                    "m_Id": "3fd0d7e446b740b4b9d379ef321b388c"
                 },
                 "m_SlotId": 0
             }
@@ -410,6 +430,20 @@
         {
             "m_OutputSlot": {
                 "m_Node": {
+                    "m_Id": "4e7ac991566441f78dff0399f344e64f"
+                },
+                "m_SlotId": 1
+            },
+            "m_InputSlot": {
+                "m_Node": {
+                    "m_Id": "b2a3976c31794730a42b25a0b6a6d4a7"
+                },
+                "m_SlotId": 0
+            }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
                     "m_Id": "50995ce3c39846018c328b3d252e401a"
                 },
                 "m_SlotId": 0
@@ -528,7 +562,7 @@
             },
             "m_InputSlot": {
                 "m_Node": {
-                    "m_Id": "b2a3976c31794730a42b25a0b6a6d4a7"
+                    "m_Id": "4e7ac991566441f78dff0399f344e64f"
                 },
                 "m_SlotId": 0
             }
@@ -542,7 +576,7 @@
             },
             "m_InputSlot": {
                 "m_Node": {
-                    "m_Id": "3fd0d7e446b740b4b9d379ef321b388c"
+                    "m_Id": "132d3fd1dd6d468c8363fe9caba471a8"
                 },
                 "m_SlotId": 0
             }
@@ -1617,12 +1651,48 @@
 
 {
     "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.RedirectNodeData",
+    "m_ObjectId": "132d3fd1dd6d468c8363fe9caba471a8",
+    "m_Group": {
+        "m_Id": ""
+    },
+    "m_Name": "Redirect Node",
+    "m_DrawState": {
+        "m_Expanded": true,
+        "m_Position": {
+            "serializedVersion": "2",
+            "x": -1567.1998291015625,
+            "y": 1347.1998291015625,
+            "width": 56.0,
+            "height": 24.0
+        }
+    },
+    "m_Slots": [
+        {
+            "m_Id": "c04405c6f0e5422e9c26e9745d129284"
+        },
+        {
+            "m_Id": "dea3a084f65c4bcfb33554bae09a90d8"
+        }
+    ],
+    "synonyms": [],
+    "m_Precision": 0,
+    "m_PreviewExpanded": true,
+    "m_DismissedVersion": 0,
+    "m_PreviewMode": 0,
+    "m_CustomColors": {
+        "m_SerializableColors": []
+    }
+}
+
+{
+    "m_SGVersion": 0,
     "m_Type": "UnityEditor.ShaderGraph.StickyNoteData",
     "m_ObjectId": "137b2a132f1e47b682d10f8eed54ba7b",
     "m_Title": "シアンマスク",
     "m_Content": "シアン側（メイン）の切り抜き:\n\nAdd ノードを作成。A にブロック1の Split の R(1)（生X）、B に 「グリッチズレ量」 を繋ぎます。\n\nStep ノードを作成。\n\nEdge に、今作った Add の Out を繋ぐ。\n\nIn に、Blackboardからドラッグした Progress を繋ぐ。\n\n★ この Step の出力が 「シアンマスク」 です。",
     "m_TextSize": 0,
-    "m_Theme": 0,
+    "m_Theme": 1,
     "m_Position": {
         "serializedVersion": "2",
         "x": -897.5999755859375,
@@ -1727,6 +1797,31 @@
     "m_EnumValues": [
         0
     ]
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.DynamicVectorMaterialSlot",
+    "m_ObjectId": "187a775ae64f4b99815b6b2f88117758",
+    "m_Id": 1,
+    "m_DisplayName": "",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_LiteralMode": false
 }
 
 {
@@ -2496,9 +2591,9 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1069.60009765625,
-            "y": 1344.0001220703125,
-            "width": 56.00006103515625,
+            "x": -988.0001220703125,
+            "y": 1344.0,
+            "width": 55.99993896484375,
             "height": 24.0
         }
     },
@@ -2763,10 +2858,10 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -943.2000732421875,
-            "y": 134.40000915527345,
-            "width": 208.0,
-            "height": 277.5999755859375
+            "x": -1351.9998779296875,
+            "y": 513.6000366210938,
+            "width": 127.9998779296875,
+            "height": 93.59991455078125
         }
     },
     "m_Slots": [
@@ -2781,7 +2876,7 @@
         "down"
     ],
     "m_Precision": 0,
-    "m_PreviewExpanded": true,
+    "m_PreviewExpanded": false,
     "m_DismissedVersion": 0,
     "m_PreviewMode": 0,
     "m_CustomColors": {
@@ -2801,10 +2896,10 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1289.60009765625,
-            "y": 197.6000213623047,
+            "x": -1698.39990234375,
+            "y": 576.7999267578125,
             "width": 132.0,
-            "height": 33.59999084472656
+            "height": 33.60009765625
         }
     },
     "m_Slots": [
@@ -2855,6 +2950,42 @@
         },
         {
             "m_Id": "362a61e3bd274bbda819ec72b4b2e202"
+        }
+    ],
+    "synonyms": [],
+    "m_Precision": 0,
+    "m_PreviewExpanded": true,
+    "m_DismissedVersion": 0,
+    "m_PreviewMode": 0,
+    "m_CustomColors": {
+        "m_SerializableColors": []
+    }
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.RedirectNodeData",
+    "m_ObjectId": "4e7ac991566441f78dff0399f344e64f",
+    "m_Group": {
+        "m_Id": ""
+    },
+    "m_Name": "Redirect Node",
+    "m_DrawState": {
+        "m_Expanded": true,
+        "m_Position": {
+            "serializedVersion": "2",
+            "x": -1566.39990234375,
+            "y": 880.7999267578125,
+            "width": 56.0,
+            "height": 24.0
+        }
+    },
+    "m_Slots": [
+        {
+            "m_Id": "dad2b736b7f34036b8c8ebfbfcd9abfe"
+        },
+        {
+            "m_Id": "187a775ae64f4b99815b6b2f88117758"
         }
     ],
     "synonyms": [],
@@ -2940,7 +3071,7 @@
     "m_Title": "ブロック4：色の合成と最終出力（一番右・Fragmentへ接続）",
     "m_Content": "シアンと赤の合成:\n\nMultiply ノード（シアン着色）：A に 「シアンマスク」、B に Blackboardの BaseColor を繋ぐ。\n\nMultiply ノード（赤着色）：A に 「赤ズレマスク」、B に Blackboardの GlitchColor を繋ぐ。\n\nAdd ノード：上記2つの Multiply の Out 同士を足し合わせます。（重なった部分は白っぽく発光し、ズレたフチだけ赤とシアンになります）\n\nスキャンラインとテクスチャの乗算（Base Color出力）:\n\nMultiply ノード：A に 1のAdd の Out、B に 「スキャンライン」 を繋ぐ。\n\nSample Texture 2D ノードを作成。Texture ポートに Blackboardの MainTex を繋ぎます。\n\nMultiply ノード：A に 2のMultiply の Out、B に Sample Texture 2D の RGBA(4) を繋ぎます。\n\nこの出力を、一番右の Fragment ノードの Base Color(3) に繋ぎます。\n\n透明度の計算（Alpha出力）:\n\nMaximum ノードを作成。A に 「シアンマスク」、B に 「赤ズレマスク」 を繋ぎます。（どちらか片方でも表示される領域なら不透明にするため）\n\nMultiply ノード：A に Maximum の Out、B に Sample Texture 2D の A(1) を繋ぎます。\n\nこの出力を、Fragment ノードの Alpha(1) に繋ぎます。",
     "m_TextSize": 0,
-    "m_Theme": 0,
+    "m_Theme": 1,
     "m_Position": {
         "serializedVersion": "2",
         "x": -388.0,
@@ -3895,10 +4026,10 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1554.400146484375,
-            "y": -65.5999984741211,
-            "width": 208.0,
-            "height": 310.4000244140625
+            "x": -1879.9998779296875,
+            "y": 348.79998779296877,
+            "width": 144.800048828125,
+            "height": 126.4000244140625
         }
     },
     "m_Slots": [
@@ -3912,7 +4043,7 @@
         "coordinates"
     ],
     "m_Precision": 0,
-    "m_PreviewExpanded": true,
+    "m_PreviewExpanded": false,
     "m_DismissedVersion": 0,
     "m_PreviewMode": 0,
     "m_CustomColors": {
@@ -4306,10 +4437,10 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1289.60009765625,
-            "y": -30.39999771118164,
+            "x": -1698.39990234375,
+            "y": 348.79998779296877,
             "width": 119.199951171875,
-            "height": 148.8000030517578
+            "height": 148.800048828125
         }
     },
     "m_Slots": [
@@ -4864,7 +4995,7 @@
     "m_Title": "スキャンライン",
     "m_Content": "ブロック3：スキャンライン（走査線の横縞）を作る（中央下に配置）\nバー全体にモニターのような細かい横縞を走らせます。\n\nMultiply ノードを作成。\n\nA にブロック1の Split の G(1)、B に Blackboardからドラッグした ScanlineCount を繋ぎます。\n\nTime ノードを作成（ブロック1の Time から線を引っ張ってもOK）。\n\nMultiply ノードを作成。A に Time の Time(1)、B の数値欄に 5 と入力します。\n\nAdd ノードを作成。A に 1のMultiply の Out、B に 3のMultiply の Out を繋ぎます。\n\nSine ノードを作成し、上記 Add の Out を In に繋ぎます。\n\nRemap ノードを作成し、上記 Sine の Out を In に繋ぎます。\n\nIn Min Max の数値欄を (-1, 1) にする。\n\nOut Min Max の数値欄を (0.5, 1) にする。（縞の暗い部分でも50%の明るさを残すため）\n\n★ この Remap の出力が 「スキャンライン」 です。",
     "m_TextSize": 0,
-    "m_Theme": 0,
+    "m_Theme": 1,
     "m_Position": {
         "serializedVersion": "2",
         "x": -1105.5999755859375,
@@ -4905,7 +5036,7 @@
     "m_Title": "赤ズレマスク",
     "m_Content": "赤ズレ側（色収差）の切り抜き:\n\nAdd ノードをもう1つ作成。\n\nA に、ステップ1で作った Add（生X + グリッチズレ量） の Out を繋ぐ。\n\nB の数値欄に直接 0.015 と入力します。（この数値が大きいほど赤とシアンのズレ幅が広がります）\n\nStep ノードをもう1つ作成。\n\nEdge に、今作った Add の Out を繋ぐ。\n\nIn に、Progress を繋ぐ。\n\n★ この Step の出力が 「赤ズレマスク」 です。",
     "m_TextSize": 0,
-    "m_Theme": 0,
+    "m_Theme": 1,
     "m_Position": {
         "serializedVersion": "2",
         "x": -896.7999877929688,
@@ -5617,7 +5748,7 @@
     "m_ShaderOutputName": "B",
     "m_StageCapability": 3,
     "m_Value": {
-        "e00": 0.014999999664723874,
+        "e00": 0.029999999329447748,
         "e01": 2.0,
         "e02": 2.0,
         "e03": 2.0,
@@ -5674,6 +5805,31 @@
     },
     "m_Labels": [],
     "m_Channel": 0
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.DynamicVectorMaterialSlot",
+    "m_ObjectId": "c04405c6f0e5422e9c26e9745d129284",
+    "m_Id": 0,
+    "m_DisplayName": "",
+    "m_SlotType": 0,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_LiteralMode": false
 }
 
 {
@@ -6219,6 +6375,31 @@
 
 {
     "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.DynamicVectorMaterialSlot",
+    "m_ObjectId": "dad2b736b7f34036b8c8ebfbfcd9abfe",
+    "m_Id": 0,
+    "m_DisplayName": "",
+    "m_SlotType": 0,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_LiteralMode": false
+}
+
+{
+    "m_SGVersion": 0,
     "m_Type": "UnityEditor.ShaderGraph.MultiplyNode",
     "m_ObjectId": "db0ab65e539e42029ab31b3d255e3295",
     "m_Group": {
@@ -6357,6 +6538,31 @@
     "m_NormalMapSpace": 0,
     "m_EnableGlobalMipBias": true,
     "m_MipSamplingMode": 0
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.DynamicVectorMaterialSlot",
+    "m_ObjectId": "dea3a084f65c4bcfb33554bae09a90d8",
+    "m_Id": 1,
+    "m_DisplayName": "",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "",
+    "m_StageCapability": 3,
+    "m_Value": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_DefaultValue": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.0
+    },
+    "m_LiteralMode": false
 }
 
 {
@@ -6719,10 +6925,10 @@
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
-            "x": -1133.5999755859375,
-            "y": 134.40000915527345,
-            "width": 125.59991455078125,
-            "height": 117.59999084472656
+            "x": -1542.39990234375,
+            "y": 513.6000366210938,
+            "width": 125.5999755859375,
+            "height": 117.59991455078125
         }
     },
     "m_Slots": [

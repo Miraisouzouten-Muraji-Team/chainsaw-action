@@ -45,8 +45,8 @@ Material:
     - _GlitchAmount: 0.04
     - _GlitchSpeed: 12
     - _Progress: 0.7
-    - _ScanlineCount: 15
-    - _SliceCount: 15
+    - _ScanlineCount: 40
+    - _SliceCount: 8
     - _Stencil: 0
     - _StencilComp: 8
     - _StencilOp: 0

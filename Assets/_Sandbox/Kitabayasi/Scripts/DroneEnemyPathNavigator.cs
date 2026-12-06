@@ -14,6 +14,7 @@ public sealed class DroneEnemyPathNavigator
 {
     private const float DIRECTION_EPSILON = 0.001f;
     private const float PATH_RETRY_INTERVAL = 0.5f;
+    private const float CURVE_POINT_TOLERANCE = 0.005f;
 
     private readonly Rigidbody enemyRigidbody;
     private readonly BoxCollider enemyBoxCollider;
@@ -30,6 +31,13 @@ public sealed class DroneEnemyPathNavigator
 
     private readonly List<Vector3> path =
         new List<Vector3>();
+
+    private readonly DroneEnemyPathSmoother pathSmoother =
+        new DroneEnemyPathSmoother();
+
+    private bool hasSmoothedPath;
+    private int pendingPathIndex = -1;
+    private Vector3 pendingMoveTarget;
 
     private Vector3 boxCenterOffsetFromRigidbody;
     private Vector3 bodyBoxHalfExtents;
@@ -254,6 +262,7 @@ public sealed class DroneEnemyPathNavigator
             path,
             out reachedPosition);
 
+        PreparePathFollowing(hasPath);
         pathIndex = 0;
         navigationStallElapsedTime = 0f;
         lastNavigationPosition = GetCurrentPlanarPosition();
@@ -384,6 +393,8 @@ public sealed class DroneEnemyPathNavigator
                 successfulRepathInterval);
         }
 
+        RefreshQueryGeometry();
+        ConfirmPendingPathProgress();
         AdvanceReachedWaypoints();
 
         if (!HasPath)
@@ -397,10 +408,9 @@ public sealed class DroneEnemyPathNavigator
         Vector3 currentBodyPosition =
             enemyRigidbody.position;
 
-        Vector3 currentWaypoint =
-            path[pathIndex];
-
-        RefreshQueryGeometry();
+        Vector3 currentWaypoint = pendingPathIndex >= 0
+            ? pendingMoveTarget
+            : path[pathIndex];
 
         if (!IsPathSegmentAvailable(
                 currentBodyPosition,
@@ -424,8 +434,12 @@ public sealed class DroneEnemyPathNavigator
                 successfulRepathInterval);
         }
 
-        MoveTowardWaypoint(
-            currentWaypoint);
+        if (hasSmoothedPath && pendingPathIndex < 0)
+        {
+            currentWaypoint = GetSmoothedMoveTarget(currentBodyPosition, currentWaypoint);
+        }
+
+        MoveTowardWaypoint(currentWaypoint);
 
         return false;
     }
@@ -443,6 +457,8 @@ public sealed class DroneEnemyPathNavigator
 
         RefreshQueryGeometry();
         path.Clear();
+        hasSmoothedPath = false;
+        pendingPathIndex = -1;
 
         bool hasPath =
             useDirectTraversalGoal
@@ -469,6 +485,7 @@ public sealed class DroneEnemyPathNavigator
                     obstacleMask,
                     path);
 
+        PreparePathFollowing(hasPath);
         pathIndex = 0;
         navigationStallElapsedTime = 0f;
         lastNavigationPosition =
@@ -561,6 +578,8 @@ public sealed class DroneEnemyPathNavigator
     private void InvalidatePath()
     {
         path.Clear();
+        hasSmoothedPath = false;
+        pendingPathIndex = -1;
         pathIndex = 0;
         navigationStallElapsedTime = 0f;
 
@@ -575,6 +594,12 @@ public sealed class DroneEnemyPathNavigator
 
     private void AdvanceReachedWaypoints()
     {
+        // 次の物理更新で実際の到達を確認するまでは、先読みした点を消費しない。
+        if (pendingPathIndex >= 0)
+        {
+            return;
+        }
+
         while (HasPath)
         {
             Vector2 toWaypoint =
@@ -582,8 +607,19 @@ public sealed class DroneEnemyPathNavigator
                     path[pathIndex]) -
                 GetCurrentPlanarPosition();
 
-            if (toWaypoint.magnitude >
-                waypointArrivalTolerance)
+            float arrivalTolerance = hasSmoothedPath && pathIndex < path.Count - 1
+                ? CURVE_POINT_TOLERANCE
+                : waypointArrivalTolerance;
+
+            if (toWaypoint.magnitude > arrivalTolerance)
+            {
+                break;
+            }
+
+            if (hasSmoothedPath && pathIndex < path.Count - 1 &&
+                !PlanarAStarPathfinder.IsPositionClear(enemyRigidbody.position,
+                    boxCenterOffsetFromRigidbody, navigationBoxHalfExtents,
+                    boxOrientation, obstacleMask))
             {
                 break;
             }
@@ -593,6 +629,78 @@ public sealed class DroneEnemyPathNavigator
             lastNavigationPosition =
                 GetCurrentPlanarPosition();
         }
+    }
+
+    private void PreparePathFollowing(bool hasPath)
+    {
+        pendingPathIndex = -1;
+        hasSmoothedPath = hasPath && pathSmoother.TrySmoothPath(
+            enemyRigidbody.position, path, boxCenterOffsetFromRigidbody,
+            navigationBoxHalfExtents, boxOrientation, obstacleMask);
+    }
+
+    private void ConfirmPendingPathProgress()
+    {
+        if (pendingPathIndex < 0 ||
+            Vector2.Distance(GetCurrentPlanarPosition(), ToPlanarPosition(pendingMoveTarget)) >
+                CURVE_POINT_TOLERANCE)
+        {
+            return;
+        }
+
+        pathIndex = pendingPathIndex;
+        pendingPathIndex = -1;
+        navigationStallElapsedTime = 0f;
+        lastNavigationPosition = GetCurrentPlanarPosition();
+    }
+
+    /// <summary>
+    /// 1 Physics Stepの移動距離を経路上で消費する。
+    /// 曲線の短い区間ごとに減速・停止しないよう、必要な場合だけ複数点を先読みする。
+    /// </summary>
+    private Vector3 GetSmoothedMoveTarget(Vector3 currentPosition, Vector3 currentWaypoint)
+    {
+        float remainingDistance = navigationMoveSpeed * Time.fixedDeltaTime;
+        Vector3 segmentStart = currentPosition;
+        segmentStart.z = currentWaypoint.z;
+
+        // 脱出区間では従来のWaypointをそのまま追従し、曲線用の短絡は行わない。
+        if (pathIndex >= path.Count - 1 ||
+            Vector2.Distance(ToPlanarPosition(segmentStart), ToPlanarPosition(currentWaypoint)) >= remainingDistance ||
+            !PlanarAStarPathfinder.IsPositionClear(currentPosition, boxCenterOffsetFromRigidbody,
+                navigationBoxHalfExtents, boxOrientation, obstacleMask))
+        {
+            return currentWaypoint;
+        }
+
+        for (int i = pathIndex; i < path.Count; i++)
+        {
+            Vector3 segmentEnd = path[i];
+            float segmentLength = Vector2.Distance(ToPlanarPosition(segmentStart), ToPlanarPosition(segmentEnd));
+            bool isLastPoint = i == path.Count - 1;
+            if (remainingDistance <= segmentLength || isLastPoint)
+            {
+                Vector3 target = segmentLength > DIRECTION_EPSILON && remainingDistance < segmentLength
+                    ? Vector3.Lerp(segmentStart, segmentEnd, remainingDistance / segmentLength)
+                    : segmentEnd;
+
+                // 先読みで角を横切る区間も実際のRigidbody位置から再検証する。
+                // 通れない場合は最初のWaypointまでの既存移動へ戻す。
+                if (i > pathIndex && IsPathSegmentAvailable(currentPosition, target))
+                {
+                    pendingPathIndex = i;
+                    pendingMoveTarget = target;
+                    return target;
+                }
+
+                return currentWaypoint;
+            }
+
+            remainingDistance -= segmentLength;
+            segmentStart = segmentEnd;
+        }
+
+        return currentWaypoint;
     }
 
     private void MoveTowardWaypoint(
@@ -728,6 +836,8 @@ public sealed class DroneEnemyPathNavigator
     private void ClearRuntimeState()
     {
         path.Clear();
+        hasSmoothedPath = false;
+        pendingPathIndex = -1;
         pathIndex = 0;
         navigationStallElapsedTime = 0f;
         nextPathSearchTime = 0f;

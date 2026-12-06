@@ -870,16 +870,45 @@ public class SensorChainsawDigging : MonoBehaviour
     private void HoldSurfaceAnimation(ChainsawSurface surface, AnimationEvent animationEvent)
     {
         if (playerAnimator != null) playerAnimator.SynchronizeAnimatorWeakAttackExit();
-        if (surface == ChainsawSurface.Enemy &&
-            (enemyContactSnapPending || particleFrameSurface == ChainsawSurface.Enemy))
-            return;
+        if (CanHoldSurfaceAnimation(surface) && playerAnimator.TryHoldDiggingAnimationAtEvent(animationEvent))
+            SetDiggingParticleFrame(surface);
+    }
 
-        if (isActiveAndEnabled && IsRequested && Surface == surface &&
-            playerAnimator != null && playerAnimator.TryHoldDiggingAnimationAtEvent(animationEvent))
+    // 低FPSやブレンドでイベント通知を拾えない場合、現在の面の停止マーカーを確認する。
+    internal void TryHoldDiggingFromPlayback()
+    {
+        if (!isActiveAndEnabled || !IsRequested || IsWeakEnemyAttack || playerAnimator == null) return;
+        if (Surface == ChainsawSurface.None && isWaitingForContact)
         {
-            particleFrameSurface = surface;
-            DiggingParticleFrameChanged?.Invoke();
+            playerAnimator.TryHoldDiggingAnimationFromPlayback(nameof(OnAirDiggingFrame));
+            return;
         }
+
+        if (!CanHoldSurfaceAnimation(Surface)) return;
+
+        string eventName = Surface switch
+        {
+            ChainsawSurface.Floor => nameof(OnFloorDiggingFrame),
+            ChainsawSurface.Wall => nameof(OnWallDiggingFrame),
+            ChainsawSurface.Ceiling => nameof(OnCeilingDiggingFrame),
+            ChainsawSurface.Enemy => nameof(OnEnemyDiggingFrame),
+            _ => null
+        };
+        string legacyEvent = Surface == ChainsawSurface.Floor ? nameof(OnDiggingContactFrame) : null;
+        if (eventName != null && playerAnimator.TryHoldDiggingAnimationFromPlayback(eventName, legacyEvent))
+            SetDiggingParticleFrame(Surface);
+    }
+
+    private bool CanHoldSurfaceAnimation(ChainsawSurface surface)
+    {
+        return isActiveAndEnabled && IsRequested && Surface == surface && playerAnimator != null &&
+            (surface != ChainsawSurface.Enemy || (!enemyContactSnapPending && particleFrameSurface != ChainsawSurface.Enemy));
+    }
+
+    private void SetDiggingParticleFrame(ChainsawSurface surface)
+    {
+        particleFrameSurface = surface;
+        DiggingParticleFrameChanged?.Invoke();
     }
 
     // 再接続時や閾値を下回った後に発動を受け付け、接続が続く間は期限を延長しない。

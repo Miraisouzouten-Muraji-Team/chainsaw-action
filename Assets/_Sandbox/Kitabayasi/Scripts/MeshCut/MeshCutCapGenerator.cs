@@ -25,12 +25,14 @@ internal sealed class MeshCutCapGenerator
         int cdtRuns = 0, graphBuilds = 0, pairTests = 0, surfaceRepairs = 0, overlapRepairs = 0;
         string fallbackReason = null;
         List<CutBoundaryPlanarGraph> simpleGraphs = null;
+        List<int>[] simpleTriangles = null;
         if (useFastPath)
         {
             int firstEmissionSource = emissionSources?.Count ?? 0;
             if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
-                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out fallbackReason, emissionSources))
+                    ref cdtRuns, ref graphBuilds, ref pairTests, out simpleGraphs, out simpleTriangles,
+                    out fallbackReason, emissionSources))
             {
                 fastPathSucceeded = true;
                 if (diagnostics)
@@ -53,15 +55,24 @@ internal sealed class MeshCutCapGenerator
         int triangleCount = 0, intersectionCount = 0, constraintCount = 0;
         int groupIndex = 0;
         bool reuseSimpleGraphs = simpleGraphs != null && nextId == idBeforeFans;
+        if (!reuseSimpleGraphs) simpleTriangles = null;
         bool refreshSurfaceOffsets = false;
         // 共有辺でつながるSurface単位で領域を判定する。頂点接触だけの別Surfaceの
         // Windingは合算せず、同一Surface内のHole・重複領域の検証は維持する。
         foreach (var group in groups.Values)
         {
             CutBoundaryPlanarGraph graph;
+            List<int> all = null;
             if (reuseSimpleGraphs && groupIndex < simpleGraphs.Count)
             {
                 graph = simpleGraphs[groupIndex];
+                // 同じグラフを引き継ぐ場合だけ、同じ頂点・制約順のCDT結果を使える。
+                // 接触修復はIndexを置き換えるため、ここで結果の所有権を移す。
+                if (simpleTriangles != null)
+                {
+                    all = simpleTriangles[groupIndex];
+                    simpleTriangles[groupIndex] = null;
+                }
             }
             else
             {
@@ -71,9 +82,12 @@ internal sealed class MeshCutCapGenerator
                 pairTests += graph.IntersectionPairTests;
             }
             groupIndex++;
-            var all = new List<int>(graph.Nodes.Count * 6);
-            cdtRuns++;
-            if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out reason)) return Fail(diagnostics, reason, out reason);
+            if (all == null)
+            {
+                all = new List<int>(graph.Nodes.Count * 6);
+                cdtRuns++;
+                if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out reason)) return Fail(diagnostics, reason, out reason);
+            }
             var selected = new List<int>(all.Count);
             int repairedId = -1, overlappingFaces = 0;
             HashSet<int> interiorNodes = null;
@@ -118,7 +132,11 @@ internal sealed class MeshCutCapGenerator
                 (!CutPieceBoundaryUpdater.ValidateSurface(positive, graph, capSubMesh, false) ||
                  !CutPieceBoundaryUpdater.ValidateSurface(negative, graph, capSubMesh, true)))
                 return Fail(diagnostics, "更新後のSurfaceとCapの境界が一致しません。", out reason);
-            if (graph.IntersectionCount > 0 || repairedId >= 0) reuseSimpleGraphs = false;
+            if (graph.IntersectionCount > 0 || repairedId >= 0)
+            {
+                reuseSimpleGraphs = false;
+                simpleTriangles = null;
+            }
             AppendCap(graph, selected, cornerIds, emissionRegions, positive, negative, capSubMesh, plane.normal, axisU, axisV, uvScale);
             if (repairedId >= 0) surfaceRepairs++;
             if (repairedId >= 0 && !CutPieceBoundaryUpdater.ValidateRepairedVertex(positive, negative, graph, capSubMesh, repairedId))
@@ -149,9 +167,11 @@ internal sealed class MeshCutCapGenerator
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, bool hasDeferredSourceTriangles,
         ref int nextId, ref int cdtRuns, ref int graphBuilds, ref int pairTests,
-        out List<CutBoundaryPlanarGraph> graphs, out string reason, List<CapRegionSource> emissionSources)
+        out List<CutBoundaryPlanarGraph> graphs, out List<int>[] triangulations,
+        out string reason, List<CapRegionSource> emissionSources)
     {
         graphs = null;
+        triangulations = null;
         // 保留面は元頂点IDだけを使う。各制約辺に切断交点IDがあれば、面を追加後も
         // 収集時に照合済みのSurface辺の位置・向き・入射数は変わらない。
         var outgoing = groups.Count > 1 ? new HashSet<int>() : null;
@@ -173,12 +193,18 @@ internal sealed class MeshCutCapGenerator
             if (!simple) return false;
             graphs.Add(graph);
         }
+        // 保留面を使う通常切断の1回の断面生成内に限って、成功したCDT出力を保持する。
+        if (hasDeferredSourceTriangles)
+            triangulations = new List<int>[graphs.Count];
         var plans = new List<(CutBoundaryPlanarGraph Graph, List<int> Selected, int[] Ids, int[] EmissionRegions)>(groups.Count);
-        foreach (var graph in graphs)
+        for (int i = 0; i < graphs.Count; i++)
         {
+            var graph = graphs[i];
             var all = new List<int>(graph.Nodes.Count * 6);
             cdtRuns++;
             if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out reason)) return false;
+            if (triangulations != null)
+                triangulations[i] = all;
             var selected = new List<int>(all.Count);
             if (!graph.TryClassify(all, selected, out _, out reason) ||
                 !TryValidateCap(graph, selected, plane.normal, null, ref nextId,

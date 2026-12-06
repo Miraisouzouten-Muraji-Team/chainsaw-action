@@ -383,7 +383,7 @@ internal static class MeshCutValidation
         {
             mesh, new Plane(Vector3.up, -height), 1f, null, null, null, null, null,
             "Validation_Positive", "Validation_Negative", null, false, false, false, null, null,
-            null, default((int[], int, bool[])), true
+            null, default((int[], int, bool[])), true, null, null
         };
         bool success = (bool)Split.Invoke(splitter, arguments);
         var pieces = (List<Mesh>)arguments[14];

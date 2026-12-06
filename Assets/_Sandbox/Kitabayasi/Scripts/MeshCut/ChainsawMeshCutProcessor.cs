@@ -302,6 +302,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     sourceMesh, sourceMesh.subMeshCount, sourceTrianglesBySubMesh, sourceConnectivityVertexIds);
             }
             Func<int[][]> getSourceSurfaceComponents = GetSourceSurfaceComponents;
+            MeshPlaneSplitter.NormalSplitSourceData normalSplitSourceData = null;
             List<Mesh> splitPieces = null;
             int splitAttempts = 0, capAttempts = 0, capSuccesses = 0;
             int boundaryPreparationFailures = 0, capPrevalidationFailures = 0;
@@ -360,7 +361,8 @@ public sealed partial class ChainsawMeshCutProcessor
                     referencedVertices == null ? default :
                         (sourceVertexPlaneDistanceGenerations, planeDistanceGeneration, referencedVertices),
                     useCapFastPath,
-                    cutEmissionSources);
+                    cutEmissionSources,
+                    normalSplitSourceData ??= new MeshPlaneSplitter.NormalSplitSourceData(!usePreparedGeometry));
 
                 if (enableDiagnostics)
                 {
@@ -427,6 +429,7 @@ public sealed partial class ChainsawMeshCutProcessor
             }
             finally
             {
+                normalSplitSourceData?.Dispose();
                 ReleaseSourceVertexPlaneDistanceGenerationBuffer(
                     sourceVertexPlaneDistanceGenerations,
                     returnPlaneDistanceGenerationsToPool,

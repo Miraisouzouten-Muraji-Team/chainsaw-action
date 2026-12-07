@@ -13,6 +13,14 @@ namespace Project.InGame.Boss
         [SerializeField] private Transform weaponPivot;
         [SerializeField] private GameObject shieldReturnCue;
 
+        [Header("左手の剣")]
+        [SerializeField] private Transform animatedSword;
+        [SerializeField, Min(0f)] private float animatedSwordScale;
+        [SerializeField] private Vector3 handGripPosition;
+        [SerializeField] private Vector3 handGripEulerAngles;
+        [SerializeField] private Vector3 swordGripPosition;
+        [SerializeField] private Bounds swordBladeBounds;
+
         [Header("武器の基準")]
         [SerializeField] private Vector3 localAttackDirection = Vector3.left;
         [SerializeField, Range(0f, 45f)] private float maxThrustTilt = 12f;
@@ -34,6 +42,7 @@ namespace Project.InGame.Boss
         private Transform bladeCube;
         private BossAttackHitboxController hitboxController;
         private Sequence currentSequence;
+        private bool swordFollowsHand;
 
         private void Awake()
         {
@@ -70,11 +79,53 @@ namespace Project.InGame.Boss
             SetShieldReturnCue(false);
         }
 
+        internal void AttachSwordToLeftHand(Animator animator)
+        {
+            if (swordFollowsHand || animatedSword == null ||
+                weaponPivot == null || animatedSword.parent != weaponPivot ||
+                animator == null || !animator.isHuman)
+                return;
+
+            Transform hand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            if (hand == null)
+            {
+                Debug.LogWarning("BossAttackVisualController: 左手ボーンが見つかりません。", this);
+                return;
+            }
+
+            // モデルのボーンにインポート時の縮尺が入っていても、剣の大きさを維持する。
+            weaponPivot.SetParent(hand, true);
+            weaponPivot.SetLocalPositionAndRotation(
+                handGripPosition, Quaternion.Euler(handGripEulerAngles));
+
+            Vector3 swordScale = animatedSwordScale > 0f
+                ? Vector3.one * animatedSwordScale
+                : animatedSword.localScale;
+            animatedSword.localScale = swordScale;
+            animatedSword.SetLocalPositionAndRotation(
+                -Vector3.Scale(swordGripPosition, swordScale), Quaternion.identity);
+
+            if (bladeCube != null)
+            {
+                // Scene側で剣の大きさを変更した場合も、刃と判定が一緒に拡縮する。
+                bladeCube.SetLocalPositionAndRotation(
+                    Vector3.Scale(swordBladeBounds.center - swordGripPosition, swordScale),
+                    Quaternion.identity);
+                bladeCube.localScale = Vector3.Scale(swordBladeBounds.size, swordScale);
+                hitboxController.SynchronizeWeaponHitbox();
+            }
+
+            swordFollowsHand = true;
+        }
+
         /// <summary>
         /// 突きの予備動作として武器を後ろへ引く。
         /// </summary>
         public void PlayThrustPreparation(float duration)
         {
+            if (swordFollowsHand)
+                return;
+
             ResetPose();
 
             currentSequence = DOTween.Sequence()
@@ -91,6 +142,9 @@ namespace Project.InGame.Boss
         /// </summary>
         public void AimThrustAt(Vector3 targetPosition)
         {
+            if (swordFollowsHand)
+                return;
+
             currentSequence?.Kill();
             currentSequence = null;
 
@@ -126,6 +180,9 @@ namespace Project.InGame.Boss
         /// </summary>
         public void PlayThrust(float duration, float animationSpeed)
         {
+            if (swordFollowsHand)
+                return;
+
             currentSequence?.Kill();
 
             float total = Mathf.Max(0.05f, duration);
@@ -154,7 +211,7 @@ namespace Project.InGame.Boss
         /// </summary>
         public void PlayVerticalSlashPreparation(float duration, float raiseAngle)
         {
-            if (weaponPivot == null) { return; }
+            if (weaponPivot == null || swordFollowsHand) { return; }
 
             ResetPose();
 
@@ -224,6 +281,9 @@ namespace Project.InGame.Boss
             float finishAngle,
             float animationSpeed)
         {
+            if (swordFollowsHand)
+                return;
+
             // 予備動作の位置を維持する。ResetPoseは呼ばない。
             currentSequence?.Kill();
             currentSequence = null;
@@ -267,6 +327,9 @@ namespace Project.InGame.Boss
         /// </summary>
         public void PlayVerticalSlashRecovery(float duration)
         {
+            if (swordFollowsHand)
+                return;
+
             currentSequence?.Kill();
 
             float recovery = Mathf.Max(0.01f, duration);
@@ -397,7 +460,8 @@ namespace Project.InGame.Boss
             currentSequence?.Kill();
             currentSequence = null;
 
-            if (weaponPivot == null)
+            SetShieldReturnCue(false);
+            if (weaponPivot == null || swordFollowsHand)
                 return;
 
             weaponPivot.localPosition = initialPosition;
@@ -406,7 +470,6 @@ namespace Project.InGame.Boss
                 initialRotation * localAttackDirection;
 
             ResetBladePose();
-            SetShieldReturnCue(false);
         }
 
         private void OnDisable()

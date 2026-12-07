@@ -40,7 +40,10 @@ namespace Project.InGame.Boss
             ("ShieldBash", "put_up_shield", "ShieldBash", false),
             ("ShieldThrow", "shield_throw", "ShieldThrow", false),
             ("VerticalSlash", "sword", "VerticalSlash", false),
-            ("VerticalSlash_NoShield", "no_shield_sword", "VerticalSlash_NoShield", false)
+            ("VerticalSlash_NoShield", "no_shield_sword", "VerticalSlash_NoShield", false),
+            ("Beam", "Beam", "Laser", false),
+            ("LandForward", "LandForward", "LandForward", false),
+            ("LandBackward", "LandBackward", "LandBackward", false)
         };
 
         sealed class Job
@@ -54,13 +57,19 @@ namespace Project.InGame.Boss
             public bool loop;
             public double duration;
             public float[] times;
+            public float floorY;
             public HumanPose[] expected;
             public AnimationEvent[] events;
             public byte[] backup;
         }
 
         [MenuItem("Tools/Boss/Bake Existing Timelines (Preserve Edits)")]
-        public static void BakeAll()
+        public static void BakeAll() => Bake(false);
+
+        [MenuItem("Tools/Boss/Bake Beam, Slash and Landings")]
+        public static void BakeContactMotions() => Bake(true);
+
+        static void Bake(bool contactOnly)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || AnimationMode.InAnimationMode())
                 throw new InvalidOperationException("Stop Play mode and Timeline/Animation preview before baking.");
@@ -85,10 +94,11 @@ namespace Project.InGame.Boss
                     .ToDictionary(p => p, Hash);
                 var actual = AssetDatabase.FindAssets("t:TimelineAsset", new[] { TimelineFolder })
                     .Select(AssetDatabase.GUIDToAssetPath).OrderBy(p => p).ToArray();
-                var wanted = Routes.Select(r => TimelineFolder + "/TL_Boss_" + r.timeline + ".playable")
+                var routes = Routes.Where(r => !contactOnly || GroundedMotion(r.timeline)).ToArray();
+                var wanted = routes.Select(r => TimelineFolder + "/TL_Boss_" + r.timeline + ".playable")
                     .OrderBy(p => p).ToArray();
-                Require(actual.SequenceEqual(wanted), "Expected exactly the 11 existing boss Timelines; no assets were created.");
-                foreach (var route in Routes)
+                Require(wanted.All(path => actual.Contains(path)), "A mapped boss Timeline is missing; no assets were created.");
+                foreach (var route in routes)
                 {
                     var timeline = Load<TimelineAsset>(TimelineFolder + "/TL_Boss_" + route.timeline + ".playable");
                     var allTracks = timeline.GetRootTracks().SelectMany(Descendants).ToArray();
@@ -110,6 +120,10 @@ namespace Project.InGame.Boss
                         .Single(s => s.name == route.state);
                     // Updating the same asset retains every controller reference, including other states.
                     Require(state.motion == target, route.state + ": unexpected Motion reference; inspect routing before baking.");
+                    if (route.timeline == "Beam")
+                        Require(controller.layers.SelectMany(l => States(l.stateMachine))
+                            .Single(s => s.name == "Laser_NoShield").motion == target,
+                            "Laser_NoShield must reference the same Beam clip.");
                     // fixedDuration's getter subtracts a Timeline tick in this package.
                     // duration returns the actual serialized fixed length instead.
                     var duration = timeline.duration;
@@ -135,11 +149,17 @@ namespace Project.InGame.Boss
                 }
                 var sourceDirector = authoring.GetRootGameObjects()
                     .SelectMany(g => g.GetComponentsInChildren<PlayableDirector>(true)).Single();
-                var runtime = Load<GameObject>(Base + "Prefabs/InGame/TestBoss.prefab")
-                    .GetComponentsInChildren<Animator>(true).Single(a => a.runtimeAnimatorController == controller);
+                var prefab = Load<GameObject>(Base + "Prefabs/InGame/TestBoss.prefab");
+                var runtime = prefab.GetComponentsInChildren<Animator>(true)
+                    .Single(a => a.runtimeAnimatorController == controller);
+                var collider = prefab.GetComponent<BoxCollider>();
+                Vector3 floor = prefab.transform.TransformPoint(collider.center - Vector3.up * (collider.size.y * 0.5f));
+                float floorY = runtime.transform.InverseTransformPoint(floor).y;
+
                 preview = EditorSceneManager.NewPreviewScene();
-                staging = "Assets/__BossExistingBake_" + Guid.NewGuid().ToString("N");
-                AssetDatabase.CreateFolder("Assets", Path.GetFileName(staging));
+                var clipsFolder = Base + "Animations/Clips";
+                staging = clipsFolder + "/__BossExistingBake_" + Guid.NewGuid().ToString("N");
+                AssetDatabase.CreateFolder(clipsFolder, Path.GetFileName(staging));
                 foreach (var job in jobs)
                 {
                     var source = Binding(sourceDirector, job.tracks[0]);
@@ -151,7 +171,8 @@ namespace Project.InGame.Boss
                         source.GetComponentsInChildren<PlayableDirector>(true).Length == 0,
                         "Authoring model must not contain gameplay scripts or additional Directors.");
                     job.times = SampleTimes(job.duration, Fps);
-                    job.expected = Capture(job, source, preview, job.times);
+                    job.floorY = floorY;
+                    job.expected = Capture(job, source, preview, job.times, report);
                     job.staged = BossHumanoidPoseClipGenerator.BuildClip(job.expected, job.times,
                         BossHumanoidPoseClipGenerator.InterpolationMode.Linear, job.loop, Fps);
                     job.staged.name = job.target.name;
@@ -181,7 +202,7 @@ namespace Project.InGame.Boss
                     Require(File.ReadAllBytes(job.path).SequenceEqual(job.backup) && !EditorUtility.IsDirty(job.target),
                         job.path + ": edited during bake; aborting.");
 
-                // All eleven have passed before touching any existing clip. Roll back on failure.
+                // All selected clips have passed before committing. Roll back on failure.
                 committing = true;
                 foreach (var job in jobs)
                 {
@@ -205,9 +226,9 @@ namespace Project.InGame.Boss
                 }
                 CheckHashes(protectedFiles);
                 Require(File.ReadAllBytes(ControllerPath).SequenceEqual(controllerBytes), "Controller was modified.");
-                report.AppendLine("SUCCESS: 11 clips committed. GUIDs, fileIDs, events and Motion references preserved. Timeline files and controller unchanged.");
+                report.AppendLine($"SUCCESS: {jobs.Count} clips committed. GUIDs, fileIDs, events and Motion references preserved. Timeline files and controller unchanged.");
                 committing = false;
-                Debug.Log("[Existing Boss Timeline] SUCCESS: 11/11. Report: " + run + "/report.txt");
+                Debug.Log($"[Existing Boss Timeline] SUCCESS: {jobs.Count}/{jobs.Count}. Report: " + run + "/report.txt");
             }
             catch (Exception ex)
             {
@@ -233,7 +254,7 @@ namespace Project.InGame.Boss
             }
         }
 
-        static HumanPose[] Capture(Job job, Animator source, Scene scene, float[] times)
+        static HumanPose[] Capture(Job job, Animator source, Scene scene, float[] times, StringBuilder report = null)
         {
             var animator = Clone(source, scene);
             var go = new GameObject("Existing Timeline evaluation only");
@@ -244,11 +265,13 @@ namespace Project.InGame.Boss
             director.extrapolationMode = DirectorWrapMode.Hold;
             director.playableAsset = job.timeline;
             foreach (var track in job.tracks) director.SetGenericBinding(track, animator);
+            var contacts = GroundedMotion(job.timeline.name[8..]) ? new SoleSampler(animator) : null;
             try
             {
                 director.RebuildGraph();
                 using var handler = new HumanPoseHandler(animator.avatar, animator.transform);
                 var result = new HumanPose[times.Length];
+                float minGap = float.PositiveInfinity, maxGap = float.NegativeInfinity;
                 for (int i = 0; i < times.Length; i++)
                 {
                     // Evaluate the actual end, not duration-epsilon, not the final clip's end.
@@ -256,11 +279,24 @@ namespace Project.InGame.Boss
                     director.time = i == times.Length - 1 ? job.duration : times[i];
                     director.Evaluate();
                     result[i] = Read(handler);
+                    float weight = GroundWeight(job.timeline.name, times[i]);
+                    if (contacts == null || weight <= 0f)
+                        continue;
+
+                    float gap = (contacts.GetHeight() - job.floorY) * animator.transform.lossyScale.y;
+                    minGap = Mathf.Min(minGap, gap);
+                    maxGap = Mathf.Max(maxGap, gap);
+                    result[i].bodyPosition.y -= weight * gap / animator.humanScale;
                 }
+
+                if (contacts != null)
+                    report?.AppendLine(FormattableString.Invariant(
+                        $"  Source sole vs. floor (world units): [{minGap:F4}, {maxGap:F4}]. Correction translates only body Y; all muscles and body rotation are preserved."));
                 return result;
             }
             finally
             {
+                contacts?.Dispose();
                 director.Stop();
                 Object.DestroyImmediate(go);
                 Object.DestroyImmediate(animator.gameObject);
@@ -280,7 +316,8 @@ namespace Project.InGame.Boss
             settings.loopTime = false;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
             var graph = PlayableGraph.Create("Verify existing boss Timeline");
-            float muscle = 0, angle = 0, position = 0;
+            float muscle = 0, angle = 0, position = 0, soleError = 0;
+            var contacts = GroundedMotion(job.timeline.name[8..]) ? new SoleSampler(animator) : null;
             try
             {
                 graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
@@ -299,20 +336,80 @@ namespace Project.InGame.Boss
                     muscle = Mathf.Max(muscle, MuscleDelta(actual, expected[i]));
                     angle = Mathf.Max(angle, Quaternion.Angle(actual.bodyRotation, expected[i].bodyRotation));
                     position = Mathf.Max(position, Vector3.Distance(actual.bodyPosition, expected[i].bodyPosition));
+                    if (contacts != null && GroundWeight(job.timeline.name, times[i]) >= 0.9999f)
+                        soleError = Mathf.Max(soleError, Mathf.Abs(contacts.GetHeight() - job.floorY) * animator.transform.lossyScale.y);
                 }
             }
             finally
             {
+                contacts?.Dispose();
                 graph.Destroy();
                 Object.DestroyImmediate(clip);
                 Object.DestroyImmediate(animator.gameObject);
             }
             report.AppendLine(FormattableString.Invariant($"  Playback {times.Length} checks: max muscle={muscle:R}, body angle={angle:R} deg, body position={position:R}; humanMotion={job.staged.humanMotion}, length={job.staged.length:R}, loop={job.loop}, events={job.events.Length}"));
             report.AppendLine(FormattableString.Invariant($"  Unmodified first/last pose: muscle={MuscleDelta(job.expected[0], job.expected[^1]):R}, body angle={Quaternion.Angle(job.expected[0].bodyRotation, job.expected[^1].bodyRotation):R} deg"));
+            if (contacts != null)
+            {
+                report.AppendLine(FormattableString.Invariant($"  Baked sole max floor error: {soleError:F4} world units."));
+                Require(soleError <= 0.08f, job.timeline.name + ": baked soles do not meet floor.");
+            }
             // Humanoid conversion may redistribute twist. Report actual errors; never
             // silently relax these bounds or alter the source pose to make them pass.
             Require(muscle <= .15f && angle <= 5f && position <= .05f,
                 job.timeline.name + ": playback mismatch; no existing clips committed.");
+        }
+
+        static bool GroundedMotion(string name) =>
+            name is "Beam" or "VerticalSlash" or "LandForward" or "LandBackward";
+
+        static float GroundWeight(string timelineName, float time) => timelineName switch
+        {
+            "TL_Boss_Beam" => 1f,
+            "TL_Boss_VerticalSlash" => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.05f, 1.25f, time)),
+            "TL_Boss_LandForward" or "TL_Boss_LandBackward" =>
+                Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.24f, time)),
+            _ => 0f
+        };
+
+        // The sole of the skinned model is more reliable than the foot-bone pivot.
+        sealed class SoleSampler : IDisposable
+        {
+            readonly Animator animator;
+            readonly SkinnedMeshRenderer[] renderers;
+            readonly Mesh mesh = new();
+            readonly List<Vector3> vertices = new();
+
+            public SoleSampler(Animator animator)
+            {
+                this.animator = animator;
+                renderers = animator.GetComponentsInChildren<SkinnedMeshRenderer>();
+                Require(renderers.Length > 0, "A skinned boss model is required to measure sole height.");
+            }
+
+            public float GetHeight()
+            {
+                float sole = float.PositiveInfinity;
+                foreach (var renderer in renderers)
+                {
+                    // Compensate for the FBX renderer scale; the matrix below applies it once.
+                    renderer.BakeMesh(mesh, useScale: true);
+                    mesh.GetVertices(vertices);
+                    Matrix4x4 toActor = animator.transform.worldToLocalMatrix *
+                        renderer.transform.localToWorldMatrix;
+                    foreach (var vertex in vertices)
+                    {
+                        float y = toActor.m10 * vertex.x + toActor.m11 * vertex.y +
+                            toActor.m12 * vertex.z + toActor.m13;
+                        if (y < sole)
+                            sole = y;
+                    }
+                }
+                Require(float.IsFinite(sole), "Cannot measure the boss's sole height.");
+                return sole;
+            }
+
+            public void Dispose() => Object.DestroyImmediate(mesh);
         }
 
         static void ValidateAsset(Job job, AnimationClip clip)

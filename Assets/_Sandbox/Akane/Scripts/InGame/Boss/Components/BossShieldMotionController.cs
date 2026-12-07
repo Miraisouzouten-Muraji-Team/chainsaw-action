@@ -48,6 +48,7 @@ namespace Project.InGame.Boss
             BossAttackDefinition definition,
             BossShieldThrowParameters parameters,
             float damage,
+            Action<float> onReturnProgress,
             CancellationToken cancellationToken)
         {
             // 前の投擲が残っていれば停止する。
@@ -113,7 +114,7 @@ namespace Project.InGame.Boss
                 // 復路は往路と独立した命中履歴を持つ。
                 attackHitbox?.OpenHitWindow(definition, damage);
 
-                await ReturnAlongGroundAsync(parameters, token);
+                await ReturnAlongGroundAsync(parameters, onReturnProgress, token);
 
                 attackHitbox?.CloseHitWindow();
             }
@@ -164,49 +165,61 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 地形の高さに追従しながら、徐々に加速して盾を戻す。
         /// </summary>
-        private async UniTask ReturnAlongGroundAsync(BossShieldThrowParameters parameters, CancellationToken cancellationToken)
+        private async UniTask ReturnAlongGroundAsync(
+            BossShieldThrowParameters parameters,
+            Action<float> onReturnProgress,
+            CancellationToken cancellationToken)
         {
+            const float CatchBlendDistance = 1.25f;
+            float catchDistance = Mathf.Clamp(parameters.ReturnDistance, 0.01f, 0.2f);
+            float initialDistance = Mathf.Max(
+                Mathf.Abs(shieldSocket.position.x - shieldBody.position.x), catchDistance);
             float elapsed = 0f;
 
-            while (Mathf.Abs(shieldSocket.position.x - shieldBody.position.x) > parameters.ReturnDistance)
+            while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                Vector3 socketPosition = shieldSocket.position;
+                float remaining = Mathf.Abs(socketPosition.x - shieldBody.position.x);
+                if (remaining <= catchDistance)
+                    break;
 
                 float deltaTime = Time.fixedDeltaTime;
                 elapsed += deltaTime;
 
                 float t = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, parameters.AccelerationDuration));
-
                 AnimationCurve curve = parameters.AccelerationCurve;
                 float acceleration = curve != null ? Mathf.Clamp01(curve.Evaluate(t)) : t;
-
-                // 初速を少し持たせ、カーブの初期値が0でも帰還が始まるようにする。
                 float maxSpeed = parameters.ReturnMaxSpeed;
                 float speed = Mathf.Lerp(Mathf.Min(0.2f, maxSpeed), maxSpeed, acceleration);
 
-                float nextX = Mathf.MoveTowards(shieldBody.position.x, shieldSocket.position.x, speed * deltaTime);
+                float nextX = Mathf.MoveTowards(shieldBody.position.x, socketPosition.x, speed * deltaTime);
+                float nextDistance = Mathf.Abs(socketPosition.x - nextX);
+                float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CatchBlendDistance, nextDistance);
+                float nextZ = Mathf.Lerp(shieldBody.position.z, socketPosition.z, catchBlend);
+                float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, nextZ), socketPosition.y, catchBlend);
 
-                float nextY = ResolveGroundHeight(nextX);
-
-                Vector3 nextPosition = new Vector3(nextX, nextY, shieldBody.position.z);
-
-                shieldBody.MovePosition(nextPosition);
+                shieldBody.MovePosition(new Vector3(nextX, nextY, nextZ));
+                onReturnProgress?.Invoke(
+                    Mathf.InverseLerp(catchDistance, initialDistance, nextDistance));
 
                 await UniTask.Yield(PlayerLoopTiming.FixedUpdate, cancellationToken);
             }
+
+            onReturnProgress?.Invoke(0f);
         }
 
         /// <summary>
         /// 指定したX座標の地面の高さを取得し、盾の底面を合わせる。
         /// </summary>
-        private float ResolveGroundHeight(float x)
+        private float ResolveGroundHeight(float x, float z)
         {
             float currentY = shieldBody.position.y;
 
             Vector3 rayOrigin = new Vector3(
                 x,
                 Mathf.Max(currentY, shieldSocket.position.y) + groundRayHeight,
-                shieldBody.position.z);
+                z);
 
             if (!Physics.Raycast(
                 rayOrigin,

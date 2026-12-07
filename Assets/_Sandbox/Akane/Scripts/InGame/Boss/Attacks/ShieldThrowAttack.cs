@@ -1,5 +1,6 @@
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using UnityEngine;
 
 namespace Project.InGame.Boss
 {
@@ -8,6 +9,9 @@ namespace Project.InGame.Boss
     /// </summary>
     public sealed class ShieldThrowAttack : BossAttackStrategyBase
     {
+        // 1.5 秒クリップの投げ切り (0.75 秒)。
+        private const float ReleasePose = 0.5f;
+
         public ShieldThrowAttack(BossAttackDefinition definition)
             : base(definition) { }
 
@@ -20,7 +24,22 @@ namespace Project.InGame.Boss
 
             float preparationTime = parameters.GetPreparationTime(true);
             context.Boss.Telegraph?.Show(preparationTime);
-            await DelayAsync(preparationTime, cancellationToken);
+            if (UsesAnimationEvents)
+            {
+                float elapsed = 0f;
+                while (elapsed < preparationTime)
+                {
+                    await UniTask.Yield(PlayerLoopTiming.Update, cancellationToken);
+                    elapsed += Time.deltaTime;
+                    context.Animation.SetShieldThrowProgress(
+                        ReleasePose * Mathf.Clamp01(elapsed / preparationTime));
+                }
+                context.Animation.SetShieldThrowProgress(ReleasePose);
+            }
+            else
+            {
+                await DelayAsync(preparationTime, cancellationToken);
+            }
             context.Boss.Telegraph?.Hide();
 
             OpenAttackWindow(context);
@@ -30,6 +49,9 @@ namespace Project.InGame.Boss
                 Definition,
                 parameters,
                 GetAttackDamage(context),
+                UsesAnimationEvents
+                    ? remaining => context.Animation.SetShieldThrowProgress(ReleasePose * remaining)
+                    : null,
                 cancellationToken);
 
             CloseAttackWindow(context);

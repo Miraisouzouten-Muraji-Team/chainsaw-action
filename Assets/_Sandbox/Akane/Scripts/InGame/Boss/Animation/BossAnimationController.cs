@@ -14,6 +14,7 @@ namespace Project.InGame.Boss
         private const int ANIMATION_LAYER = 0;
         private const string STATE_PATH_PREFIX = "Base Layer.";
         private const string NO_SHIELD_IDLE_STATE = "Idle_NoShield";
+        private static readonly int ShieldThrowTime = Animator.StringToHash("ShieldThrowTime");
 
         [Header("制御方式")]
         [SerializeField]
@@ -32,6 +33,8 @@ namespace Project.InGame.Boss
         [SerializeField] private bool weaponAnimationReady;
 
         private Animator animator;
+        private int landingStateHash;
+        private bool hasShieldThrowTimeParameter;
         private int activeStateHash;
         private int requestedTriggerHash;
         private int attackGeneration;
@@ -59,6 +62,15 @@ namespace Project.InGame.Boss
             if (animator != null)
             {
                 animator.applyRootMotion = false;
+                foreach (var parameter in animator.parameters)
+                {
+                    if (parameter.type == AnimatorControllerParameterType.Float &&
+                        parameter.nameHash == ShieldThrowTime)
+                    {
+                        hasShieldThrowTimeParameter = true;
+                        break;
+                    }
+                }
             }
 
             if (animationMode == BossAnimationMode.Animator &&
@@ -76,16 +88,64 @@ namespace Project.InGame.Boss
         public void PlayIdle(bool hasShield = true)
         {
             CancelAttack();
-            TryPlayState(GetIdleState(hasShield));
+            ClearRequestedTrigger();
+
+            if (!UsesAnimator)
+                return;
+
+            int stateHash = GetStateHash(GetIdleState(hasShield));
+            if (!animator.HasState(ANIMATION_LAYER, stateHash))
+                return;
+
+            animator.speed = 1f;
+            var destination = animator.IsInTransition(ANIMATION_LAYER)
+                ? animator.GetNextAnimatorStateInfo(ANIMATION_LAYER)
+                : animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            if (destination.fullPathHash != stateHash)
+                animator.CrossFadeInFixedTime(stateHash, 0.15f, ANIMATION_LAYER, 0f);
+        }
+
+        public void SetShieldThrowProgress(float normalizedTime)
+        {
+            if (UsesAnimator && hasShieldThrowTimeParameter)
+                animator.SetFloat(ShieldThrowTime, Mathf.Clamp01(normalizedTime));
         }
 
         /// <summary>
         /// 前進モーションを再生する。
         /// </summary>
-        public void PlayMove()
+        public void PlayMove(bool backward, bool hasShield)
         {
             CancelAttack();
-            TryPlayState(moveForwardState);
+            string state = backward
+                ? (hasShield ? "MoveBackward" : "MoveBackward_NoShield")
+                : moveForwardState;
+            TryPlayState(state);
+        }
+
+        public bool TryPlayMoveLanding(bool backward)
+        {
+            if (!UsesAnimator)
+                return false;
+
+            int stateHash = GetStateHash(backward ? "LandBackward" : "LandForward");
+            if (!animator.HasState(ANIMATION_LAYER, stateHash))
+                return false;
+
+            ClearRequestedTrigger();
+            animator.speed = 1f;
+            landingStateHash = stateHash;
+            animator.CrossFadeInFixedTime(stateHash, 0.06f, ANIMATION_LAYER, 0f);
+            return true;
+        }
+
+        public bool IsMoveLandingFinished()
+        {
+            if (!UsesAnimator || landingStateHash == 0)
+                return true;
+
+            var state = animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            return state.fullPathHash == landingStateHash && state.normalizedTime >= 1f;
         }
 
         /// <summary>
@@ -153,6 +213,9 @@ namespace Project.InGame.Boss
             lastEvent = default;
             eventError = null;
             attackActive = true;
+
+            if (definition.Type == BossAttackType.ShieldThrow)
+                SetShieldThrowProgress(0f);
 
             RequestState(stateName, stateHash);
 

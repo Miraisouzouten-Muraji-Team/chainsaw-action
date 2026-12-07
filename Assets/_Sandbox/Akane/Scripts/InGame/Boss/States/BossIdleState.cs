@@ -61,10 +61,12 @@ namespace Project.InGame.Boss
                 return;
             }
 
+            float distance = context.Boss.DistanceToPlayer;
             BossStateType nextState =
-                context.Boss.DistanceToPlayer <= attack.Definition.Range
-                    ? BossStateType.Attack
-                    : BossStateType.Move;
+                distance > attack.Definition.Range ||
+                BossMoveState.ShouldRetreat(attack.Definition, distance)
+                    ? BossStateType.Move
+                    : BossStateType.Attack;
 
             context.Boss.StateMachine.ChangeState(nextState);
         }

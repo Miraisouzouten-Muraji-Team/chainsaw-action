@@ -5,9 +5,18 @@ namespace Project.InGame.Boss
     /// </summary>
     public sealed class BossMoveState : IBossState
     {
-        private const float ARRIVAL_TOLERANCE = 0.05f;
+        private const float ArrivalTolerance = 0.05f;
+        private const float RetreatMargin = 0.65f;
+        private const float LandingTimeout = 1.5f;
+        private const float BlockedRetreatTime = 0.35f;
 
         private readonly BossContext context;
+        private bool moved;
+        private bool backward;
+        private bool landing;
+        private float landingElapsed;
+        private float retreatProgressDistance;
+        private float retreatBlockedElapsed;
 
         public BossStateType Type => BossStateType.Move;
 
@@ -16,55 +25,107 @@ namespace Project.InGame.Boss
             this.context = context;
         }
 
+        public static bool ShouldRetreat(BossAttackDefinition attack, float distance)
+        {
+            return (attack.Type == BossAttackType.Thrust ||
+                    attack.Type == BossAttackType.VerticalSlash) &&
+                distance < PreferredDistance(attack) - RetreatMargin;
+        }
+
+        private static float PreferredDistance(BossAttackDefinition attack) =>
+            attack.Range * attack.TargetDistanceRatio;
+
         public void Enter()
         {
-            // 前進モーションを再生する。
-            context.Animation?.PlayMove();
+            moved = false;
+            backward = false;
+            landing = false;
+            landingElapsed = 0f;
+            retreatProgressDistance = 0f;
+            retreatBlockedElapsed = 0f;
         }
 
         public void Tick(float deltaTime)
         {
-            var attack = context.Boss.SelectedAttack;
+            var boss = context.Boss;
+            var attack = boss.SelectedAttack;
 
-            if (attack == null)
+            if (landing)
             {
-                context.Boss.StateMachine.ChangeState(BossStateType.Idle);
-
+                landingElapsed += deltaTime;
+                if (landingElapsed >= LandingTimeout || context.Animation.IsMoveLandingFinished())
+                    FinishMove();
                 return;
             }
 
-            // 盾が必要な攻撃を実行できない場合は待機へ戻る。
-            if (attack.Definition.RequiresShield &&
-                !context.Shield.IsActive)
+            if (attack == null || (attack.Definition.RequiresShield && !context.Shield.IsActive))
             {
-                context.Boss.ClearSelectedAttack();
-
-                context.Boss.StateMachine.ChangeState(BossStateType.Idle);
-
+                StartLanding();
                 return;
             }
 
-            context.Boss.FacePlayer(deltaTime);
+            boss.FacePlayer(deltaTime);
 
-            // 選択した攻撃の射程から移動目標距離を求める。
-            var targetDistance =　attack.Definition.Range * attack.Definition.TargetDistanceRatio;
+            float distance = boss.DistanceToPlayer;
+            float targetDistance = PreferredDistance(attack.Definition);
+            if (!moved)
+                backward = ShouldRetreat(attack.Definition, distance);
 
-            // 目標距離に到達した場合は攻撃する。
-            if (context.Boss.DistanceToPlayer <=　targetDistance + ARRIVAL_TOLERANCE)
+            bool arrived = backward
+                ? distance >= targetDistance - ArrivalTolerance
+                : distance <= targetDistance + ArrivalTolerance;
+            if (arrived)
             {
-                context.Boss.StateMachine.ChangeState(BossStateType.Attack);
-
+                StartLanding();
                 return;
             }
 
-            context.Boss.MoveToTargetDistance(targetDistance, deltaTime);
-
-            // 移動後に到達判定を行う。
-            if (context.Boss.DistanceToPlayer <=
-                targetDistance + ARRIVAL_TOLERANCE)
+            if (!moved)
             {
-                context.Boss.StateMachine.ChangeState(BossStateType.Attack);
+                moved = true;
+                retreatProgressDistance = distance;
+                context.Animation?.PlayMove(backward, context.Shield.IsActive);
             }
+
+            if (backward)
+            {
+                if (distance > retreatProgressDistance + ArrivalTolerance)
+                {
+                    retreatProgressDistance = distance;
+                    retreatBlockedElapsed = 0f;
+                }
+                else if ((retreatBlockedElapsed += deltaTime) >= BlockedRetreatTime)
+                {
+                    StartLanding();
+                    return;
+                }
+            }
+
+            boss.MoveToTargetDistance(targetDistance, deltaTime);
+        }
+
+        private void StartLanding()
+        {
+            context.Boss.PhysicsMotor?.StopHorizontal();
+            landing = moved && context.Animation?.TryPlayMoveLanding(backward) == true;
+            if (!landing)
+                FinishMove();
+        }
+
+        private void FinishMove()
+        {
+            var boss = context.Boss;
+            var attack = boss.SelectedAttack?.Definition;
+            if (attack == null || (attack.RequiresShield && !context.Shield.IsActive))
+            {
+                boss.ClearSelectedAttack();
+                boss.StateMachine.ChangeState(BossStateType.Idle);
+                return;
+            }
+
+            boss.StateMachine.ChangeState(boss.DistanceToPlayer <= attack.Range
+                ? BossStateType.Attack
+                : BossStateType.Idle);
         }
 
         public void Exit()

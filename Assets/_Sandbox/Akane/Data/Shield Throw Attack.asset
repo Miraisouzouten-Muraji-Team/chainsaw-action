@@ -31,7 +31,7 @@ MonoBehaviour:
         outboundDuration: 3
         returnDelay: 4
         returnMaxSpeed: 10
-        returnDistance: 3
+        returnDistance: 0.12
         arcHeight: 4
         accelerationDuration: 2
         accelerationCurve:

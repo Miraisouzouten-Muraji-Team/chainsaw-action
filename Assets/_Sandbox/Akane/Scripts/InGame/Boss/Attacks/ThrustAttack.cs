@@ -26,7 +26,6 @@ namespace Project.InGame.Boss
 
             await DelayAsync(variant.PreparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
-            context.Boss.FacePlayerImmediately();
             context.Boss.AttackVisuals.AimThrustAt(
                 context.Boss.GetPlayerAimPosition());
 

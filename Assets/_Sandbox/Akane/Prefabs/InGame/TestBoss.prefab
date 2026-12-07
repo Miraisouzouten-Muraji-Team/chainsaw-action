@@ -380,7 +380,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1715303346374780275}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: -0.38268343, z: 0, w: 0.92387953}
   m_LocalPosition: {x: -1.85, y: 0.8, z: -0.36}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -388,7 +388,7 @@ Transform:
   - {fileID: 553146480367185699}
   - {fileID: 3330803785427222942}
   m_Father: {fileID: 3833384375502994289}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: -45, z: 0}
 --- !u!1 &2360323463333261080
 GameObject:
   m_ObjectHideFlags: 0
@@ -488,7 +488,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalScale: {x: 1.2, y: 1.2, z: 1.2}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 2663105090499715463}
@@ -1692,6 +1692,7 @@ MonoBehaviour:
   weaponPivot: {fileID: 1368639672976272121}
   shieldReturnCue: {fileID: 1173202941652165397}
   localAttackDirection: {x: -1, y: 0, z: 0}
+  maxThrustTilt: 12
   thrustDistance: 2
   thrustPullbackDistance: 0.5
   verticalSlashPivotAnchor: {fileID: 1251564027779287729}

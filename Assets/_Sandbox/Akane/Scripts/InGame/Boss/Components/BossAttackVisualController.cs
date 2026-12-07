@@ -15,6 +15,7 @@ namespace Project.InGame.Boss
 
         [Header("武器の基準")]
         [SerializeField] private Vector3 localAttackDirection = Vector3.left;
+        [SerializeField, Range(0f, 45f)] private float maxThrustTilt = 12f;
         [SerializeField, Min(0f)] private float thrustDistance = 2f;
         [SerializeField, Min(0f)] private float thrustPullbackDistance = 0.5f;
 
@@ -93,24 +94,27 @@ namespace Project.InGame.Boss
             currentSequence?.Kill();
             currentSequence = null;
 
-            Vector3 worldDirection = targetPosition - weaponPivot.position;
-            worldDirection.z = 0f;
+            Vector3 offset = targetPosition - weaponPivot.position;
+            Vector3 localOffset = weaponPivot.parent != null
+                ? weaponPivot.parent.InverseTransformDirection(offset)
+                : offset;
 
-            if (worldDirection.sqrMagnitude < 0.0001f)
-                return;
+            // 向きは予備動作の開始時に決め、突き出す瞬間に上下だけを一度補正する。
+            Vector3 forward = initialRotation * localAttackDirection;
+            Vector3 flatForward = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
+            float forwardDistance = Vector3.Dot(localOffset, flatForward);
+            Vector3 direction = forwardDistance > 0.01f ? flatForward : forward;
+            if (forwardDistance > 0.01f)
+            {
+                float pitch = Mathf.Atan2(localOffset.y, forwardDistance) * Mathf.Rad2Deg;
+                pitch = Mathf.Clamp(pitch, -maxThrustTilt, maxThrustTilt);
+                Vector3 pitchAxis = Vector3.Cross(flatForward, Vector3.up).normalized;
+                direction = Quaternion.AngleAxis(pitch, pitchAxis) * flatForward;
+            }
 
-            currentThrustDirection =
-                weaponPivot.parent != null
-                    ? weaponPivot.parent.InverseTransformDirection(
-                        worldDirection).normalized
-                    : worldDirection.normalized;
-
-            Quaternion currentBase = initialRotation;
-
+            currentThrustDirection = direction;
             weaponPivot.localRotation =
-                Quaternion.FromToRotation(
-                    currentBase * localAttackDirection,
-                    currentThrustDirection) * currentBase;
+                Quaternion.FromToRotation(forward, direction) * initialRotation;
 
             weaponPivot.localPosition =
                 initialPosition -

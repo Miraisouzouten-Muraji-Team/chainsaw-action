@@ -148,6 +148,12 @@ namespace Project.InGame.Boss
         }
         private void Start()
         {
+            if (animationController?.UsesAnimator == true)
+            {
+                attackVisuals?.AttachSwordToLeftHand(animator);
+                shieldMotion?.AttachSocketToRightHand(animator);
+            }
+
             started = true;
             BeginBoss();
         }

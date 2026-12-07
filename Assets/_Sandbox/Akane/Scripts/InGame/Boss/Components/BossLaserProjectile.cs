@@ -29,6 +29,20 @@ namespace Project.InGame.Boss
         private bool initialized;
         private bool hitResolved;
 
+#if UNITY_EDITOR
+        internal BossHitboxDebugRenderer DebugRenderer { get; set; }
+        internal float DebugOpenedAt { get; private set; }
+        internal BossAttackBox? DebugOpenedBox { get; private set; }
+        internal bool DebugIsActive => initialized && !hitResolved;
+        private (Vector3 Start, Vector3 End, float Radius)? lastSphereCast;
+
+        internal BossLaserDebugShape ReadDebugShape()
+        {
+            var box = GetComponent<BoxCollider>();
+            return new BossLaserDebugShape(box != null ? new BossAttackBox(box) : null, lastSphereCast);
+        }
+#endif
+
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
@@ -80,6 +94,11 @@ namespace Project.InGame.Boss
 
             initialized = true;
             hitResolved = false;
+#if UNITY_EDITOR
+            DebugOpenedAt = Time.realtimeSinceStartup;
+            lastSphereCast = null;
+            DebugOpenedBox = projectileCollider is BoxCollider box ? new BossAttackBox(box) : null;
+#endif
 
             Destroy(gameObject, Mathf.Max(0.1f, lifeTime));
         }
@@ -103,8 +122,12 @@ namespace Project.InGame.Boss
                 queryMask |= 1 << playerBodyLayer;
             }
 
+            Vector3 start = body.position;
+#if UNITY_EDITOR
+            lastSphereCast = (start, start + direction * distance, sweepRadius);
+#endif
             int hitCount = Physics.SphereCastNonAlloc(
-                body.position,
+                start,
                 sweepRadius,
                 direction,
                 hitBuffer,
@@ -192,6 +215,9 @@ namespace Project.InGame.Boss
                     out IAttackHitReceiver receiver,
                     out _))
             {
+#if UNITY_EDITOR
+                DebugRenderer?.CaptureLaserHit(ReadDebugShape());
+#endif
                 receiver.ReceiveAttackHit(
                     new EnemyAttackHitData(definition, damage));
             }
@@ -200,4 +226,18 @@ namespace Project.InGame.Boss
             Destroy(gameObject);
         }
     }
+
+#if UNITY_EDITOR
+    internal readonly struct BossLaserDebugShape
+    {
+        public readonly BossAttackBox? Box;
+        public readonly (Vector3 Start, Vector3 End, float Radius)? SphereCast;
+
+        public BossLaserDebugShape(BossAttackBox? box, (Vector3, Vector3, float)? sphereCast)
+        {
+            Box = box;
+            SphereCast = sphereCast;
+        }
+    }
+#endif
 }

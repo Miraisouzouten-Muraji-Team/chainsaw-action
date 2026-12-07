@@ -17,6 +17,10 @@ namespace Project.InGame.Boss
         private readonly List<BossLaserProjectile> activeProjectiles = new();
         private Collider[] ownerColliders;
 
+#if UNITY_EDITOR
+        internal IReadOnlyList<BossLaserProjectile> DebugProjectiles => activeProjectiles;
+#endif
+
         private void Awake()
         {
             ownerColliders = GetComponentsInChildren<Collider>(true);
@@ -70,6 +74,9 @@ namespace Project.InGame.Boss
                 lifeTime,
                 stageMask,
                 ownerColliders);
+#if UNITY_EDITOR
+            projectile.DebugRenderer = GetComponent<BossHitboxDebugRenderer>();
+#endif
             activeProjectiles.Add(projectile);
         }
 

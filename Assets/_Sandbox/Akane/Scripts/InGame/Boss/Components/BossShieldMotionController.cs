@@ -19,15 +19,24 @@ namespace Project.InGame.Boss
         [SerializeField] private BossAttackHitbox attackHitbox;
         [SerializeField] private BossAttackVisualController attackVisuals;
 
+        [Header("右手への装備")]
+        [SerializeField] private bool holdInRightHand;
+        [SerializeField] private Vector3 rightHandSocketPosition;
+        [SerializeField] private Quaternion rightHandSocketRotation = Quaternion.identity;
+
         [Header("地形")]
         [SerializeField] private LayerMask stageMask;
         [SerializeField, Min(0f)] private float groundRayHeight = 20f;
         [SerializeField, Min(0f)] private float groundRayDistance = 50f;
 
         private CancellationTokenSource motionCancellation;
+        private Vector3 equippedShieldScale;
 
         private void Awake()
         {
+            if (shieldRoot != null)
+                equippedShieldScale = shieldRoot.localScale;
+
             if (shieldBody == null && shieldRoot != null)
             {
                 shieldBody = shieldRoot.GetComponent<Rigidbody>();
@@ -42,6 +51,19 @@ namespace Project.InGame.Boss
             SnapToSocket();
         }
 
+        internal void AttachSocketToRightHand(Animator animator)
+        {
+            if (!holdInRightHand || shieldSocket == null || animator == null || !animator.isHuman)
+                return;
+
+            Transform hand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            if (hand == null)
+                return;
+
+            // ボーンのインポート時の縮尺を、盾の見た目と物理判定に伝えない。
+            shieldSocket.SetParent(hand, true);
+            shieldSocket.SetLocalPositionAndRotation(rightHandSocketPosition, rightHandSocketRotation);
+        }
 
         public async UniTask ThrowAsync(
             Transform target,
@@ -74,6 +96,7 @@ namespace Project.InGame.Boss
                 token.ThrowIfCancellationRequested();
 
                 // 盾をボスから分離する。
+                Vector3 start = shieldRoot.position;
                 shieldRoot.SetParent(null, true);
 
                 if (!shieldBody.isKinematic)
@@ -85,7 +108,6 @@ namespace Project.InGame.Boss
                 shieldBody.isKinematic = true;
                 shieldBody.useGravity = false;
 
-                Vector3 start = shieldBody.position;
                 Vector3 destination = ResolveGroundDestination(target.position);
                 Vector3 control = (start + destination) * 0.5f + Vector3.up * parameters.ArcHeight;
 
@@ -175,6 +197,7 @@ namespace Project.InGame.Boss
             float initialDistance = Mathf.Max(
                 Mathf.Abs(shieldSocket.position.x - shieldBody.position.x), catchDistance);
             float elapsed = 0f;
+            float returnProgress = 1f;
 
             while (true)
             {
@@ -195,13 +218,19 @@ namespace Project.InGame.Boss
 
                 float nextX = Mathf.MoveTowards(shieldBody.position.x, socketPosition.x, speed * deltaTime);
                 float nextDistance = Mathf.Abs(socketPosition.x - nextX);
+                // 次の物理フレームを待つと、受け取りモーションが先に右手の位置を変えてしまう。
+                if (nextDistance <= catchDistance)
+                    break;
+
                 float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CatchBlendDistance, nextDistance);
                 float nextZ = Mathf.Lerp(shieldBody.position.z, socketPosition.z, catchBlend);
                 float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, nextZ), socketPosition.y, catchBlend);
 
                 shieldBody.MovePosition(new Vector3(nextX, nextY, nextZ));
-                onReturnProgress?.Invoke(
+                // 右手が離れる姿勢を経由しても、受け取りモーションは巻き戻さない。
+                returnProgress = Mathf.Min(returnProgress,
                     Mathf.InverseLerp(catchDistance, initialDistance, nextDistance));
+                onReturnProgress?.Invoke(returnProgress);
 
                 await UniTask.Yield(PlayerLoopTiming.FixedUpdate, cancellationToken);
             }
@@ -309,6 +338,7 @@ namespace Project.InGame.Boss
             shieldRoot.SetParent(shieldSocket, false);
             shieldRoot.localPosition = Vector3.zero;
             shieldRoot.localRotation = Quaternion.identity;
+            shieldRoot.localScale = equippedShieldScale;
         }
 
         private void OnDisable()

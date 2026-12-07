@@ -380,15 +380,15 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1715303346374780275}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: -0.38268343, z: 0, w: 0.92387953}
-  m_LocalPosition: {x: -1.85, y: 0.8, z: -0.36}
+  m_LocalRotation: {x: 0, y: -0.15643447, z: 0, w: 0.98768836}
+  m_LocalPosition: {x: -1.62, y: 1.66, z: 0.22}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 553146480367185699}
   - {fileID: 3330803785427222942}
   m_Father: {fileID: 3833384375502994289}
-  m_LocalEulerAnglesHint: {x: 0, y: -45, z: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: -18, z: 0}
 --- !u!1 &2360323463333261080
 GameObject:
   m_ObjectHideFlags: 0
@@ -488,7 +488,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1.2, y: 1.2, z: 1.2}
+  m_LocalScale: {x: 1.54, y: 1.54, z: 1.54}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 2663105090499715463}
@@ -1691,6 +1691,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackVisualController
   weaponPivot: {fileID: 1368639672976272121}
   shieldReturnCue: {fileID: 1173202941652165397}
+  animatedSword: {fileID: 1934993257521125945}
+  animatedSwordScale: 357
+  handGripPosition: {x: -0.00022, y: 0.0011, z: 0.00013}
+  handGripEulerAngles: {x: 24.4775, y: 222.5942, z: 24.5104}
+  swordGripPosition: {x: -0.00418, y: 0.00002, z: 0}
+  swordBladeBounds:
+    m_Center: {x: 0.00135, y: -0.00004, z: 0}
+    m_Extent: {x: 0.00365, y: 0.0008, z: 0.0004}
   localAttackDirection: {x: -1, y: 0, z: 0}
   maxThrustTilt: 12
   thrustDistance: 2
@@ -1716,6 +1724,9 @@ MonoBehaviour:
   shieldBodyCollider: {fileID: 237659303538337107}
   attackHitbox: {fileID: 5885841489436593039}
   attackVisuals: {fileID: 1549865825055903683}
+  holdInRightHand: 1
+  rightHandSocketPosition: {x: -0.000098711, y: 0.002148314, z: 0.000342738}
+  rightHandSocketRotation: {x: 0.7297833, y: -0.08619088, z: -0.46480584, w: 0.4939058}
   stageMask:
     serializedVersion: 2
     m_Bits: 128
@@ -1777,7 +1788,7 @@ MonoBehaviour:
   activeColor: {r: 1, g: 0, b: 0, a: 1}
   inactiveColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
   previewColor: {r: 0, g: 1, b: 1, a: 1}
-  content: 2
+  content: 0
 --- !u!114 &8735554094279728835
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1879,15 +1890,15 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: 42e96e118c19c11488106ed6bb0436df, type: 3}
       propertyPath: m_LocalScale.x
-      value: 220
+      value: 357
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 42e96e118c19c11488106ed6bb0436df, type: 3}
       propertyPath: m_LocalScale.y
-      value: 220
+      value: 357
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 42e96e118c19c11488106ed6bb0436df, type: 3}
       propertyPath: m_LocalScale.z
-      value: 220
+      value: 357
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 42e96e118c19c11488106ed6bb0436df, type: 3}
       propertyPath: m_LocalPosition.x

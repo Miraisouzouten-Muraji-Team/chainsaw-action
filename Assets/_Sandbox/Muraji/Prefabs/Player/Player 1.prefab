@@ -1005,6 +1005,7 @@ GameObject:
   - component: {fileID: 5171296512020305026}
   - component: {fileID: 7132723300553596686}
   - component: {fileID: 2588199526532206249}
+  - component: {fileID: 5952893495656786395}
   m_Layer: 12
   m_Name: Player 1
   m_TagString: Player
@@ -1475,6 +1476,22 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundPlayer
   soundData: {fileID: 11400000, guid: 8549ab6bf6790014b95239a7eb80868f, type: 2}
   outputMixerGroup: {fileID: 0}
+--- !u!114 &5952893495656786395
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6624210327970080248}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: eb0cb4e0fcff417418072959fb65f657, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerBonusDiggingDissolve
+  effectPrefab: {fileID: 600923936045920417, guid: 02216b8b9a5602d49bca7a8a7c43088d, type: 3}
+  attachPoint: {fileID: 2542484686250553154}
+  dissolveSeconds: 1
+  dissolveProperty: _Dissolve
 --- !u!1 &6734067971047964498
 GameObject:
   m_ObjectHideFlags: 0

@@ -116,7 +116,7 @@ public sealed class PlayerRespawn : MonoBehaviour
     private Quaternion initialPlayerLocalRotation;
     private bool initialFaceRight;
     private bool respawnFaceRight;
-    private bool reapplyFacingAfterAnimation;
+    private bool completeAfterAnimation;
 
     private RespawnPhase phase;
     private float phaseElapsed;
@@ -128,6 +128,7 @@ public sealed class PlayerRespawn : MonoBehaviour
 
     private StageRespawnData.RespawnPoint selectedPoint;
     private int selectedAreaNumber;
+    private Bounds selectedAreaBounds;
 
     private RigidbodyConstraints savedConstraints;
     private bool savedUseGravity;
@@ -262,7 +263,6 @@ public sealed class PlayerRespawn : MonoBehaviour
             return;
         }
 
-        playerController.ClearRespawnInput();
         phaseElapsed += Time.unscaledDeltaTime;
 
         switch (phase)
@@ -299,19 +299,26 @@ public sealed class PlayerRespawn : MonoBehaviour
 
                 if (phaseElapsed >= waitSeconds)
                 {
-                    CompleteRespawn();
+                    animator.Play(Animator.StringToHash(idleState), 0, 0f);
+                    completeAfterAnimation = true;
+                    // 操作再開するフレームの押下を、Controllerの次のUpdateまで保持する。
+                    return;
                 }
                 break;
         }
+
+        playerController.ClearRespawnInput();
     }
 
-    // 復活モーションと待機への切り替えが回転を上書きしても、描画前に復活する向きへそろえる。
+    // 待機姿勢の評価と向きの補正が済んでから、プレイヤーの操作を再開する。
     private void LateUpdate()
     {
-        if (!initialized || (phase != RespawnPhase.RespawnMotion && !reapplyFacingAfterAnimation))
+        if (!initialized || phase != RespawnPhase.RespawnMotion)
             return;
+
         ApplyRespawnFacing();
-        reapplyFacingAfterAnimation = false;
+        if (completeAfterAnimation)
+            CompleteRespawn();
     }
 
     // 本体の初期回転を戻してから、見た目・内部の左右向き・食い込みセンサー・物理姿勢をそろえる。
@@ -540,8 +547,14 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         Collider area = playerCamera.GetRespawnArea(selectedAreaNumber);
 
-        if (area == null ||
-            !area.bounds.Contains(selectedPoint.Position))
+        Vector3 pointInArea = selectedPoint.Position;
+        if (area != null)
+        {
+            selectedAreaBounds = area.bounds;
+            // 高さは暗転中に地形へ合わせるので、エリア内の水平位置だけ確認する。
+            pointInArea.y = selectedAreaBounds.center.y;
+        }
+        if (area == null || !selectedAreaBounds.Contains(pointInArea))
         {
             StopWithError(
                 $"エリア{selectedAreaNumber}のColliderが無効、"
@@ -570,19 +583,18 @@ public sealed class PlayerRespawn : MonoBehaviour
         savedDiggingEnabled = chainsawDigging.enabled;
         savedUseGravity = playerBody.useGravity;
 
+        // OnDisableで硬直・食い込み・落下などによる一時的な固定を解除する。
+        playerController.PrepareForRespawn();
+        chainsawDigging.enabled = false;
+        playerAnimator.enabled = false;
+
+        // 一時停止を解除してから、操作再開時に戻す物理とAnimatorの設定を保存する。
+        savedConstraints = playerBody.constraints;
         savedAnimatorUpdateMode = animator.updateMode;
         savedAnimatorCullingMode = animator.cullingMode;
         savedApplyRootMotion = animator.applyRootMotion;
         savedAnimatorSpeed = animator.speed;
 
-        // 強衝突中のFreezeAllはControllerのOnDisableで解除される。
-        // 本来の制約は、その解除後に保存する。
-        playerController.PrepareForRespawn();
-        savedConstraints = playerBody.constraints;
-
-        // OnDisableで回避時間やアニメーションの管理状態も解除する。
-        chainsawDigging.enabled = false;
-        playerAnimator.enabled = false;
         // 食い込み解除側の減速処理が終わってから、死亡時のアクセル値を初期値へ戻す。
         chainsawAccelerator.ResetForRespawn();
 
@@ -611,11 +623,9 @@ public sealed class PlayerRespawn : MonoBehaviour
         fadeGroup.alpha = 1f;
         FreezeRespawnBody();
 
-        // RigidbodyとTransformをそろえ、カメラも同じ位置を参照できるようにする。
-        playerBody.position = selectedPoint.Position;
-        playerController.transform.position = selectedPoint.Position;
-        playerBody.linearVelocity = Vector3.zero;
-        playerBody.angularVelocity = Vector3.zero;
+        Vector3 respawnPosition = selectedPoint.Position;
+        respawnPosition.y = Mathf.Clamp(respawnPosition.y, selectedAreaBounds.min.y, selectedAreaBounds.max.y);
+        SetRespawnPosition(respawnPosition);
 
         // 初期状態へ戻す場合は、復活地点SOの左右設定で逆向きへ上書きしない。
         respawnFaceRight = useInitialFacingOnRespawn ? initialFaceRight : selectedPoint.FaceRight;
@@ -632,6 +642,9 @@ public sealed class PlayerRespawn : MonoBehaviour
         if (enemyRespawnManager != null)
             enemyRespawnManager.ResetLayerObjects();
 
+        // 復元した地形を使い、フェードインやエフェクトより先に足元の高さを決める。
+        respawnPosition = ResolveRespawnGroundPosition(respawnPosition);
+
         if (!playerCamera.SnapToRespawnArea(selectedAreaNumber))
         {
             StopWithError("復活先のカメラエリアを設定できませんでした。");
@@ -642,8 +655,58 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         ChangePhase(RespawnPhase.RespawnMotion);
         playerController.GetComponent<PlayerSoundPlayer>()?.PlayRespawn();
-        SpawnEffect(respawnEffectPrefab, selectedPoint.Position);
+        SpawnEffect(respawnEffectPrefab, respawnPosition);
         respawnStarted.Invoke();
+    }
+
+    // 現在の本体形状を下へ掃引して、足元が歩行可能な面に触れる位置を求める。
+    private Vector3 ResolveRespawnGroundPosition(Vector3 position)
+    {
+        int terrainLayers = playerParameter.groundRayLayers.value | chainsawDigging.TerrainLayerMask;
+        if (terrainLayers == 0)
+            return position;
+
+        // 接地すれすれの座標からも照会できるよう、接触余白だけ上から探す。
+        float clearance = Mathf.Max(0.001f, Physics.defaultContactOffset);
+        Vector3 start = position + Vector3.up * (clearance * 2f);
+        SetRespawnPosition(start);
+        Physics.SyncTransforms();
+
+        float distance = start.y - selectedAreaBounds.min.y + clearance;
+        RaycastHit nearest = default;
+        float nearestDistance = float.PositiveInfinity;
+        foreach (RaycastHit hit in playerBody.SweepTestAll(Vector3.down, distance, QueryTriggerInteraction.Ignore))
+        {
+            Collider terrain = hit.collider;
+            if (terrain == null || (terrainLayers & (1 << terrain.gameObject.layer)) == 0 ||
+                terrain.attachedRigidbody == playerBody || terrain.transform == playerController.transform ||
+                terrain.transform.IsChildOf(playerController.transform) || hit.distance < 0f ||
+                hit.distance >= nearestDistance)
+                continue;
+
+            nearest = hit;
+            nearestDistance = hit.distance;
+        }
+
+        // 最初に当たる面だけを候補にして、壁や急斜面をすり抜けて下の床へ移動しない。
+        if (nearest.collider != null && nearestDistance > 0f &&
+            nearest.normal.y >= playerController.GroundNormalThreshold)
+        {
+            Vector3 grounded = start + Vector3.down * nearestDistance;
+            if (grounded.y >= selectedAreaBounds.min.y && grounded.y <= selectedAreaBounds.max.y)
+                position = grounded;
+        }
+
+        SetRespawnPosition(position);
+        AlignHealthBodyToRespawn();
+        Physics.SyncTransforms();
+        return position;
+    }
+
+    private void SetRespawnPosition(Vector3 position)
+    {
+        playerBody.position = position;
+        playerController.transform.position = position;
     }
 
     // HPと床履歴を初期化して、通常のアニメーション・物理設定・操作へ戻す。
@@ -651,9 +714,6 @@ public sealed class PlayerRespawn : MonoBehaviour
     {
         fadeGroup.alpha = 0f;
         fadeGroup.blocksRaycasts = false;
-
-        animator.Play(Animator.StringToHash(idleState), 0, 0f);
-        playerController.ClearRespawnInput();
 
         // 演出が終わるまではHPを0のまま保ち、既存の死亡ガードを利用する。
         playerHealth.RestoreFullHealth();
@@ -663,9 +723,6 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         RestorePlayerSettings();
         ChangePhase(RespawnPhase.None);
-        // 待機アニメーションが評価された後にも、一度だけ正しい向きを反映する。
-        reapplyFacingAfterAnimation = true;
-
         respawnCompleted.Invoke();
     }
 
@@ -707,7 +764,6 @@ public sealed class PlayerRespawn : MonoBehaviour
 
         if (playerController != null)
         {
-            playerController.ClearRespawnInput();
             playerController.enabled = savedControllerEnabled;
         }
     }
@@ -717,6 +773,7 @@ public sealed class PlayerRespawn : MonoBehaviour
     {
         phase = nextPhase;
         phaseElapsed = 0f;
+        completeAfterAnimation = false;
     }
 
     // 指定したAnimatorステートが基本レイヤーに存在するか確認する。
@@ -742,12 +799,13 @@ public sealed class PlayerRespawn : MonoBehaviour
     // 途中終了時に物理固定や黒画面を残さない。
     private void OnDisable()
     {
-        reapplyFacingAfterAnimation = false;
         if (playerHealth != null)
         {
             playerHealth.Died -= HandleDeath;
         }
 
+        if (stateSaved && playerController != null)
+            playerController.ClearRespawnInput();
         RestorePlayerSettings();
         ChangePhase(RespawnPhase.None);
 

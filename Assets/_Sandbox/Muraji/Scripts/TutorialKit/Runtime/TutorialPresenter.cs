@@ -20,7 +20,7 @@ namespace Project.Tutorial
         private Canvas canvas;
         private RectTransform canvasRect;
         private TutorialView sign, modal;
-        private TutorialSignOcclusion signOcclusion;
+        private TutorialSignOcclusion signOcclusion, promptOcclusion, legacyPromptOcclusion;
         private Image prompt;
         private Text legacyPrompt;
         private GameObject shade;
@@ -103,9 +103,11 @@ namespace Project.Tutorial
                 .gameObject.AddComponent<Image>();
             prompt.preserveAspect = true;
             prompt.raycastTarget = false;
+            promptOcclusion = prompt.gameObject.AddComponent<TutorialSignOcclusion>();
             prompt.gameObject.SetActive(false);
             legacyPrompt = TutorialView.Label(canvasRect, font, "Legacy Interact Prompt", 28, Color.cyan);
             legacyPrompt.rectTransform.sizeDelta = new Vector2(520, 56);
+            legacyPromptOcclusion = legacyPrompt.gameObject.AddComponent<TutorialSignOcclusion>();
             legacyPrompt.gameObject.SetActive(false);
             var shadeRect = TutorialView.Rect("Modal Backdrop", canvasRect, Vector2.zero);
             TutorialView.Place(shadeRect, Vector2.zero, Vector2.one);
@@ -250,11 +252,19 @@ namespace Project.Tutorial
                 legacyPrompt.text = $"[ {openAction.GetBindingDisplayString()} ] 説明を見る";
 
             legacyPrompt.gameObject.SetActive(showLegacyPrompt);
-            if (showLegacyPrompt) Position(legacyPrompt.rectTransform, selected);
+            if (showLegacyPrompt)
+            {
+                legacyPromptOcclusion.Configure(selectedPlayer, selected);
+                Position(legacyPrompt.rectTransform, selected);
+            }
 
             prompt.sprite = interactive && !showLegacyPrompt ? selected.definition.openPromptSprite : null;
             prompt.gameObject.SetActive(prompt.sprite != null);
-            if (prompt.sprite != null) Position(prompt.rectTransform, selected);
+            if (prompt.sprite != null)
+            {
+                promptOcclusion.Configure(selectedPlayer, selected);
+                Position(prompt.rectTransform, selected);
+            }
         }
 
         private void SelectZone()

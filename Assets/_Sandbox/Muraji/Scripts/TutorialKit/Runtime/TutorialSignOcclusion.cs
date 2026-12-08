@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 namespace Project.Tutorial
 {
-    // 最終画面の色は再描画せず、看板だけをプレイヤー・指定ステージ・登録された敵のシルエットで抜く。
+    // 看板と操作案内を、プレイヤー・敵・指定ステージのシルエットでくり抜く。
     [DefaultExecutionOrder(20000)]
     public sealed class TutorialSignOcclusion : MonoBehaviour
     {
@@ -15,6 +15,11 @@ namespace Project.Tutorial
         private readonly HashSet<Renderer> renderers = new HashSet<Renderer>();
         private readonly HashSet<Renderer> playerRenderers = new HashSet<Renderer>();
         private readonly List<Renderer> playerChildren = new List<Renderer>();
+        private readonly List<Renderer> enemyChildren = new List<Renderer>();
+        private readonly Plane[] frustumPlanes = new Plane[6];
+        private readonly HashSet<EnemyHealth> lastEnemies = new HashSet<EnemyHealth>();
+        private static EnemyHealth[] enemiesThisFrame = System.Array.Empty<EnemyHealth>();
+        private static int enemySearchFrame = -1;
         private readonly List<Renderer> staleRenderers = new List<Renderer>();
         private float nextDiscovery;
         private Material maskMaterial, uiMaterial;
@@ -61,9 +66,12 @@ namespace Project.Tutorial
             { uiMaterial.SetTexture("_PlayerMask", Texture2D.blackTexture); return; }
             Camera camera = zone.projectionCamera != null ? zone.projectionCamera : Camera.main;
             if (camera == null) { uiMaterial.SetTexture("_PlayerMask", Texture2D.blackTexture); return; }
-            if (Time.unscaledTime >= nextDiscovery)
+            EnemyHealth[] enemies = GetSceneEnemies();
+            if (Time.unscaledTime >= nextDiscovery || !lastEnemies.SetEquals(enemies))
             {
-                CollectOccluders();
+                CollectOccluders(enemies);
+                lastEnemies.Clear();
+                lastEnemies.UnionWith(enemies);
                 nextDiscovery = Time.unscaledTime + DISCOVERY_INTERVAL;
             }
             int width = Mathf.Max(1, Screen.width), height = Mathf.Max(1, Screen.height);
@@ -88,6 +96,7 @@ namespace Project.Tutorial
             commands.SetViewport(new Rect(viewport.x * width, viewport.y * height, viewport.width * width, viewport.height * height));
             // 独自CameraのCullingMaskやRendering Layerによる振り分けを経由しない。
             commands.SetGlobalMatrix("_TutorialMaskVP", GL.GetGPUProjectionMatrix(camera.projectionMatrix, true) * camera.worldToCameraMatrix);
+            GeometryUtility.CalculateFrustumPlanes(camera, frustumPlanes);
             // プレイヤーは毎フレーム確認し、敵の参照切れや再取得間隔に依存させない。
             CollectPlayerOccluders();
             foreach (Renderer renderer in playerRenderers) RecordRenderer(renderer);
@@ -110,7 +119,8 @@ namespace Project.Tutorial
             if (renderer == null) return false;
             try
             {
-                if (!renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy) return true;
+                if (!renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy ||
+                    !GeometryUtility.TestPlanesAABB(frustumPlanes, renderer.bounds)) return true;
                 Mesh mesh = null;
                 if (renderer is SkinnedMeshRenderer skinned)
                 {
@@ -155,8 +165,26 @@ namespace Project.Tutorial
                     playerRenderers.Add(renderer);
         }
 
-        // 登録された敵・明示指定されたステージを集め、重複描画を防ぐ。
-        private void CollectOccluders()
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetEnemySearch()
+        {
+            enemiesThisFrame = System.Array.Empty<EnemyHealth>();
+            enemySearchFrame = -1;
+        }
+
+        // 表示中の看板と操作案内で検索結果を共有し、敵の入れ替わりを描画前に検出する。
+        private static EnemyHealth[] GetSceneEnemies()
+        {
+            if (enemySearchFrame != Time.frameCount)
+            {
+                enemiesThisFrame = FindObjectsByType<EnemyHealth>(FindObjectsSortMode.None);
+                enemySearchFrame = Time.frameCount;
+            }
+            return enemiesThisFrame;
+        }
+
+        // 敵を自動で対象にし、手動指定の敵やステージも同じマスクに加える。
+        private void CollectOccluders(EnemyHealth[] enemies)
         {
             renderers.Clear();
             foreach (TutorialEnemyOccluder enemy in TutorialEnemyOccluder.Active)
@@ -164,6 +192,20 @@ namespace Project.Tutorial
                 if (enemy == null || !enemy.isActiveAndEnabled) continue;
                 enemy.CollectRenderers(renderers);
             }
+
+            foreach (EnemyHealth enemy in enemies)
+            {
+                if (enemy == null || !enemy.gameObject.activeInHierarchy ||
+                    (enemy.TryGetComponent<TutorialEnemyOccluder>(out var manual) && manual.isActiveAndEnabled))
+                    continue;
+
+                enemyChildren.Clear();
+                enemy.GetComponentsInChildren<Renderer>(true, enemyChildren);
+                foreach (Renderer renderer in enemyChildren)
+                    if (renderer != null && (renderer is MeshRenderer || renderer is SkinnedMeshRenderer))
+                        renderers.Add(renderer);
+            }
+
             if (zone == null) return;
             if (zone.stageOccluders != null)
                 foreach (Renderer renderer in zone.stageOccluders)
@@ -177,9 +219,11 @@ namespace Project.Tutorial
                 }
         }
 
-        // 看板の非表示時にマスクを解放する。
+        // 非表示中の敵の入れ替わりを次の表示に持ち越さない。
         private void OnDisable()
         {
+            lastEnemies.Clear();
+            nextDiscovery = 0f;
             if (uiMaterial != null) uiMaterial.SetTexture("_PlayerMask", Texture2D.blackTexture);
             ReleaseMask();
         }

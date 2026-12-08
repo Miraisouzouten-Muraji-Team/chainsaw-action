@@ -10,8 +10,6 @@ public sealed class OldDroneEnemySearchStrategy :
     IEnemySearchStrategy,
     IEnemyDebugRayProvider
 {
-    private const string PLAYER_TARGET_COLLIDER_NAME = "Mid_Collider";
-
     private const float DIRECTION_EPSILON = 0.001f;
 
     [Header("個体設定")]
@@ -44,8 +42,6 @@ public sealed class OldDroneEnemySearchStrategy :
 
     private EnemyPlayerReference playerReference;
     private EnemyPlayerDetectionSensor playerDetectionSensor;
-    private Collider playerTargetCollider;
-    private List<Collider> playerTargetColliderCandidates;
 
     private Vector3 patrolOriginPosition;
     private Quaternion initialVisualRootRotation;
@@ -199,7 +195,6 @@ public sealed class OldDroneEnemySearchStrategy :
     internal void ResetDetectionForActivity()
     {
         DetectedPlayerPlanarDirection = Vector2.zero;
-        playerTargetCollider = null;
         playerReference.Clear();
     }
 
@@ -500,12 +495,15 @@ public sealed class OldDroneEnemySearchStrategy :
     {
         detectedPlayerPosition = default;
 
-        if (!TryGetCurrentPlayerTargetPosition(
-                out Vector3 playerPosition))
+        if (!playerReference.TryGetPlayerBodyCollider(
+                out Collider playerTargetCollider))
         {
             playerDetectionSensor.ClearDebugRay();
             return false;
         }
+
+        Vector3 playerPosition =
+            playerTargetCollider.bounds.center;
 
         Vector3 detectionCenter =
             GetCurrentDetectionCenter();
@@ -540,73 +538,6 @@ public sealed class OldDroneEnemySearchStrategy :
     private Vector3 GetCurrentDetectionCenter()
     {
         return enemyBoxCollider.bounds.center;
-    }
-
-    /// <summary>
-    /// LOSの終点と検知後の向きに使用するPlayer側の代表位置を取得する。
-    /// 距離判定には別途Mid_Collider上の最近接点を使用する。
-    /// Player Rootは所属判定とDamage Receiver探索に使用する。
-    /// </summary>
-    private bool TryGetCurrentPlayerTargetPosition(
-        out Vector3 targetWorldPosition)
-    {
-        if (!playerReference.TryGetPlayerTransform(
-                out Transform playerTransform))
-        {
-            playerTargetCollider = null;
-            targetWorldPosition = default;
-            return false;
-        }
-
-        if (playerTargetCollider == null ||
-            !playerTargetCollider.enabled ||
-            !playerTargetCollider.gameObject.activeInHierarchy ||
-            playerTargetCollider.transform.parent != playerTransform ||
-            playerTargetCollider.transform.name != PLAYER_TARGET_COLLIDER_NAME)
-        {
-            playerTargetCollider = null;
-
-            Transform targetTransform =
-                playerTransform.Find(
-                    PLAYER_TARGET_COLLIDER_NAME);
-
-            if (targetTransform != null &&
-                targetTransform.gameObject.activeInHierarchy)
-            {
-                if (playerTargetColliderCandidates == null)
-                {
-                    playerTargetColliderCandidates =
-                        new List<Collider>(2);
-                }
-
-                // Colliderが複数ある場合も、無効なものを飛ばして有効なものを採用する。
-                targetTransform.GetComponents(playerTargetColliderCandidates);
-
-                for (int i = 0; i < playerTargetColliderCandidates.Count; i++)
-                {
-                    Collider candidate = playerTargetColliderCandidates[i];
-
-                    if (candidate == null || !candidate.enabled)
-                    {
-                        continue;
-                    }
-
-                    playerTargetCollider = candidate;
-                    break;
-                }
-            }
-        }
-
-        if (playerTargetCollider == null)
-        {
-            targetWorldPosition = default;
-            return false;
-        }
-
-        targetWorldPosition =
-            playerTargetCollider.bounds.center;
-
-        return true;
     }
 
     private float GetDetectedPlayerDirectionSign(

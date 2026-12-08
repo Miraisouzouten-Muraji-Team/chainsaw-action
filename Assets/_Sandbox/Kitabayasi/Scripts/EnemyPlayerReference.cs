@@ -11,9 +11,12 @@ using UnityEngine;
 public sealed class EnemyPlayerReference
 {
     private const string PLAYER_TAG = "Player";
+    private const string PLAYER_BODY_COLLIDER_NAME = "Mid_Collider";
     private const string PLAYER_AIM_TARGET_NAME = "AimTarget";
 
     private Transform playerTransform;
+    private Collider playerBodyCollider;
+    private List<Collider> playerBodyColliderCandidates;
     private Transform playerAimTargetTransform;
     private bool hasWarnedMissingAimTarget;
     private MonoBehaviour attackHitReceiverComponent;
@@ -49,6 +52,46 @@ public sealed class EnemyPlayerReference
             playerTransform;
 
         return true;
+    }
+
+    /// <summary>
+    /// Player Root直下のMid_Colliderから有効なColliderを取得する。
+    /// </summary>
+    public bool TryGetPlayerBodyCollider(out Collider resolvedBodyCollider)
+    {
+        if (!TryGetPlayerTransform(out Transform resolvedPlayerTransform))
+        {
+            playerBodyCollider = null;
+            resolvedBodyCollider = null;
+            return false;
+        }
+
+        if (playerBodyCollider == null ||
+            !playerBodyCollider.enabled ||
+            !playerBodyCollider.gameObject.activeInHierarchy ||
+            playerBodyCollider.transform.parent != resolvedPlayerTransform ||
+            playerBodyCollider.transform.name != PLAYER_BODY_COLLIDER_NAME)
+        {
+            playerBodyCollider = null;
+            Transform body = resolvedPlayerTransform.Find(PLAYER_BODY_COLLIDER_NAME);
+            if (body != null && body.gameObject.activeInHierarchy)
+            {
+                playerBodyColliderCandidates ??= new List<Collider>(2);
+                // Mid_Colliderには無効なBoxColliderと有効なCapsuleColliderが共存する。
+                body.GetComponents(playerBodyColliderCandidates);
+                foreach (Collider candidate in playerBodyColliderCandidates)
+                {
+                    if (candidate != null && candidate.enabled)
+                    {
+                        playerBodyCollider = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
+        resolvedBodyCollider = playerBodyCollider;
+        return resolvedBodyCollider != null;
     }
 
     /// <summary>
@@ -105,6 +148,8 @@ public sealed class EnemyPlayerReference
     public void Clear()
     {
         playerTransform = null;
+        playerBodyCollider = null;
+        playerBodyColliderCandidates?.Clear();
         playerAimTargetTransform = null;
         hasWarnedMissingAimTarget = false;
         ClearAttackHitReceiver();

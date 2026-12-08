@@ -13,7 +13,6 @@ using UnityEngine;
 [Serializable]
 public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
 {
-    private const string PLAYER_TARGET_COLLIDER_NAME = "Mid_Collider";
     private const float DIRECTION_EPSILON = 0.001f;
     private const float SHOOTING_POSITION_RETRY_INTERVAL = 0.5f;
     private const int SIGHT_HIT_BUFFER_SIZE = 32;
@@ -33,7 +32,6 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private EnemyPlayerReference playerReference;
     private RaycastHit[] sightHitBuffer;
     private Collider[] muzzleOverlapBuffer;
-    private Collider playerTargetCollider;
     private Transform playerAimTargetTransform;
 
     private Vector3 lastAimTargetPosition;
@@ -152,7 +150,7 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
         fallbackDirectionSign = initialAttackDirectionSign < 0f ? -1f : 1f;
 
         if (!TryGetCurrentPlayerTargetPosition(out Vector3 targetPosition) ||
-            !HasValidPlayerTargetCollider())
+            !playerReference.TryGetPlayerBodyCollider(out Collider playerTargetCollider))
         {
             AbandonAttack();
             return;
@@ -233,7 +231,7 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private void UpdateShootingPositionSearch()
     {
         if (!TryGetCurrentPlayerTargetPosition(out Vector3 playerPosition) ||
-            !HasValidPlayerTargetCollider())
+            !playerReference.TryGetPlayerBodyCollider(out Collider playerTargetCollider))
         {
             AbandonAttack();
             return;
@@ -273,7 +271,7 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
         if (!hasShootingDestination &&
             Time.time >= nextShootingPositionSearchTime)
         {
-            SearchForShootingDestination(playerPosition);
+            SearchForShootingDestination(playerPosition, playerTargetCollider);
         }
 
         Vector2 currentPosition = new Vector2(
@@ -297,11 +295,10 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
         }
     }
 
-    private void SearchForShootingDestination(Vector3 playerPosition)
+    private void SearchForShootingDestination(Vector3 playerPosition, Collider targetCollider)
     {
         nextShootingPositionSearchTime = Time.time + SHOOTING_POSITION_RETRY_INTERVAL;
 
-        Collider targetCollider = playerTargetCollider;
         bool found = pathNavigator.TryBeginPathToNearestMatchingPosition(
             playerPosition,
             position => CanShootFromPosition(position, playerPosition, targetCollider),
@@ -322,13 +319,6 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
             hasUnsuccessfulSearch = true;
             firstUnsuccessfulSearchTime = Time.time;
         }
-    }
-
-    private bool HasValidPlayerTargetCollider()
-    {
-        return playerTargetCollider != null &&
-            playerTargetCollider.enabled &&
-            playerTargetCollider.gameObject.activeInHierarchy;
     }
 
     /// <summary>
@@ -886,30 +876,10 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
     private bool TryGetCurrentPlayerTargetPosition(out Vector3 targetWorldPosition)
     {
-        if (!playerReference.TryGetPlayerTransform(out Transform playerTransform) ||
-            !playerReference.TryGetPlayerAimTargetTransform(out playerAimTargetTransform))
+        if (!playerReference.TryGetPlayerAimTargetTransform(out playerAimTargetTransform))
         {
-            playerTargetCollider = null;
-            playerAimTargetTransform = null;
             targetWorldPosition = default;
             return false;
-        }
-
-        // 射撃可能地点の判定には引き続き対象Colliderを使うが、照準座標には使わない。
-        if (playerTargetCollider != null &&
-            playerTargetCollider.transform != playerTransform &&
-            !playerTargetCollider.transform.IsChildOf(playerTransform))
-        {
-            playerTargetCollider = null;
-        }
-
-        if (playerTargetCollider == null)
-        {
-            Transform targetTransform = playerTransform.Find(PLAYER_TARGET_COLLIDER_NAME);
-            if (targetTransform != null)
-            {
-                playerTargetCollider = targetTransform.GetComponent<Collider>();
-            }
         }
 
         targetWorldPosition = playerAimTargetTransform.position;

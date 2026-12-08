@@ -45,6 +45,7 @@ GameObject:
   - component: {fileID: 351091611510739325}
   - component: {fileID: 9062514445631530553}
   - component: {fileID: 110358812601047028}
+  - component: {fileID: 3518446042888671341}
   - component: {fileID: 563163852684737319}
   - component: {fileID: 919356987011142868}
   - component: {fileID: 673222030479820240}
@@ -144,6 +145,22 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 969076da905973542bc06576710bfcb5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyHealth
+--- !u!114 &3518446042888671341
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8856678778778255261}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36f8703eb0854293ac5d7ca5af95b9c3, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathSound
+  deathSoundClip: {fileID: 8300000, guid: cd6e43b07340d1641b3273b581dbed7c, type: 3}
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  deathSoundVolume: 1
+  deathSoundPlaybackSpeed: 1
 --- !u!114 &563163852684737319
 MonoBehaviour:
   m_ObjectHideFlags: 0

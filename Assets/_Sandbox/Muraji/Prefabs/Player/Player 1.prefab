@@ -2195,7 +2195,7 @@ MonoBehaviour:
   mediumParticlePrefab: {fileID: 8177517891552390736, guid: d3c0841f362468d418c2b3b0481f8bc9, type: 3}
   strongParticlePrefab: {fileID: 174813603635813635, guid: 1d614d472e959864e8572e2fa84f5965, type: 3}
   mediumAcceleratorThreshold: 20
-  strongAcceleratorThreshold: 35
+  strongAcceleratorThreshold: 40
   emissionPoint: {fileID: 5465031076796918799}
   floorAngle: 180
   wallAngle: 180

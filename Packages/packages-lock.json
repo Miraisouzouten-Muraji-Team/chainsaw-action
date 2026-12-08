@@ -6,6 +6,7 @@
       "source": "registry",
       "dependencies": {},
       "url": "https://packages.unity.com"
+    },
     "com.andywiecko.burst.triangulator": {
       "version": "https://github.com/andywiecko/BurstTriangulator.git#v3.9.2",
       "depth": 0,

@@ -14,7 +14,6 @@ public sealed class NewDroneEnemySearchStrategy :
     IEnemySearchStrategy,
     IEnemyDebugRayProvider
 {
-    private const string PLAYER_TARGET_COLLIDER_NAME = "Mid_Collider";
     private const float DIRECTION_EPSILON = 0.001f;
 
     [Header("個体設定")]
@@ -42,7 +41,6 @@ public sealed class NewDroneEnemySearchStrategy :
     private DroneEnemyTwoPointPatrol twoPointPatrol;
     private EnemyPlayerReference playerReference;
     private EnemyPlayerDetectionSensor playerDetectionSensor;
-    private Collider playerTargetCollider;
 
     private Vector3 patrolOriginPosition;
     private Quaternion initialVisualRootRotation;
@@ -158,7 +156,6 @@ public sealed class NewDroneEnemySearchStrategy :
     internal void ResetDetectionForActivity()
     {
         DetectedPlayerPlanarDirection = Vector2.zero;
-        playerTargetCollider = null;
         playerReference.Clear();
         isDetectionSuppressedAfterFailedShot = false;
         hasPlayerLeftRangeAfterFailedShot = false;
@@ -250,7 +247,7 @@ public sealed class NewDroneEnemySearchStrategy :
         DetectedPlayerPlanarDirection = Vector2.zero;
         playerDetectionSensor.ClearDebugRay();
 
-        if (!TryGetCurrentPlayerTargetPosition(out Vector3 playerTargetPosition))
+        if (!playerReference.TryGetPlayerBodyCollider(out Collider playerTargetCollider))
         {
             if (isDetectionSuppressedAfterFailedShot)
             {
@@ -261,6 +258,7 @@ public sealed class NewDroneEnemySearchStrategy :
             return false;
         }
 
+        Vector3 playerTargetPosition = playerTargetCollider.bounds.center;
         Vector3 detectionCenter = enemyBoxCollider.bounds.center;
 
         // Collider中心を半径内へ要求せず、Collider表面の最寄点までのXY距離で判定する。
@@ -406,43 +404,6 @@ public sealed class NewDroneEnemySearchStrategy :
     {
         // 既存Droneと同じく、PlayerはStage障害物として扱わない。
         return !playerReference.IsPlayerCollider(collider);
-    }
-
-    private bool TryGetCurrentPlayerTargetPosition(out Vector3 targetWorldPosition)
-    {
-        if (!playerReference.TryGetPlayerTransform(out Transform playerTransform))
-        {
-            playerTargetCollider = null;
-            targetWorldPosition = default;
-            return false;
-        }
-
-        if (playerTargetCollider != null &&
-            playerTargetCollider.transform != playerTransform &&
-            !playerTargetCollider.transform.IsChildOf(playerTransform))
-        {
-            playerTargetCollider = null;
-        }
-
-        if (playerTargetCollider == null)
-        {
-            Transform targetTransform = playerTransform.Find(PLAYER_TARGET_COLLIDER_NAME);
-            if (targetTransform != null)
-            {
-                playerTargetCollider = targetTransform.GetComponent<Collider>();
-            }
-        }
-
-        if (playerTargetCollider == null ||
-            !playerTargetCollider.enabled ||
-            !playerTargetCollider.gameObject.activeInHierarchy)
-        {
-            targetWorldPosition = default;
-            return false;
-        }
-
-        targetWorldPosition = playerTargetCollider.bounds.center;
-        return true;
     }
 
     private float GetDetectedPlayerDirectionSign(Vector3 playerPosition)

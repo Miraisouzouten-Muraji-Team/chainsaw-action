@@ -13,7 +13,7 @@ EditorBuildSettings:
     guid: 04d894c0be9c2cd4a916a5eac9092bdd
   - enabled: 1
     path: Assets/_Project/Scenes/Stage2.unity
-    guid: 7af6da31494d4764f9b99cf0ec86cd66
+    guid: 5314f9392ec82884bb03729280fd9404
   - enabled: 1
     path: Assets/_Sandbox/Honjo/LoadSystem/LoadScene.unity
     guid: fa0b71deb6cd1d146b2247766046c629
@@ -26,7 +26,7 @@ EditorBuildSettings:
   - enabled: 0
     path: Assets/_Sandbox/Yonekura/Scenes/TitleScene.unity
     guid: 48dbd7c0696588e45b730ec47aaccd5b
-  - enabled: 0
+  - enabled: 1
     path: Assets/_Sandbox/Yonekura/Scenes/StoryScene.unity
     guid: 3b07d814317f96647806e82db79ce660
   - enabled: 0

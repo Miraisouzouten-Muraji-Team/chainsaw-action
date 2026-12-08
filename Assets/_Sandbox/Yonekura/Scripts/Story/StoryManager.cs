@@ -166,7 +166,7 @@ public class StoryManager : MonoBehaviour
                 await TypeTextAsync(token);
 
             // スキップした場合は文字数に応じた時間を待つ。
-            // 通常再生の場合は1秒待つ。
+            // 通常再生の場合は3秒待つ。
             float waitTime = skippedCharacters > 0
                 ? CalculateWaitTime(skippedCharacters)
                 : normalWaitTime;

@@ -1032,6 +1032,10 @@ PrefabInstance:
       propertyPath: accelerator
       value: 
       objectReference: {fileID: 1961306365}
+    - target: {fileID: 1547942809192018708, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
+      propertyPath: visibleRatio
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 1619140005065028702, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
       propertyPath: m_Pivot.x
       value: 0

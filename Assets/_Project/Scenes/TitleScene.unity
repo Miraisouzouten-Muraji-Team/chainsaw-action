@@ -475,6 +475,14 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 233855450344079919, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: transitionType
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 233855450344079919, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: targetSceneName
+      value: Stage1
+      objectReference: {fileID: 0}
     - target: {fileID: 1056142040764566641, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_Name
       value: TitleCanvas
@@ -483,10 +491,18 @@ PrefabInstance:
       propertyPath: m_text
       value: "\u3044\u3044\u3048"
       objectReference: {fileID: 0}
+    - target: {fileID: 1944428222201195187, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: targetSceneName
+      value: 
+      objectReference: {fileID: 0}
     - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: targetScene
       value: 
       objectReference: {fileID: 102900000, guid: cf3fc27612d3d38479d63a7cdbd0b8f8, type: 3}
+    - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: targetSceneName
+      value: StoryScene
+      objectReference: {fileID: 0}
     - target: {fileID: 8300118027031147031, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_Pivot.x
       value: 0
@@ -566,6 +582,14 @@ PrefabInstance:
     - target: {fileID: 8300118027031147031, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8676113603831947938, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: transitionType
+      value: 3
+      objectReference: {fileID: 0}
+    - target: {fileID: 8676113603831947938, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: targetSceneName
+      value: StageSelectScene
       objectReference: {fileID: 0}
     - target: {fileID: 8901124515849246227, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_text

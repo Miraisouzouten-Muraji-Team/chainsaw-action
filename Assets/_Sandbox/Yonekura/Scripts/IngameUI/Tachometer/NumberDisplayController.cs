@@ -4,7 +4,7 @@ using UnityEngine.UI;
 /// <summary>
 /// ChainsawAcceleratorの速度を数字スプライトで表示する。
 /// </summary>
-public class SpeedNumberController : MonoBehaviour
+public class NumberDisplayController : MonoBehaviour
 {
     [Header("速度設定")]
     [Tooltip("チェーンソーの速度を管理するコンポーネント")]

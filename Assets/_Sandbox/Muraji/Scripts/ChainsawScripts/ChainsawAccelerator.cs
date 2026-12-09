@@ -34,6 +34,9 @@ public class ChainsawAccelerator : MonoBehaviour
     private bool isCharging;
     private float chargeElapsed;
     private float autoDecelerationElapsed;
+    private double lastBonusFloorFixedTime = double.NegativeInfinity;
+    private double lastDiggingChargeFixedTime = double.NegativeInfinity;
+    private float appliedDiggingCharge;
 
     private bool isBonusDecelerating;
     private float bonusDecelerationElapsed;
@@ -68,6 +71,7 @@ public class ChainsawAccelerator : MonoBehaviour
         bonusDecelerationStartSpeed = 0f;
         bonusDecelerationTargetSpeed = 0f;
         lastBonusDecelerationFixedTime = float.NegativeInfinity;
+        ResetBonusFloorDeceleration();
     }
 
     // 食い込み中は回転数を上げ、解除後は自動で減速する。
@@ -90,8 +94,36 @@ public class ChainsawAccelerator : MonoBehaviour
         }
 
         autoDecelerationElapsed = 0f;
-        if (!settlingBonus)
+        double fixedTime = Time.fixedTimeAsDouble;
+        if (!settlingBonus && lastBonusFloorFixedTime != fixedTime)
+        {
+            float speedBeforeCharge = CurrentSpeed;
             TickDiggingCharge(deltaTime);
+            appliedDiggingCharge = Mathf.Max(0f, CurrentSpeed - speedBeforeCharge);
+            lastDiggingChargeFixedTime = fixedTime;
+        }
+    }
+
+    // 床の減速を適用し、実行順に応じて同じ物理更新の食い込み加速を止めるか相殺する。
+    internal void ApplyBonusFloorDeceleration(float amount)
+    {
+        double fixedTime = Time.fixedTimeAsDouble;
+        if (!isActiveAndEnabled || accelerationParameter == null || lastBonusFloorFixedTime == fixedTime)
+            return;
+
+        lastBonusFloorFixedTime = fixedTime;
+        float chargeThisStep = lastDiggingChargeFixedTime == fixedTime ? appliedDiggingCharge : 0f;
+        TryConsume(Mathf.Min(CurrentSpeed, amount + chargeThisStep));
+        // 次の加速は、床で減速したあとの回転数に対応するカーブ位置から再開する。
+        isCharging = false;
+    }
+
+    // 物理更新ごとの加速・床減速の記録を復活時と無効化時に破棄する。
+    private void ResetBonusFloorDeceleration()
+    {
+        lastBonusFloorFixedTime = double.NegativeInfinity;
+        lastDiggingChargeFixedTime = double.NegativeInfinity;
+        appliedDiggingCharge = 0f;
     }
 
     // 従来の0～1の減速カーブを設定秒数に伸ばし、食い込み解除時の現在値から最低値まで下げる。
@@ -251,6 +283,7 @@ public class ChainsawAccelerator : MonoBehaviour
         }
         isCharging = false;
         autoDecelerationElapsed = 0f;
+        ResetBonusFloorDeceleration();
         CancelBonusDeceleration();
     }
 

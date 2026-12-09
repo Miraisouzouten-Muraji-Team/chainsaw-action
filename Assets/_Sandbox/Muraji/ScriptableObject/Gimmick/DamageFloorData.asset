@@ -38,3 +38,45 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   secondsToZeroDigging: 3.5
+  bonusAcceleratorLossBySeconds:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 0.04711478
+      value: 4.9689
+      inSlope: Infinity
+      outSlope: Infinity
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0
+    - serializedVersion: 3
+      time: 0.14723
+      value: 12.0207205
+      inSlope: Infinity
+      outSlope: Infinity
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 0.401374
+      value: 14.948257
+      inSlope: -0.2016569
+      outSlope: -0.2016569
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.39718053
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4

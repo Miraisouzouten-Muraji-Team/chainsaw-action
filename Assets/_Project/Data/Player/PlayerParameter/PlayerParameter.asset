@@ -21,9 +21,9 @@ MonoBehaviour:
   jumpForce: 50
   airJumpForce: 40
   coyoteTime: 0.15
-  gravityScale: 7
-  airAscentGravityMultiplier: 1
-  airDescentGravityMultiplier: 1
+  gravityScale: 9
+  airAscentGravityMultiplier: 0.5
+  airDescentGravityMultiplier: 1.1
   jumpStartGravityMultiplier: 0.162
   maxFallGravityMultiplier: 3
   fallGravityIncreaseTime: 1.5
@@ -64,8 +64,8 @@ MonoBehaviour:
   surfaceStickJumpCameraShake: 0.1
   surfaceStickJumpNoOverrideTime: 0.1
   surfaceStickCollisionSpeed: 7
-  enemyDiggingJumpSpeed: 47.5
-  enemyReleaseEaseDuration: 0.5
+  enemyDiggingJumpSpeed: 48.5
+  enemyReleaseEaseDuration: 0.6
   enemyDiggingJumpProbeDistance: 1
   cornerTolerance: 10
   cornerPushSpeed: 20
@@ -101,7 +101,7 @@ MonoBehaviour:
   wallTopMoveSpeed: 12
   diggingContactSpeedMultiplier: 0.8
   diggingContactRecoverySeconds: 0.2
-  ceilingJumpReleaseSpeed: 6
+  ceilingJumpReleaseSpeed: 12
   ceilingJumpReleaseDuration: 0.12
   impactTerrainLayers:
     serializedVersion: 2

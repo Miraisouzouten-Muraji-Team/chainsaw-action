@@ -355,6 +355,7 @@ MonoBehaviour:
   playerLayers:
     serializedVersion: 2
     m_Bits: 4096
+  projectionCamera: {fileID: 0}
   sampleCount: 6
 --- !u!1 &1715303346374780275
 GameObject:
@@ -380,7 +381,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1715303346374780275}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: -0.15643447, z: 0, w: 0.98768836}
+  m_LocalRotation: {x: 0, y: -0.15643448, z: 0, w: 0.98768836}
   m_LocalPosition: {x: -1.62, y: 1.66, z: 0.22}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -1050,9 +1051,9 @@ Transform:
   m_GameObject: {fileID: 6795432518323026252}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 4.43, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
+  m_LocalPosition: {x: 0, y: 2.948, z: 0}
+  m_LocalScale: {x: 0.3, y: 0.3, z: 0.3}
+  m_ConstrainProportionsScale: 1
   m_Children: []
   m_Father: {fileID: 4832142492528601839}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}

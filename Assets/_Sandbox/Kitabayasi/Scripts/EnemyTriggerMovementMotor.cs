@@ -484,55 +484,9 @@ public sealed class EnemyTriggerMovementMotor
         return false;
     }
 
-    /// <summary>
-    /// テレポート先の本体形状と接地条件を、現在のRigidbodyを移動せずに検証する。
-    /// 判定不能な場合は休止を拒否する。
-    /// </summary>
-    internal bool IsSafeActivityRestPosition(Vector3 position, bool requiresGround)
-    {
-        if (bodyCollider == null || !bodyCollider.enabled ||
-            !bodyCollider.gameObject.activeInHierarchy)
-        {
-            return false;
-        }
-        GetGeometry(position, out Vector3 center, out Vector3 extents,
-            out Quaternion rotation, out Vector3 capsuleA, out Vector3 capsuleB,
-            out float radius);
-        // ほかのEnemyの本体はTriggerなので、通常の地形照会とは別に含める。
-        int count = bodyCollider is BoxCollider
-            ? Physics.OverlapBoxNonAlloc(center, extents, overlapBuffer, rotation,
-                ~0, QueryTriggerInteraction.Collide)
-            : Physics.OverlapCapsuleNonAlloc(capsuleA, capsuleB, radius,
-                overlapBuffer, ~0, QueryTriggerInteraction.Collide);
-        if (count >= overlapBuffer.Length) return false;
-        for (int i = 0; i < count; i++)
-        {
-            Collider obstacle = overlapBuffer[i];
-            if (obstacle == null || obstacle.attachedRigidbody == enemyRigidbody ||
-                obstacle.transform.IsChildOf(enemyRigidbody.transform)) continue;
-            if (obstacle.isTrigger && obstacle.gameObject.layer != playerLayer &&
-                (obstacle.attachedRigidbody == null ||
-                 obstacle.attachedRigidbody.GetComponent<EnemyStateMachine>() == null)) continue;
-            if (Physics.ComputePenetration(bodyCollider, position, rotation,
-                    obstacle, obstacle.transform.position, obstacle.transform.rotation,
-                    out _, out float depth) && depth > 0.0001f)
-            {
-                return false;
-            }
-        }
-        // 床の裏面や床が消失した位置への復帰を避ける。
-        if (requiresGround)
-        {
-            if (!TryGetStageGroundSurface(position, position,
-                    out RaycastHit ground, out float bottom) ||
-                ground.point.y > bottom + MOVEMENT_SKIN ||
-                bottom - ground.point.y > GROUND_PROBE_DISTANCE)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
+    internal bool HasGroundSupport() =>
+        bodyCollider != null && bodyCollider.enabled && bodyCollider.gameObject.activeInHierarchy &&
+        ProbeGround(out _);
 
     /// <summary>
     /// 休止・出現演出・Disableなどで以前の位置履歴を持ち越さない。

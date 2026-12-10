@@ -410,18 +410,6 @@ public sealed class TurretEnemyAttackStrategy :
         return true;
     }
 
-    internal void ResetAimForActivity()
-    {
-        projectileShooter.CancelBurst();
-        projectileShooter.HideAim();
-        ResetRuntimeState();
-        if (canRotateTurret && turretRotationTarget != null)
-        {
-            turretRotationTarget.rotation = initialTurretWorldRotation;
-            lastHorizontalFacingSign = 1f;
-        }
-    }
-
     private void ResetRuntimeState()
     {
         isPreparationActive = false;

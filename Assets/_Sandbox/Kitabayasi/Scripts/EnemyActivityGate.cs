@@ -20,16 +20,9 @@ public sealed class EnemyActivityGate : MonoBehaviour
 
     private readonly EnemyPlayerReference playerReference = new EnemyPlayerReference();
     private readonly Plane[] frustumPlanes = new Plane[6];
-    private Camera[] cameraBuffer = new Camera[4];
     private EnemyStateMachine stateMachine;
     private Renderer[] renderers;
-    private EnemyHealthBarTarget healthBarTarget;
-    private Transform cachedPlayer;
-    private Collider[] playerColliders;
-    private float maximumVisualRadius;
     private float nextCheckTime;
-    private bool hasVisualBounds;
-    private int visualLayerMask;
 
     public bool IsSuspended => stateMachine != null && stateMachine.IsActivitySuspended;
 
@@ -37,8 +30,6 @@ public sealed class EnemyActivityGate : MonoBehaviour
     {
         stateMachine = owner;
         renderers = GetComponentsInChildren<Renderer>(true);
-        healthBarTarget = GetComponentInChildren<EnemyHealthBarTarget>(true);
-        RefreshVisualRadius();
         // 同時生成した個体が同一フレームに全判定を行うことを避ける。
         float phase = (unchecked((uint)GetInstanceID()) % 997u) / 997f;
         nextCheckTime = Time.time + phase * GetCheckInterval();
@@ -68,65 +59,30 @@ public sealed class EnemyActivityGate : MonoBehaviour
             !player.gameObject.activeInHierarchy)
         {
             playerReference.Clear();
-            cachedPlayer = null;
-            playerColliders = null;
             stateMachine.ResumeActivity();
             return;
         }
-        if (cachedPlayer != player)
+
+        bool isSuspended = IsSuspended;
+        float distanceSquared = PlanarDistanceSquared(stateMachine.ActivityPosition, player.position);
+        if (isSuspended && distanceSquared <= activationDistance * activationDistance)
         {
-            cachedPlayer = player;
-            playerColliders = player.GetComponentsInChildren<Collider>(true);
+            stateMachine.ResumeActivity();
+            return;
+        }
+        if (!isSuspended && (distanceSquared < deactivationDistance * deactivationDistance ||
+            !stateMachine.CanSuspendActivity))
+        {
+            return;
         }
 
-        Vector3 position = stateMachine.ActivityPosition;
-        Vector3 restPosition = stateMachine.ActivityRestPosition;
-        float distanceSquared = PlanarDistanceSquared(position, player.position);
-        float restDistanceSquared = PlanarDistanceSquared(restPosition, player.position);
-
-        if (!IsSuspended && (!stateMachine.CanSuspendActivity ||
-            distanceSquared < deactivationDistance * deactivationDistance ||
-            restDistanceSquared < deactivationDistance * deactivationDistance)) return;
-
-        // 索敵の中心とPlayer Colliderの端を含め、設定値が実際の索敵半径より小さくならないようにする。
-        float playerRadius = GetPlayerPlanarRadius(player.position);
-        float minimumActivation = stateMachine.ActivityDetectionRadius + maximumVisualRadius +
-            playerRadius + visibilityPadding;
-        float activation = Mathf.Max(activationDistance, minimumActivation);
-        float deactivation = Mathf.Max(deactivationDistance, activation +
-            Mathf.Max(MINIMUM_HYSTERESIS, deactivationDistance - activationDistance));
         Camera mainCamera = Camera.main;
-        if (mainCamera == null || !mainCamera.isActiveAndEnabled)
+        bool isOutside = mainCamera != null && mainCamera.isActiveAndEnabled && IsOutsideCamera(mainCamera);
+        if (isSuspended && !isOutside)
         {
             stateMachine.ResumeActivity();
-            return;
         }
-
-        if (IsSuspended)
-        {
-            if (distanceSquared <= activation * activation ||
-                !AreOutsideCameras(position, position, mainCamera))
-            {
-                stateMachine.ResumeActivity();
-            }
-            return;
-        }
-
-        if (distanceSquared < deactivation * deactivation ||
-            restDistanceSquared < deactivation * deactivation)
-            return;
-
-        // 現在のモデルが初期姿勢より広がっていても判定範囲を縮めない。
-        RefreshVisualRadius();
-        activation = Mathf.Max(activation, stateMachine.ActivityDetectionRadius +
-            maximumVisualRadius + playerRadius + visibilityPadding);
-        deactivation = Mathf.Max(deactivation, activation +
-            Mathf.Max(MINIMUM_HYSTERESIS, deactivationDistance - activationDistance));
-        if (distanceSquared < deactivation * deactivation ||
-            restDistanceSquared < deactivation * deactivation || !hasVisualBounds)
-            return;
-
-        if (AreOutsideCameras(position, restPosition, mainCamera))
+        else if (!isSuspended && isOutside)
         {
             stateMachine.TrySuspendActivity();
         }
@@ -141,68 +97,29 @@ public sealed class EnemyActivityGate : MonoBehaviour
         return dx * dx + dy * dy;
     }
 
-    private float GetPlayerPlanarRadius(Vector3 origin)
+    private bool IsOutsideCamera(Camera camera)
     {
-        float radiusSquared = 0f;
-        if (playerColliders == null) return 0f;
-        foreach (Collider collider in playerColliders)
-        {
-            if (collider == null || !collider.enabled || !collider.gameObject.activeInHierarchy ||
-                collider.isTrigger) continue;
-            Bounds bounds = collider.bounds;
-            Vector2 extent = new Vector2(Mathf.Abs(bounds.center.x - origin.x) + bounds.extents.x,
-                Mathf.Abs(bounds.center.y - origin.y) + bounds.extents.y);
-            radiusSquared = Mathf.Max(radiusSquared, extent.sqrMagnitude);
-        }
-        return Mathf.Sqrt(radiusSquared);
-    }
-
-    private void RefreshVisualRadius()
-    {
-        Vector3 origin = stateMachine.ActivityPosition;
+        GeometryUtility.CalculateFrustumPlanes(camera, frustumPlanes);
+        bool hasModelBounds = false;
         foreach (Renderer renderer in renderers)
         {
-            if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy)
+            // 攻撃予告線やパーティクルを本体モデルの範囲に含めない。
+            if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy ||
+                !(renderer is MeshRenderer || renderer is SkinnedMeshRenderer))
+            {
                 continue;
-            Bounds bounds = renderer.bounds;
-            // ルート中心の保守的な球をAABBに変換するため、向きが変わっても
-            // 初期位置へ移したBoundsが過小になりにくい。補間中の描画位置の差も含む。
-            Vector3 extent = bounds.center - origin;
-            extent = new Vector3(Mathf.Abs(extent.x), Mathf.Abs(extent.y), Mathf.Abs(extent.z)) + bounds.extents;
-            maximumVisualRadius = Mathf.Max(maximumVisualRadius, extent.magnitude);
-            hasVisualBounds = true;
-            visualLayerMask |= 1 << renderer.gameObject.layer;
-        }
-        if (healthBarTarget != null)
-        {
-            maximumVisualRadius = Mathf.Max(maximumVisualRadius,
-                (healthBarTarget.HealthBarWorldPosition - origin).magnitude);
-        }
-    }
+            }
 
-    private bool AreOutsideCameras(Vector3 position, Vector3 restPosition, Camera mainCamera)
-    {
-        if (!hasVisualBounds) return false;
-        float size = 2f * (maximumVisualRadius + visibilityPadding);
-        Bounds currentBounds = new Bounds(position, Vector3.one * size);
-        Bounds restBounds = new Bounds(restPosition, Vector3.one * size);
-        int cameraCount = Camera.allCamerasCount;
-        if (cameraCount <= 0) return false;
-        if (cameraBuffer.Length < cameraCount) cameraBuffer = new Camera[cameraCount];
-        int count = Camera.GetAllCameras(cameraBuffer);
-        bool checkedCamera = false;
-        for (int i = 0; i < count; i++)
-        {
-            Camera camera = cameraBuffer[i];
-            if (camera == null || !camera.isActiveAndEnabled ||
-                (camera != mainCamera && (camera.cullingMask & visualLayerMask) == 0)) continue;
-            checkedCamera = true;
-            GeometryUtility.CalculateFrustumPlanes(camera, frustumPlanes);
-            if (GeometryUtility.TestPlanesAABB(frustumPlanes, currentBounds) ||
-                GeometryUtility.TestPlanesAABB(frustumPlanes, restBounds))
+            hasModelBounds = true;
+            Bounds bounds = renderer.bounds;
+            bounds.Expand(2f * visibilityPadding);
+            if (GeometryUtility.TestPlanesAABB(frustumPlanes, bounds))
+            {
                 return false;
+            }
         }
-        return checkedCamera;
+
+        return hasModelBounds;
     }
 
     private void OnDisable()

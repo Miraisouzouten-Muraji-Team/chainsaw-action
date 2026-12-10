@@ -179,6 +179,14 @@ public class SensorChainsawDigging : MonoBehaviour
         return Mathf.Clamp01(diggingParameter.movementContactDamageMultiplier);
     }
 
+    // 武器が現在のアクセル値で送る接触ダメージを、敵派生のHP判定に使う。
+    private int GetMovementContactDamage()
+    {
+        return chainsawAttack != null
+            ? chainsawAttack.CalculateMovementContactDamage(diggingAttackData, GetMovementContactDamageMultiplier())
+            : 0;
+    }
+
     // 継続中の弱攻撃は専用Receiver、通常食い込みは既存の敵HPで有効性を確認する。
     private bool HasActiveEnemyTarget()
     {
@@ -995,8 +1003,10 @@ public class SensorChainsawDigging : MonoBehaviour
         else
         {
             // 構え始めは直接接触も許可し、移動食い込み開始後は期限内だけ敵を候補にする。
+            bool movementWindowOpen = IsMovementEnemyDiggingWindowOpen;
             bool allowEnemy = double.IsNegativeInfinity(movementEnemyDiggingDeadline) ||
-                IsMovementEnemyDiggingWindowOpen;
+                movementWindowOpen;
+            int movementContactDamage = movementWindowOpen ? GetMovementContactDamage() : 0;
             foundContact = detector.TryGetContact(
                 contact.Collider,
                 out next,
@@ -1006,11 +1016,12 @@ public class SensorChainsawDigging : MonoBehaviour
                 deltaTime,
                 contact.Normal,
                 allowEnemyDigging: allowEnemy, heldTerrainTip: GetHeldTerrainTip(),
-                terrainTipInset: diggingParameter.wallAndCeilingTipInset);
+                terrainTipInset: diggingParameter.wallAndCeilingTipInset,
+                movementContactDamage: movementContactDamage);
 
             // 現在接触中の敵を最優先し、途切れていれば地形より予約済みの敵を先に見る。
             if ((!foundContact || next.Surface != ChainsawSurface.Enemy) &&
-                TryGetBufferedMovementEnemy(out SensorChainsawContact bufferedEnemy))
+                TryGetBufferedMovementEnemy(movementContactDamage, out SensorChainsawContact bufferedEnemy))
             {
                 next = bufferedEnemy;
                 foundContact = true;
@@ -1830,7 +1841,7 @@ public class SensorChainsawDigging : MonoBehaviour
         touchingEnemies.RemoveWhere(enemy => enemy == null || !detectedEnemies.Contains(enemy));
     }
 
-    // この物理ステップで検出した敵のうち、最も近い接触をCollider基準の座標で保存する。
+    // この物理ステップで食い込める敵のうち、最も近い接触をCollider基準の座標で保存する。
     private void RememberMovementEnemyContact()
     {
         if (movementEnemyDiggingContacts.Count == 0) return;
@@ -1838,8 +1849,12 @@ public class SensorChainsawDigging : MonoBehaviour
         Vector3 origin = movementBody.position;
         SensorChainsawContact closest = default;
         float bestDistance = float.PositiveInfinity;
+        int movementContactDamage = GetMovementContactDamage();
         foreach (SensorChainsawContact candidate in movementEnemyDiggingContacts)
         {
+            if (!SensorChainsawContactDetector.CanSelectEnemyDiggingContact(candidate.Enemy, movementContactDamage))
+                continue;
+
             float distance = (candidate.Point - origin).sqrMagnitude;
             if (distance >= bestDistance) continue;
             bestDistance = distance;
@@ -1851,13 +1866,14 @@ public class SensorChainsawDigging : MonoBehaviour
         bufferedMovementEnemy.Point = closest.Collider.transform.InverseTransformPoint(closest.Point);
     }
 
-    // 期限内の接触点を現在の位置に戻し、今も接続できる場合だけ候補として返す。
-    private bool TryGetBufferedMovementEnemy(out SensorChainsawContact candidate)
+    // 予約した敵の残りHPと現在位置を再確認し、今も食い込める場合だけ候補として返す。
+    private bool TryGetBufferedMovementEnemy(int movementContactDamage, out SensorChainsawContact candidate)
     {
         candidate = default;
         if (!IsMovementEnemyDiggingWindowOpen ||
             bufferedMovementEnemy.Collider == null ||
-            !SensorChainsawContactDetector.CanReceiveEnemyHit(bufferedMovementEnemy.Enemy))
+            !SensorChainsawContactDetector.CanSelectEnemyDiggingContact(
+                bufferedMovementEnemy.Enemy, movementContactDamage))
         {
             bufferedMovementEnemy = default;
             return false;

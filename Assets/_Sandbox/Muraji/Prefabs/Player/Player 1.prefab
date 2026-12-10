@@ -508,7 +508,7 @@ GameObject:
   - component: {fileID: 4568879983805974941}
   - component: {fileID: 124241102311877619}
   - component: {fileID: 5857919901295231368}
-  m_Layer: 12
+  m_Layer: 0
   m_Name: PlayerDamageScreenEffect
   m_TagString: Untagged
   m_Icon: {fileID: 0}

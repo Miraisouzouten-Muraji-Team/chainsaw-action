@@ -478,6 +478,15 @@ public class ChainsawAttack : MonoBehaviour
         return true;
     }
 
+    // 接触攻撃の実際の送信値を求め、移動食い込みの敵派生判定にも同じ値を返す。
+    internal int CalculateMovementContactDamage(AttackData data, float multiplier)
+    {
+        if (data == null) return 0;
+
+        return Mathf.Max(0, Mathf.RoundToInt(
+            data.damage * Mathf.Max(0f, multiplier) * GetAttackDamageMultiplier(data)));
+    }
+
     // 成立済みの移動接触ダメージを送り、通常食い込みの接触だけに専用ノックバックを適用する。
     public bool HitMovementContact(
         Component enemy,
@@ -504,8 +513,7 @@ public class ChainsawAttack : MonoBehaviour
         // 敵側の既存APIは倍率を受け取らないため、送信するSOのランタイムコピーに反映。
         // 共有AttackDataは絶対に変更しない。
         // 接触などの固定倍率に、このAttackDataで許可したボーナスだけを一度加える。
-        int scaledDamage = Mathf.Max(0, Mathf.RoundToInt(
-            data.damage * Mathf.Max(0f, multiplier) * GetAttackDamageMultiplier(data)));
+        int scaledDamage = CalculateMovementContactDamage(data, multiplier);
         if (scaledDamage <= 0)
         {
             return false;

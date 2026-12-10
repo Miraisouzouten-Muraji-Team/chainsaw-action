@@ -1937,11 +1937,15 @@ PrefabInstance:
     - target: {fileID: 480292550696096733, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: managedReferences[2559746817728970823].chargeEffectOrigin
       value: 
-      objectReference: {fileID: 1325140396}
+      objectReference: {fileID: 808175675}
     - target: {fileID: 480292550696096733, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: managedReferences[2559746817728970823].chargeEffectPrefab
       value: 
       objectReference: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
+    - target: {fileID: 480292550696096733, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      propertyPath: managedReferences[2559746817728970823].collisionEffectPrefab
+      value: 
+      objectReference: {fileID: 7891545978497103647, guid: 2dc259b4466e17244b429253aca00430, type: 3}
     - target: {fileID: 1201732162666431136, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_Size.x
       value: 0.009556872
@@ -2073,6 +2077,14 @@ PrefabInstance:
     - target: {fileID: 8057573899729614334, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_Center.z
       value: 0.0384944
+      objectReference: {fileID: 0}
+    - target: {fileID: 8465155282787088537, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.9
+      objectReference: {fileID: 0}
+    - target: {fileID: 8465155282787088537, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0.8
       objectReference: {fileID: 0}
     - target: {fileID: 8649740849393938690, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_RenderingLayerMask
@@ -3180,6 +3192,11 @@ TrailRenderer:
   m_Autodestruct: 0
   m_Emitting: 1
   m_ApplyActiveColorSpace: 1
+--- !u!4 &808175675 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 8465155282787088537, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
+  m_PrefabInstance: {fileID: 415796881}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &866462393
 PrefabInstance:
   m_ObjectHideFlags: 0

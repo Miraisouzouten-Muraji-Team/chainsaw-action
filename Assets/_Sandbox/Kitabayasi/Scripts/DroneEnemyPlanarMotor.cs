@@ -91,8 +91,15 @@ public sealed class DroneEnemyPlanarMotor
     public bool TrySetPlanarVelocity(
         Vector2 targetVelocity)
     {
-        if (!TryResolveExistingPenetration())
+        return TrySetPlanarVelocity(targetVelocity, out _);
+    }
+
+    internal bool TrySetPlanarVelocity(Vector2 targetVelocity, out EnemyContactInfo blockingContact)
+    {
+        blockingContact = default;
+        if (!TryResolveExistingPenetration(out EnemyContactInfo penetration))
         {
+            blockingContact = penetration;
             ApplyPlanarVelocity(
                 Vector2.zero);
 
@@ -140,7 +147,8 @@ public sealed class DroneEnemyPlanarMotor
         float allowedDistance =
             GetAllowedMovementDistance(
                 movementDirection,
-                requestedDistance);
+                requestedDistance,
+                out blockingContact);
 
         bool canApplyFullMovement =
             allowedDistance >=
@@ -168,7 +176,7 @@ public sealed class DroneEnemyPlanarMotor
     /// </summary>
     public void StopPlanarMovement()
     {
-        TryResolveExistingPenetration();
+        TryResolveExistingPenetration(out _);
 
         ApplyPlanarVelocity(
             Vector2.zero);
@@ -176,51 +184,19 @@ public sealed class DroneEnemyPlanarMotor
 
     private float GetAllowedMovementDistance(
         Vector3 movementDirection,
-        float requestedDistance)
+        float requestedDistance,
+        out EnemyContactInfo blockingContact)
     {
+        blockingContact = default;
         if (requestedDistance <=
             DIRECTION_EPSILON)
         {
             return 0f;
         }
 
-        GetBoxQueryGeometry(
-            enemyRigidbody.position,
-            out Vector3 queryCenter,
-            out Vector3 halfExtents,
-            out Quaternion orientation);
-
-        float castDistance =
-            requestedDistance +
-            MOVEMENT_SKIN;
-
-        int hitCount =
-            Physics.BoxCastNonAlloc(
-                queryCenter,
-                halfExtents,
-                movementDirection,
-                boxCastHitBuffer,
-                orientation,
-                castDistance,
-                obstacleMask,
-                QueryTriggerInteraction.Ignore);
-
-        RaycastHit[] hitInfos =
-            hitCount < boxCastHitBuffer.Length
-                ? boxCastHitBuffer
-                : Physics.BoxCastAll(
-                    queryCenter,
-                    halfExtents,
-                    movementDirection,
-                    orientation,
-                    castDistance,
-                    obstacleMask,
-                    QueryTriggerInteraction.Ignore);
-
-        int resultCount =
-            hitCount < boxCastHitBuffer.Length
-                ? hitCount
-                : hitInfos.Length;
+        Quaternion orientation = enemyBoxCollider.transform.rotation;
+        RaycastHit[] hitInfos = CastBox(enemyRigidbody.position, movementDirection,
+            requestedDistance + MOVEMENT_SKIN, obstacleMask, out int resultCount);
 
         float allowedDistance =
             requestedDistance;
@@ -280,10 +256,75 @@ public sealed class DroneEnemyPlanarMotor
             {
                 allowedDistance =
                     candidateDistance;
+                blockingContact = new EnemyContactInfo(hitInfo.collider, hitInfo.point, hitInfo.normal,
+                    enemyRigidbody.linearVelocity, hasSurfacePoint: hitInfo.distance > DIRECTION_EPSILON);
             }
         }
 
         return allowedDistance;
+    }
+
+    internal bool TryGetImpactContact(
+        EnemyContactInfo contact, Vector2 approach, out EnemyContactInfo surfaceContact)
+    {
+        surfaceContact = contact;
+        if (!contact.IsValid || contact.HasSurfacePoint)
+        {
+            return contact.IsValid;
+        }
+
+        // Overlapや距離0のBoxCastには接触点がない。対象Colliderの表面へ実寸で再掃引する。
+        Collider target = contact.OtherCollider;
+        Vector3 start = enemyRigidbody.position;
+        Vector3 normal = contact.Normal.normalized;
+        Vector3 direction = normal == Vector3.zero ? (Vector3)approach.normalized : -normal;
+        float distance = enemyBoxCollider.bounds.extents.magnitude;
+        if (Physics.ComputePenetration(enemyBoxCollider, start, enemyBoxCollider.transform.rotation,
+                target, target.transform.position, target.transform.rotation,
+                out Vector3 separation, out float depth))
+        {
+            start += separation * depth;
+            direction = -separation;
+            distance = depth;
+        }
+
+        start -= direction * DEPENETRATION_SKIN;
+        RaycastHit[] hits = CastBox(start, direction, distance + DEPENETRATION_SKIN,
+            1 << target.gameObject.layer, out int hitCount);
+        RaycastHit closestHit = default;
+        float closestDistance = float.PositiveInfinity;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (hit.collider == target && hit.distance > 0f && hit.distance < closestDistance &&
+                Vector3.Dot(direction, hit.normal) < -BLOCKING_NORMAL_DOT_THRESHOLD)
+            {
+                closestHit = hit;
+                closestDistance = hit.distance;
+            }
+        }
+
+        surfaceContact = closestHit.collider != null
+            ? new EnemyContactInfo(target, closestHit.point, closestHit.normal, contact.RelativeVelocity)
+            : default;
+        return surfaceContact.IsValid;
+    }
+
+    private RaycastHit[] CastBox(
+        Vector3 bodyPosition, Vector3 direction, float distance, LayerMask mask, out int hitCount)
+    {
+        GetBoxQueryGeometry(bodyPosition, out Vector3 center, out Vector3 halfExtents, out Quaternion orientation);
+        hitCount = Physics.BoxCastNonAlloc(center, halfExtents, direction, boxCastHitBuffer, orientation,
+            distance, mask, QueryTriggerInteraction.Ignore);
+        if (hitCount < boxCastHitBuffer.Length)
+        {
+            return boxCastHitBuffer;
+        }
+
+        RaycastHit[] hits = Physics.BoxCastAll(center, halfExtents, direction, orientation,
+            distance, mask, QueryTriggerInteraction.Ignore);
+        hitCount = hits.Length;
+        return hits;
     }
 
     private bool WouldPenetrateAfterSmallPlanarMove(
@@ -315,8 +356,9 @@ public sealed class DroneEnemyPlanarMotor
     /// Droneのゲームプレイ平面を維持するためZ位置は変更しない。
     /// Z方向にしか分離できない重なりは、このMotorでは安全に解消できないためfalseを返す。
     /// </remarks>
-    private bool TryResolveExistingPenetration()
+    private bool TryResolveExistingPenetration(out EnemyContactInfo blockingContact)
     {
+        blockingContact = default;
         Vector3 originalBodyPosition =
             enemyRigidbody.position;
 
@@ -399,6 +441,8 @@ public sealed class DroneEnemyPlanarMotor
                 }
 
                 foundPenetration = true;
+                blockingContact = new EnemyContactInfo(obstacleCollider, default, separationDirection,
+                    enemyRigidbody.linearVelocity, hasSurfacePoint: false);
 
                 Vector2 planarSeparation =
                     new Vector2(
@@ -452,7 +496,7 @@ public sealed class DroneEnemyPlanarMotor
             }
         }
 
-        if (HasBlockingPenetration(resolvedBodyPosition))
+        if (HasBlockingPenetration(resolvedBodyPosition, out blockingContact))
         {
             return false;
         }
@@ -465,8 +509,9 @@ public sealed class DroneEnemyPlanarMotor
     }
 
     private bool HasBlockingPenetration(
-        Vector3 bodyPosition)
+        Vector3 bodyPosition, out EnemyContactInfo blockingContact)
     {
+        blockingContact = default;
         GetBoxQueryGeometry(
             bodyPosition,
             out Vector3 queryCenter,
@@ -501,9 +546,11 @@ public sealed class DroneEnemyPlanarMotor
                     obstacleCollider,
                     obstacleCollider.transform.position,
                     obstacleCollider.transform.rotation,
-                    out _,
+                    out Vector3 separationDirection,
                     out _))
             {
+                blockingContact = new EnemyContactInfo(obstacleCollider, default, separationDirection,
+                    enemyRigidbody.linearVelocity, hasSurfacePoint: false);
                 return true;
             }
         }

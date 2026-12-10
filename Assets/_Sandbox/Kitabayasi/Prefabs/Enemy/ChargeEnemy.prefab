@@ -298,7 +298,10 @@ MonoBehaviour:
         chargeDistance: 5
         chargeDecelerationDistance: 3
         hasChargeDistanceBeenInitialized: 1
-        collisionEffectPrefab: {fileID: 0}
+        wallCollisionEffectPrefab: {fileID: 5784220282558369351, guid: bbd6959b6cccf0c40a1e827ad23957b8, type: 3}
+        wallCollisionEffectLifetime: 2
+        playerCollisionEffectPrefab: {fileID: 5784220282558369351, guid: bbd6959b6cccf0c40a1e827ad23957b8, type: 3}
+        playerCollisionEffectLifetime: 2
         chargeEffectPrefab: {fileID: 8106280305622902860, guid: 67ff8ab859f153347afdadd9e3a7fe9f, type: 3}
         chargeEffectOrigin: {fileID: 8465155282787088537}
 --- !u!114 &4679851848841308727

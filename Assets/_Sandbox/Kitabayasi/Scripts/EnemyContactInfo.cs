@@ -15,23 +15,44 @@ public readonly struct EnemyContactInfo
     public Vector3 Normal { get; }
     public Vector3 SecondaryNormal { get; }
     public Vector3 RelativeVelocity { get; }
+    public bool HasSurfacePoint { get; }
     public Vector3 Impulse => Vector3.zero;
     public bool IsValid => OtherCollider != null;
     public int ContactCount => !IsValid || Normal.sqrMagnitude <= 0f ? 0 :
         SecondaryNormal.sqrMagnitude > 0f ? 2 : 1;
+
+    private readonly Vector3 secondaryPoint;
+    private readonly bool secondaryHasSurfacePoint;
 
     public EnemyContactInfo(
         Collider otherCollider,
         Vector3 point,
         Vector3 normal,
         Vector3 relativeVelocity,
-        Vector3 secondaryNormal = default)
+        bool hasSurfacePoint = true)
     {
         OtherCollider = otherCollider;
         Point = point;
         Normal = normal;
-        SecondaryNormal = secondaryNormal;
         RelativeVelocity = relativeVelocity;
+        HasSurfacePoint = hasSurfacePoint;
+        SecondaryNormal = default;
+        secondaryPoint = default;
+        secondaryHasSurfacePoint = false;
+    }
+
+    private EnemyContactInfo(EnemyContactInfo primary, EnemyContactInfo secondary)
+        : this(primary.OtherCollider, primary.Point, primary.Normal, primary.RelativeVelocity,
+            primary.HasSurfacePoint)
+    {
+        SecondaryNormal = secondary.Normal;
+        secondaryPoint = secondary.Point;
+        secondaryHasSurfacePoint = secondary.HasSurfacePoint;
+    }
+
+    public EnemyContactInfo WithSecondaryContact(EnemyContactInfo secondary)
+    {
+        return new EnemyContactInfo(this, secondary);
     }
 
     /// <summary>
@@ -44,7 +65,7 @@ public readonly struct EnemyContactInfo
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
-        return index == 0 ? this :
-            new EnemyContactInfo(OtherCollider, Point, SecondaryNormal, RelativeVelocity);
+        return index == 0 ? this : new EnemyContactInfo(
+            OtherCollider, secondaryPoint, SecondaryNormal, RelativeVelocity, secondaryHasSurfacePoint);
     }
 }

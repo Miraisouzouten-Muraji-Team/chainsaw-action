@@ -105,7 +105,9 @@ public sealed class EnemyTriggerMovementMotor
             normal.Normalize();
         }
 
-        return new EnemyContactInfo(otherCollider, point, normal, enemyRigidbody.linearVelocity);
+        // OverlapのClosestPointはColliderの内部も返すため、確定した表面座標とは区別する。
+        return new EnemyContactInfo(otherCollider, point, normal, enemyRigidbody.linearVelocity,
+            hasSurfacePoint: false);
     }
 
     /// <summary>
@@ -405,7 +407,8 @@ public sealed class EnemyTriggerMovementMotor
                 if (hit.collider.gameObject.layer == stageLayer)
                 {
                     RecordContact(new EnemyContactInfo(
-                        hit.collider, hit.point, normal, predictedVelocity));
+                        hit.collider, hit.point, normal, predictedVelocity,
+                        hasSurfacePoint: hit.distance > 0f));
                     stageAllowedFraction = Mathf.Min(stageAllowedFraction, fraction);
                     if (normal.y > 0.35f)
                     {
@@ -586,7 +589,7 @@ public sealed class EnemyTriggerMovementMotor
                 bodyPosition = candidate;
                 RecordContact(new EnemyContactInfo(
                     obstacle, obstacle.ClosestPoint(bodyCollider.bounds.center),
-                    separation, enemyRigidbody.linearVelocity));
+                    separation, enemyRigidbody.linearVelocity, hasSurfacePoint: false));
                 found = true;
             }
 
@@ -872,9 +875,7 @@ public sealed class EnemyTriggerMovementMotor
         if (previous.Normal.sqrMagnitude > 0f && contact.Normal.sqrMagnitude > 0f &&
             Vector3.Dot(previous.Normal.normalized, contact.Normal.normalized) < 0.9f)
         {
-            currentContacts[contact.OtherCollider] =
-                new EnemyContactInfo(previous.OtherCollider, previous.Point, previous.Normal,
-                    previous.RelativeVelocity, contact.Normal);
+            currentContacts[contact.OtherCollider] = previous.WithSecondaryContact(contact);
         }
     }
 

@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-// 残りHPが指定割合を下回っている間、HPに応じた濃さで赤い縁を表示する。
+// 自動回復中を除き、残りHPに応じた濃さで赤い縁を表示する。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(Volume))]
 public sealed class PlayerDamageScreenEffect : MonoBehaviour
@@ -77,25 +77,39 @@ public sealed class PlayerDamageScreenEffect : MonoBehaviour
         RefreshAppearance();
     }
 
-    // 有効化された時点のHPで、赤い縁の表示を決める。
+    // 有効化された時点とHP変更直後の状態を画面に反映する。
     private void OnEnable()
     {
+        if (initialized && playerHealth != null)
+            playerHealth.HealthChanged += HandleHealthChanged;
         RefreshAppearance();
     }
 
-    // 被弾以外のHP変化や、回復・死亡・参照先の無効化も表示に反映する。
-    private void FixedUpdate()
+    // 回復開始と再被弾で、物理更新の順番を待たずに演出を切り替える。
+    private void HandleHealthChanged(float currentHealth, float maxHealth)
     {
         RefreshAppearance();
     }
 
-    // 閾値未満の生存中は赤い縁を表示し、残りHPに合わせて色を更新する。
+    // 描画前にフェードの終了を確認し、回復の余韻と赤い縁が同じフレームに重ならないようにする。
+    private void LateUpdate()
+    {
+        RefreshAppearance();
+    }
+
+    // 自動回復が優先される間は赤い縁を消し、それ以外は既存の残りHP条件で更新する。
     private void RefreshAppearance()
     {
         if (!initialized || !isActiveAndEnabled || screenData == null ||
             damageVolume == null || !damageVolume.isActiveAndEnabled ||
             playerHealth == null || !playerHealth.isActiveAndEnabled ||
             playerHealth.MaxHealth <= 0f || playerHealth.IsDead)
+        {
+            ResetEffect();
+            return;
+        }
+
+        if (PlayerHealth.HasAutoRecoveryScreenPriority())
         {
             ResetEffect();
             return;
@@ -134,6 +148,8 @@ public sealed class PlayerDamageScreenEffect : MonoBehaviour
     // 無効化後に赤い縁取りを残さない。Profileの参照は維持する。
     private void OnDisable()
     {
+        if (playerHealth != null)
+            playerHealth.HealthChanged -= HandleHealthChanged;
         ResetEffect();
     }
 }

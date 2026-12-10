@@ -45,6 +45,7 @@ public class PlayerAnimator : MonoBehaviour
         else fallPeakHeight = Mathf.Max(fallPeakHeight, height);
         fallAirborne = !grounded;
 
+        if (attackActive && attackHitBox != null) attackHitBox.EvaluateWeakTrace();
         SynchronizeAnimatorWeakAttackExit();
         if (IsDiggingSwingPlaying && diggingController != null && Time.frameCount != diggingStartFrame)
             diggingController.TryHoldDiggingFromPlayback();
@@ -236,16 +237,33 @@ public class PlayerAnimator : MonoBehaviour
     private SensorPlayerController weakAttackController;
 
     // 弱攻撃が最初に命中した姿勢を維持し、プレイヤーの移動も止める。
-    public bool HoldWeakAttackPose()
+    public bool HoldWeakAttackPose() => HoldWeakAttackPose(-1f, false);
+
+    private float weakResumeTime = -1f;
+
+    // 命中時刻へ一度だけ補正して停止し、既に評価済みのイベント区間を記録する。
+    internal bool HoldWeakAttackPose(float hitTime, bool correctPose)
     {
         if (IsWeakAttackHeld || !attackActive || animator == null ||
-            !animator.isActiveAndEnabled || !TryGetAttackProgress(out _)) return false;
+            !animator.isActiveAndEnabled || !TryGetAttackProgress(out float progress)) return false;
         weakAttackPreviousSpeed = animator.speed;
         weakAttackPreviousRootMotion = animator.applyRootMotion;
         IsWeakAttackHeld = true;
         SetWeakAttackExit(false, false);
         animator.speed = 0f;
         animator.applyRootMotion = false;
+        weakResumeTime = correctPose && hitTime >= 0f ? Mathf.Max(progress, hitTime) : -1f;
+        if (correctPose && hitTime >= 0f)
+        {
+            bool events = animator.fireEvents;
+            animator.fireEvents = false;
+            try
+            {
+                animator.Play(activeHash, 0, Mathf.Clamp01(hitTime));
+                animator.Update(0f);
+            }
+            finally { animator.fireEvents = events; }
+        }
         if (weakAttackController == null) weakAttackController = GetComponent<SensorPlayerController>();
         if (weakAttackController != null) weakAttackController.BeginWeakAttackHold();
         return true;
@@ -258,6 +276,19 @@ public class PlayerAnimator : MonoBehaviour
         IsWeakAttackHeld = false;
         if (animator != null)
         {
+            // 表示のため巻き戻した分だけ無通知で進め、元の進行位置からイベントを再開する。
+            if (weakResumeTime >= 0f && animator.isActiveAndEnabled && attackActive)
+            {
+                bool events = animator.fireEvents;
+                animator.fireEvents = false;
+                try
+                {
+                    animator.Play(activeHash, 0, weakResumeTime);
+                    animator.Update(0f);
+                }
+                finally { animator.fireEvents = events; }
+            }
+            weakResumeTime = -1f;
             animator.speed = weakAttackPreviousSpeed;
             animator.applyRootMotion = weakAttackPreviousRootMotion;
         }
@@ -985,6 +1016,7 @@ public class PlayerAnimator : MonoBehaviour
 
         activeHash = hash;
         attackActive = true;
+        attackHitBox.BeginWeakTrace(path, animator, data);
         UsesAnimatorWeakAttackExit = false;
         foreach (AnimatorControllerParameter parameter in animator.parameters)
         {
@@ -1094,7 +1126,7 @@ public class PlayerAnimator : MonoBehaviour
         if (!UsesAnimatorWeakAttackExit || animator == null || !animator.isActiveAndEnabled) return;
 
         int target = WEAK_ATTACK_EXIT_BLOCKED;
-        if (canExit && !IsWeakAttackHeld)
+        if (canExit && !IsWeakAttackHeld && (attackHitBox == null || !attackHitBox.HasPendingTraceWindow))
             target = canDig ? WEAK_ATTACK_EXIT_DIGGING : WEAK_ATTACK_EXIT_IDLE;
         animator.SetInteger(WEAK_ATTACK_EXIT_PARAMETER, target);
     }

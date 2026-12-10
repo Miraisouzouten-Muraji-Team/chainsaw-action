@@ -3,7 +3,7 @@ using UnityEngine;
 
 // 敵の通常更新後に、弱攻撃の進行と接触無視の残り時間を更新する。
 [DefaultExecutionOrder(10000)]
-public class ChainsawAttack : MonoBehaviour
+public partial class ChainsawAttack : MonoBehaviour
 {
     // ダメージが成立した弱攻撃を、そのプレイヤーを追従するカメラへ通知する。
     internal static event System.Action<SensorPlayerController> WeakAttackHit;
@@ -281,7 +281,7 @@ public class ChainsawAttack : MonoBehaviour
         }
         hitWindowOpen = true;
         hitBox.enabled = true;
-        ScanWeakAttackHitBox();
+        if (traceData == null) ScanWeakAttackHitBox();
     }
 
     // 振り抜きイベントでも、まだ命中していなければ同じ弱攻撃の判定を開く。
@@ -380,6 +380,7 @@ public class ChainsawAttack : MonoBehaviour
 
     public void EndAttack()
     {
+        ClearTrace();
         DisableHitBox();
         FinishWeakDigHold();
         ReleaseAllHeldEnemies();
@@ -599,19 +600,21 @@ public class ChainsawAttack : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        TryHitSlash(other);
+        if (traceData == null) TryHitSlash(other);
+        else RecordBladeContact(other);
     }
 
     private void OnTriggerStay(Collider other)
     {
-        TryHitSlash(other);
+        if (traceData == null) TryHitSlash(other);
+        else RecordBladeContact(other);
     }
 
     // 刃と追加判定のどちらで触れても、この攻撃で最初に成立した敵へ食い込みを開始する。
-    private void TryHitSlash(Collider other, Vector3? hitCenter = null)
+    private void TryHitSlash(Collider other, Vector3? hitCenter = null, float hitTime = -1f)
     {
-        if (!isActiveAndEnabled || !attackPrepared || !hitWindowOpen ||
-            weakAttackContactAccepted || weakDigHolding || hitBox == null || !hitBox.enabled ||
+        if (!isActiveAndEnabled || !attackPrepared || (hitTime < 0f && !hitWindowOpen) ||
+            weakAttackContactAccepted || weakDigHolding || hitBox == null || (hitTime < 0f && !hitBox.enabled) ||
             other == null || !ChainsawContactZone.AllowsAttack(other) ||
             (weakAttackController != null && weakAttackController.IsImpactFrameFrozen) ||
             Time.timeScale <= 0f)
@@ -624,10 +627,12 @@ public class ChainsawAttack : MonoBehaviour
 
         if (!SensorChainsawContactDetector.CanReceiveEnemyHit(receiver) ||
             weakAttackAnimator == null || weakAttackDigging == null ||
-            !weakAttackAnimator.HoldWeakAttackPose())
+            !weakAttackAnimator.HoldWeakAttackPose(hitTime, traceData != null && traceData.correctPose))
             return;
 
-        Vector3 point = other.ClosestPoint(hitCenter ?? hitBox.bounds.center);
+        Vector3 point = other is MeshCollider mesh && !mesh.convex
+            ? other.bounds.ClosestPoint(hitCenter ?? hitBox.bounds.center)
+            : other.ClosestPoint(hitCenter ?? hitBox.bounds.center);
         weakDigTarget = receiver;
         weakDigCollider = other;
         weakDigHolding = true;
@@ -736,10 +741,11 @@ public class ChainsawAttack : MonoBehaviour
     // 弱攻撃の接続、震え、一時的な接触無視を更新し、初回命中の追加判定を確認する。
     private void FixedUpdate()
     {
+        RecordTraceRoot();
         UpdateKnockbackCollisionPairs();
         TickWeakDigHold();
         UpdateHeldEnemies();
-        ScanWeakAttackHitBox();
+        if (traceData == null) ScanWeakAttackHitBox();
     }
 
     // 接続先の消失やアニメーション中断を監視する。ダメージ間隔は通常食い込み側で管理する。
@@ -881,6 +887,7 @@ public class ChainsawAttack : MonoBehaviour
     // アニメーション評価後に、振り抜き方向へモデルだけを一定幅で往復させる。
     private void LateUpdate()
     {
+        EvaluateWeakTrace();
         foreach (HeldEnemyState state in heldEnemies)
         {
             bool shaking = weakDigHolding && state.Target == weakDigTarget &&
@@ -1112,6 +1119,7 @@ public class ChainsawAttack : MonoBehaviour
     // 武器が無効になった場合は攻撃と震えを終了し、一時的な接触無視を解除する。
     private void OnDisable()
     {
+        rootHistory.Clear();
         RestoreAllKnockbackCollisions();
         EndDigging();
         EndAttack();

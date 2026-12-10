@@ -15,6 +15,7 @@ namespace Project.InGame.Boss
         private const string STATE_PATH_PREFIX = "Base Layer.";
         private const string NO_SHIELD_IDLE_STATE = "Idle_NoShield";
         private static readonly int ShieldThrowTime = Animator.StringToHash("ShieldThrowTime");
+        private static readonly int TurnStateHash = GetStateHash("Turn");
 
         [Header("制御方式")]
         [SerializeField]
@@ -24,6 +25,8 @@ namespace Project.InGame.Boss
         [SerializeField] private string idleState = "Idle";
         [SerializeField] private string moveForwardState = "MoveForward";
         [SerializeField] private string deadState = "Dead";
+        [Tooltip("振り向きクリップの回転量。正は右回り、負は左回りです。")]
+        [SerializeField] private float turnClipYaw = -220f;
 
         [Header("同期設定")]
         [SerializeField, Min(0.1f)]
@@ -34,6 +37,10 @@ namespace Project.InGame.Boss
 
         private Animator animator;
         private int landingStateHash;
+        private BossAnimationEventReceiver motionReceiver;
+        private bool turnActive;
+        private bool turnStarted;
+        private float turnYaw;
         private bool hasShieldThrowTimeParameter;
         private int activeStateHash;
         private int requestedTriggerHash;
@@ -52,6 +59,12 @@ namespace Project.InGame.Boss
             animator.isActiveAndEnabled &&
             animator.runtimeAnimatorController != null;
 
+        public bool CanPlayTurn => UsesAnimator && motionReceiver != null && motionReceiver.isActiveAndEnabled &&
+            Mathf.Abs(turnClipYaw) > 0.001f && animator.HasState(ANIMATION_LAYER, TurnStateHash);
+
+        public float AuthoredTurnDirection => Mathf.Sign(turnClipYaw);
+        public float TurnProgress => Mathf.Clamp01(turnYaw / turnClipYaw);
+
         /// <summary>
         /// BossControllerが保持するAnimatorを登録する。
         /// </summary>
@@ -61,7 +74,9 @@ namespace Project.InGame.Boss
 
             if (animator != null)
             {
-                animator.applyRootMotion = false;
+                motionReceiver = animator.GetComponent<BossAnimationEventReceiver>();
+                // The receiver consumes only the turn's root rotation.
+                animator.applyRootMotion = CanPlayTurn;
                 foreach (var parameter in animator.parameters)
                 {
                     if (parameter.type == AnimatorControllerParameterType.Float &&
@@ -128,14 +143,13 @@ namespace Project.InGame.Boss
             if (!UsesAnimator)
                 return false;
 
-            int stateHash = GetStateHash(backward ? "LandBackward" : "LandForward");
+            string stateName = backward ? "LandBackward" : "LandForward";
+            int stateHash = GetStateHash(stateName);
             if (!animator.HasState(ANIMATION_LAYER, stateHash))
                 return false;
 
-            ClearRequestedTrigger();
-            animator.speed = 1f;
             landingStateHash = stateHash;
-            animator.CrossFadeInFixedTime(stateHash, 0.06f, ANIMATION_LAYER, 0f);
+            RequestState(stateName, stateHash, restartIfCurrent: true);
             return true;
         }
 
@@ -146,6 +160,57 @@ namespace Project.InGame.Boss
 
             var state = animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
             return state.fullPathHash == landingStateHash && state.normalizedTime >= 1f;
+        }
+
+        public bool TryPlayTurn()
+        {
+            if (!CanPlayTurn)
+                return false;
+
+            turnYaw = 0f;
+            turnActive = true;
+            turnStarted = false;
+            RequestState("Turn", TurnStateHash, restartIfCurrent: true);
+            return true;
+        }
+
+        public bool IsTurnFinished()
+        {
+            if (!CanPlayTurn)
+                return true;
+
+            if (!turnStarted || animator.IsInTransition(ANIMATION_LAYER))
+                return false;
+
+            var state = animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            return state.fullPathHash == TurnStateHash && state.normalizedTime >= 1f;
+        }
+
+        public void EndTurn()
+        {
+            turnActive = false;
+            ClearRequestedTrigger();
+        }
+
+        internal void ReceiveRootMotion(Animator source)
+        {
+            if (!turnActive || source != animator)
+                return;
+
+            var state = source.IsInTransition(ANIMATION_LAYER)
+                ? source.GetNextAnimatorStateInfo(ANIMATION_LAYER)
+                : source.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            if (state.fullPathHash != TurnStateHash)
+                return;
+            if (!turnStarted)
+            {
+                if (state.normalizedTime >= 1f)
+                    return;
+                turnStarted = true;
+            }
+
+            Vector3 forward = source.deltaRotation * Vector3.forward;
+            turnYaw += Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
         }
 
         /// <summary>
@@ -383,10 +448,16 @@ namespace Project.InGame.Boss
                 : idleState;
         }
 
-        private void RequestState(string stateName, int stateHash)
+        private void RequestState(string stateName, int stateHash, bool restartIfCurrent = false)
         {
             ClearRequestedTrigger();
             animator.speed = 1f;
+
+            if (restartIfCurrent && animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER).fullPathHash == stateHash)
+            {
+                animator.Play(stateHash, ANIMATION_LAYER, 0f);
+                return;
+            }
 
             string shortName = stateName.StartsWith(STATE_PATH_PREFIX, StringComparison.Ordinal)
                 ? stateName.Substring(STATE_PATH_PREFIX.Length)
@@ -403,12 +474,15 @@ namespace Project.InGame.Boss
                 AnimatorStateInfo destination = transitioning
                     ? animator.GetNextAnimatorStateInfo(ANIMATION_LAYER)
                     : animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
-                if (destination.fullPathHash != stateHash)
+                if (destination.fullPathHash == stateHash)
                 {
-                    animator.SetTrigger(triggerHash);
-                    requestedTriggerHash = triggerHash;
+                    if (restartIfCurrent)
+                        animator.Play(stateHash, ANIMATION_LAYER, 0f);
+                    return;
                 }
 
+                animator.SetTrigger(triggerHash);
+                requestedTriggerHash = triggerHash;
                 return;
             }
 

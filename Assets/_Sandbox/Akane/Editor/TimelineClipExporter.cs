@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Project.InGame.Boss;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEditor.Timeline;
@@ -66,7 +65,7 @@ namespace Project.EditorTools
                 targetOverride = null;
             }
             timeline = (TimelineAsset)EditorGUILayout.ObjectField("Timeline", timeline, typeof(TimelineAsset), false);
-            var asset = timeline != null ? timeline : director?.playableAsset as TimelineAsset;
+            var asset = timeline != null ? timeline : director != null ? director.playableAsset as TimelineAsset : null;
             if (asset == null)
             {
                 EditorGUILayout.HelpBox("Timeline で作業中の Director、または Project の .playable を指定してください。", MessageType.Info);
@@ -87,7 +86,7 @@ namespace Project.EditorTools
             using (new EditorGUI.DisabledScope(true))
                 EditorGUILayout.ObjectField("Timeline Binding", boundActor, typeof(GameObject), true);
             targetOverride = (GameObject)EditorGUILayout.ObjectField("Target Override", targetOverride, typeof(GameObject), true);
-            var actor = targetOverride != null ? targetOverride : boundActor;
+            var actor = targetOverride != null ? ResolveActor(targetOverride) : boundActor;
 
             framesPerSecond = EditorGUILayout.IntPopup("Sample Rate", framesPerSecond,
                 new[] { "24 fps", "30 fps", "60 fps", "120 fps" }, new[] { 24, 30, 60, 120 });
@@ -98,7 +97,7 @@ namespace Project.EditorTools
                 loop = AnimationUtility.GetAnimationClipSettings(replaceClip).loopTime;
 
             if (actor == null)
-                EditorGUILayout.HelpBox("トラックのバインド先、または Target Override に Animator のあるオブジェクトを指定してください。", MessageType.Info);
+                EditorGUILayout.HelpBox("トラックをバインドするか、Target Override を指定してください。Prefab に Animator が複数ある場合は、対象の子オブジェクトを指定してください。", MessageType.Info);
             else
                 EditorGUILayout.LabelField($"書き出し範囲  0 ～ {asset.duration:0.###} 秒");
 
@@ -137,12 +136,18 @@ namespace Project.EditorTools
             }
         }
 
-        internal static GameObject ResolveActor(Object binding) => binding switch
+        internal static GameObject ResolveActor(Object binding)
         {
-            Animator animator => animator.gameObject,
-            GameObject actor => actor,
-            _ => null,
-        };
+            if (binding is Animator animator)
+                return animator.gameObject;
+            if (binding is not GameObject actor)
+                return null;
+            if (actor.TryGetComponent<Animator>(out _))
+                return actor;
+
+            var children = actor.GetComponentsInChildren<Animator>(true);
+            return children.Length == 1 ? children[0].gameObject : null;
+        }
 
         internal static AnimationTrack[] GetTracks(TimelineAsset asset) => asset.GetOutputTracks()
             .OfType<AnimationTrack>()
@@ -281,8 +286,7 @@ namespace Project.EditorTools
                 }
 
                 baked = humanoid
-                    ? BossHumanoidPoseClipGenerator.BuildClip(poses, times,
-                        BossHumanoidPoseClipGenerator.InterpolationMode.Linear, loopTime, fps)
+                    ? TimelineHumanoidCurveWriter.BuildClip(poses, times, loopTime, fps)
                     : new AnimationClip { frameRate = fps };
                 extras.Write(baked, times);
                 if (baked.empty || Mathf.Abs(baked.length - (float)duration) > 0.0001f)

@@ -29,6 +29,11 @@ namespace Project.InGame.Boss
 
         public void Tick(float deltaTime)
         {
+            if (context.Boss.TryGetFacingTurn(out _))
+            {
+                context.Boss.StateMachine.ChangeState(BossStateType.Turn);
+                return;
+            }
             context.Boss.FacePlayer(deltaTime);
 
             if (hasShield != context.Shield.IsActive)

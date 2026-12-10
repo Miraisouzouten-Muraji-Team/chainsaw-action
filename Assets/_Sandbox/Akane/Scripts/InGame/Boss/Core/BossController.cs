@@ -40,6 +40,7 @@ namespace Project.InGame.Boss
         [SerializeField] private float rightFacingAngle = 0f;
         [SerializeField] private float leftFacingAngle = -180f;
         [SerializeField, Min(0f)] private float rotationSpeed = 360f;
+        private const float FacingDeadZone = 0.12f;
 
         [Header("攻撃設定")]
         [SerializeField] private List<BossAttackDefinition> attackDefinitions = new();
@@ -81,6 +82,7 @@ namespace Project.InGame.Boss
         }
 
         private float lastPlayerDirection = 1f;
+        private float lastFacingDirection = 1f;
         private bool started;
         private EnemyPlayerReference playerReference;
         private Collider outerCollider;
@@ -140,6 +142,7 @@ namespace Project.InGame.Boss
             // 各行動状態を登録する。
             StateMachine.Register(new BossIdleState(context));
             StateMachine.Register(new BossMoveState(context));
+            StateMachine.Register(new BossTurnState(context));
             StateMachine.Register(new BossAttackState(context));
             StateMachine.Register(new BossDeadState(context));
 
@@ -355,16 +358,34 @@ namespace Project.InGame.Boss
             visualRoot.rotation = GetPlayerFacingRotation();
         }
 
+        internal bool TryGetFacingTurn(out Quaternion target)
+        {
+            target = FacingRotation;
+            if (visualRoot == null || player == null || animationController?.CanPlayTurn != true)
+                return false;
+
+            target = GetPlayerFacingRotation();
+            return Quaternion.Angle(FacingRotation, target) > 5f;
+        }
+
+        internal Quaternion FacingRotation => visualRoot != null ? visualRoot.rotation : transform.rotation;
+
+        internal void SetFacingRotation(Quaternion rotation)
+        {
+            if (visualRoot != null)
+                visualRoot.rotation = rotation;
+        }
+
         private Quaternion GetPlayerFacingRotation()
         {
             float distanceX = player.position.x - transform.position.x;
 
-            if (Mathf.Abs(distanceX) > 0.001f)
+            if (Mathf.Abs(distanceX) > FacingDeadZone)
             {
-                lastPlayerDirection = Mathf.Sign(distanceX);
+                lastFacingDirection = Mathf.Sign(distanceX);
             }
 
-            float targetAngle = lastPlayerDirection > 0f
+            float targetAngle = lastFacingDirection > 0f
                 ? rightFacingAngle
                 : leftFacingAngle;
             return Quaternion.Euler(0f, targetAngle, 0f);

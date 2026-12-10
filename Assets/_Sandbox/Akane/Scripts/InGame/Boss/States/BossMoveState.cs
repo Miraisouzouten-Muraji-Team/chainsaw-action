@@ -64,6 +64,14 @@ namespace Project.InGame.Boss
                 return;
             }
 
+            if (boss.TryGetFacingTurn(out _))
+            {
+                if (moved)
+                    StartLanding();
+                else
+                    boss.StateMachine.ChangeState(BossStateType.Turn);
+                return;
+            }
             boss.FacePlayer(deltaTime);
 
             float distance = boss.DistanceToPlayer;
@@ -123,9 +131,12 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            boss.StateMachine.ChangeState(boss.DistanceToPlayer <= attack.Range
-                ? BossStateType.Attack
-                : BossStateType.Idle);
+            if (boss.TryGetFacingTurn(out _))
+                boss.StateMachine.ChangeState(BossStateType.Turn);
+            else
+                boss.StateMachine.ChangeState(boss.DistanceToPlayer <= attack.Range
+                    ? BossStateType.Attack
+                    : BossStateType.Idle);
         }
 
         public void Exit()

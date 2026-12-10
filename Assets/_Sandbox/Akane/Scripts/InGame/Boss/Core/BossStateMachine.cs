@@ -13,7 +13,8 @@ namespace Project.InGame.Boss
         Idle,
         Move,
         Attack,
-        Dead
+        Dead,
+        Turn
     }
 
     /// <summary>

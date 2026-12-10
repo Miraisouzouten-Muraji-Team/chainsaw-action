@@ -161,7 +161,7 @@ namespace Project.EditorTools
         /// <summary>
         /// 指のMuscle名をAnimation Clipのプロパティ名へ変換する。
         /// </summary>
-        private static string GetMusclePropertyName(string muscleName)
+        internal static string GetMusclePropertyName(string muscleName)
         {
             string[] parts = muscleName.Split(' ');
 

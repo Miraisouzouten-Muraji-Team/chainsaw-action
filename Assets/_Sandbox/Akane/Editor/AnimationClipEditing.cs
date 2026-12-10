@@ -10,7 +10,7 @@ using Object = UnityEngine.Object;
 
 namespace Project.EditorTools
 {
-    internal static class AnimationPlannerClipEditing
+    internal static class AnimationClipEditing
     {
         internal static float SourceRate(AnimationClip clip) => Mathf.Max(clip.frameRate, 1f);
 

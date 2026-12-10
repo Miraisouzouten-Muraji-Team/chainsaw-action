@@ -334,12 +334,15 @@ public class SensorChainsawDigging : MonoBehaviour
         Transform tip = GetHeldTerrainTip();
         if (!isActiveAndEnabled || !IsRequested || Surface != ChainsawSurface.Ceiling ||
             detector == null || !detector.TryGetCeilingBodySupport(
-                moveSpeed, deltaTime, contact.Normal, out SensorChainsawContact support, tip))
+                moveSpeed, deltaTime, contact.Normal, out SensorChainsawContact support, tip, contact))
             return false;
-        // Controllerが今回確定した速度でも照会し、加速やボーナス直後の移動先と判定位置を揃える。
+        // Controllerが今回確定した速度でも照会し、刃先まで接続できた支持面だけを保存する。
+        if (!detector.TryGetCeilingFollowVelocity(support, moveSpeed, stickSpeed, deltaTime,
+                out velocity, tip, diggingParameter.wallAndCeilingTipInset, diggingParameter.ceilingTipContactTolerance))
+            return false;
+
         contact = support;
-        return detector.TryGetCeilingFollowVelocity(contact, moveSpeed, stickSpeed, deltaTime,
-            out velocity, tip, diggingParameter.wallAndCeilingTipInset);
+        return true;
     }
 
     // 床継続中だけ、今回の速度で支持高さを調べ直してControllerへ追従速度を渡す。
@@ -1017,7 +1020,8 @@ public class SensorChainsawDigging : MonoBehaviour
                 contact.Normal,
                 allowEnemyDigging: allowEnemy, heldTerrainTip: GetHeldTerrainTip(),
                 terrainTipInset: diggingParameter.wallAndCeilingTipInset,
-                movementContactDamage: movementContactDamage);
+                movementContactDamage: movementContactDamage,
+                previousCeiling: contact);
 
             // 現在接触中の敵を最優先し、途切れていれば地形より予約済みの敵を先に見る。
             if ((!foundContact || next.Surface != ChainsawSurface.Enemy) &&
@@ -1189,6 +1193,12 @@ public class SensorChainsawDigging : MonoBehaviour
                 }
                 // この後の共通代入で、開始時に決定した命中点を上書きしない。
                 next = contact;
+            }
+            else if (Surface == ChainsawSurface.Ceiling)
+            {
+                // 天井を見失って壁や床が見えた場合も、長押し中は通常の食い込み準備へ戻す。
+                HandleTerrainContactLost(facingDirection, heldDiggingReady);
+                return;
             }
             else
             {

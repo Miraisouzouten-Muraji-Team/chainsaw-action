@@ -78,6 +78,9 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float ceilingEvadeTime = 0.35f;
 
+    [Tooltip("天井食い込み中に刃先と天井面が離れても接触とみなす距離です。小さいほど天井端で早く離脱します。")]
+    [Min(0f)] public float ceilingTipContactTolerance = 0.05f;
+
     [Header("壁・天井の刃先")]
     [Tooltip("壁登りと天井移動の姿勢が固定されたときに、刃先を接触面の内側へ入れる深さです。シーンの距離単位で、0なら表面に合わせます。")]
     [Min(0f)] public float wallAndCeilingTipInset = 0.06f;

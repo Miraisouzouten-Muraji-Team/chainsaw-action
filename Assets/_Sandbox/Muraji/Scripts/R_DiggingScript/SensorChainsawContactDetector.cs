@@ -12,6 +12,7 @@ public struct SensorChainsawContact
     public Vector3 Normal;
     // 天井継続の本体BoxCastが求めた安全な中心位置。通常の床・壁・敵判定では使用しない。
     public bool HasCeilingBodyTarget;
+    public bool HasContinuousCeilingPath;
     public Vector3 CeilingBodyTarget;
     // 床継続中の本体BoxCastで求めた、次の横位置に対応する安全な中心位置。
     public bool HasFloorBodyTarget;
@@ -66,6 +67,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
     private readonly List<Collider> ceilingBodyColliders = new List<Collider>();
     private float ceilingBodyContactOffset;
     private const float CEILING_FOLLOW_SKIN = 0.005f;
+    private const float CEILING_SEAM_SAMPLE_SPACING = 0.05f;
+    private const float CEILING_SEAM_SIDE_PROBE = 0.008f;
     private const int CEILING_PATH_MAX_PASSES = 4;
 
     // 敵専用センサーの重なりと移動経路を調べ、接触攻撃と通常の敵食い込みの候補を集める。
@@ -486,7 +489,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         bool allowEnemyDigging = true,
         Transform heldTerrainTip = null,
         float terrainTipInset = 0f,
-        int movementContactDamage = 0)
+        int movementContactDamage = 0,
+        SensorChainsawContact previousCeiling = default)
     {
         contact = default;
 
@@ -511,7 +515,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
         if (currentSurface == ChainsawSurface.Ceiling)
         {
             if (TryGetCeilingBodySupport(ceilingMoveSpeed, ceilingDeltaTime,
-                ceilingPreviousNormal, out SensorChainsawContact support, heldTerrainTip))
+                ceilingPreviousNormal, out SensorChainsawContact support, heldTerrainTip, previousCeiling))
             {
                 Consider(support.Collider, support.Enemy, support.Surface,
                     support.Point, support.Normal, preferred, currentSurface,
@@ -629,7 +633,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
     // 次の横位置の本体幅を上向きにBoxCastし、頭が通れる高さを決める実際の天井を取得する。
     // 平面・斜面・凸の継ぎ目を同じ方法で調べ、Upperから一瞬外れても本体の支持を維持する。
     public bool TryGetCeilingBodySupport(float moveSpeed, float deltaTime,
-        Vector3 previousNormal, out SensorChainsawContact contact, Transform heldTip = null)
+        Vector3 previousNormal, out SensorChainsawContact contact, Transform heldTip = null,
+        SensorChainsawContact previousCeiling = default)
     {
         contact = default;
         if (!isActiveAndEnabled || !configured) return false;
@@ -653,9 +658,18 @@ public class SensorChainsawContactDetector : MonoBehaviour
         // 接線上の移動距離がtravelなので、横方向の先読みも最大travelに限定する。
         float horizontalRatio = previousNormal.sqrMagnitude > 0.01f
             ? Mathf.Abs(previousNormal.normalized.y) : 1f;
-        Vector3 origin = bounds.center + Vector3.right * (moveSpeed * Mathf.Max(0f, deltaTime) * horizontalRatio)
-            - Vector3.up * probeDistance;
+        float nextCenterX = bounds.center.x + moveSpeed * Mathf.Max(0f, deltaTime) * horizontalRatio;
+        if (heldTip != null && previousCeiling.Surface == ChainsawSurface.Ceiling &&
+            previousCeiling.HasCeilingBodyTarget && previousCeiling.Collider != null)
+        {
+            // 支持面の連続性を先に確認する。同じ軌跡を使って、本体が通れる高さを決める。
+            return TryFollowContinuousCeiling(previousCeiling, bounds, half, nextCenterX, probeDistance,
+                heldTip.position.x, out contact);
+        }
+
+        Vector3 origin = new Vector3(nextCenterX, bounds.center.y - probeDistance, bounds.center.z);
         float nearestDistance = float.PositiveInfinity;
+        RaycastHit nearestBodyHit = default;
         foreach (RaycastHit hit in Physics.BoxCastAll(origin, half, Vector3.up,
             Quaternion.identity, probeDistance * 2f,
             contactDetectorParameter.TerrainLayers, QueryTriggerInteraction.Ignore))
@@ -663,6 +677,12 @@ public class SensorChainsawContactDetector : MonoBehaviour
             if (hit.collider == null || IsOwner(hit.collider) || hit.distance <= POINT_TOLERANCE ||
                 hit.point.y < bounds.center.y || Mathf.Abs(hit.normal.z) > 0.5f)
                 continue;
+
+            // V字の頂点で形状同士が接する高さは、中心の支持面とは別に記録する。
+            if (hit.normal.y < -POINT_TOLERANCE &&
+                (nearestBodyHit.collider == null || hit.distance < nearestBodyHit.distance))
+                nearestBodyHit = hit;
+
             Vector3 normal = new Vector3(hit.normal.x, hit.normal.y, 0f).normalized;
             if (normal.y > -ResolvedSurfaceNormalThreshold) continue;
             // 次の本体中央が天井の外へ出ているなら、幅の端だけを支えに接続し続けない。
@@ -687,10 +707,92 @@ public class SensorChainsawContactDetector : MonoBehaviour
                     Mathf.Max(0.01f, ResolvedSurfaceNormalThreshold), bounds.center.z)
             };
         }
+
+        // 本体幅で先に当たる側と、中央にある支持面が別ColliderになるV字の継ぎ目を補う。
+        if (contact.Collider == null && heldTip != null && nearestBodyHit.collider != null)
+        {
+            float normalThreshold = Mathf.Clamp(ResolvedSurfaceNormalThreshold, 0.01f, 1f);
+            float rayBottom = bounds.min.y - Mathf.Max(0.01f, contactDetectorParameter.NormalRayBackoff);
+            float rayTop = bounds.max.y + probeDistance;
+            Vector3 centerOrigin = new Vector3(origin.x, rayBottom, bounds.center.z);
+            if (TryReadCeilingFace(centerOrigin, rayTop - rayBottom, normalThreshold,
+                    out RaycastHit face, out Vector3 normal) && face.point.y >= bounds.center.y)
+            {
+                contact = new SensorChainsawContact
+                {
+                    Collider = face.collider,
+                    Surface = ChainsawSurface.Ceiling,
+                    Point = face.point,
+                    Normal = normal,
+                    HasCeilingBodyTarget = true,
+                    CeilingBodyTarget = new Vector3(origin.x,
+                        origin.y + nearestBodyHit.distance - GetCeilingClearance(nearestBodyHit.collider) / normalThreshold,
+                        bounds.center.z)
+                };
+            }
+        }
+
         detectedSurface = contact.Surface;
         detectedCollider = contact.Collider;
         detectedNormal = contact.Normal;
         return contact.Collider != null;
+    }
+
+    // 接続中の実際の下面から、本体中央と刃先の行き先まで連続する天井を確認する。
+    private bool TryFollowContinuousCeiling(SensorChainsawContact previous, Bounds bounds, Vector3 half,
+        float nextCenterX, float probeDistance, float tipX, out SensorChainsawContact support)
+    {
+        support = default;
+        float threshold = Mathf.Clamp(ResolvedSurfaceNormalThreshold, 0.01f, 1f);
+        float maxSlope = Mathf.Sqrt(Mathf.Max(0f, 1f - threshold * threshold)) / threshold;
+        float depth = bounds.center.z;
+        Vector3 nextCenter = new Vector3(nextCenterX, 0f, depth);
+        float nextTipX = tipX + nextCenterX - bounds.center.x;
+        Vector3 nextTip = new Vector3(nextTipX, 0f, depth);
+
+        if (!TryTraceCeilingFace(previous, nextCenter, threshold, maxSlope, out RaycastHit centerFace) ||
+            centerFace.point.y > bounds.max.y + probeDistance ||
+            centerFace.point.y < bounds.min.y - probeDistance ||
+            !TryTraceCeilingFace(previous, nextTip, threshold, maxSlope, out _))
+            return false;
+
+        Vector3 normal = new Vector3(centerFace.normal.x, centerFace.normal.y, 0f).normalized;
+
+        // 先に確定した下面の高さを基準に、本体幅が先に当たる角や反対側の斜面を確認する。
+        // 現在の本体位置からではなく、次の下面より下から掃引するため下り斜面でも開始位置が重ならない。
+        float footprintDrop = maxSlope * half.x;
+        float clearance = GetCeilingClearance(centerFace.collider) / threshold;
+        float rayStartY = centerFace.point.y - half.y - footprintDrop - clearance - CEILING_FOLLOW_SKIN;
+        Vector3 origin = new Vector3(nextCenterX, rayStartY, depth);
+        float castDistance = footprintDrop + clearance + CEILING_FOLLOW_SKIN;
+        float targetY = centerFace.point.y - half.y - footprintDrop - clearance;
+        float nearestDistance = float.PositiveInfinity;
+        foreach (RaycastHit hit in Physics.BoxCastAll(origin, half, Vector3.up, Quaternion.identity,
+            castDistance, contactDetectorParameter.TerrainLayers, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider == null || IsOwner(hit.collider) || hit.distance <= POINT_TOLERANCE ||
+                hit.distance >= nearestDistance || hit.normal.y >= -POINT_TOLERANCE ||
+                Mathf.Abs(hit.normal.z) > 0.5f)
+                continue;
+
+            nearestDistance = hit.distance;
+            targetY = origin.y + hit.distance - GetCeilingClearance(hit.collider) / threshold;
+        }
+
+        support = new SensorChainsawContact
+        {
+            Collider = centerFace.collider,
+            Surface = ChainsawSurface.Ceiling,
+            Point = centerFace.point,
+            Normal = normal,
+            HasCeilingBodyTarget = true,
+            HasContinuousCeilingPath = true,
+            CeilingBodyTarget = new Vector3(nextCenterX, targetY, depth)
+        };
+        detectedSurface = support.Surface;
+        detectedCollider = support.Collider;
+        detectedNormal = support.Normal;
+        return true;
     }
 
     // 本体と天井の接触生成範囲に入らないよう、双方の接触余白と小さな安全距離を合計する。
@@ -737,7 +839,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
     // 天井に沿う移動速度を求め、経路上の角を避ける上下補正だけを加える。
     public bool TryGetCeilingFollowVelocity(SensorChainsawContact support, float moveSpeed,
         float stickSpeed, float deltaTime, out Vector3 velocity, Transform heldTip = null,
-        float tipInset = 0f)
+        float tipInset = 0f, float tipContactTolerance = 0.05f)
     {
         velocity = default;
         if (deltaTime <= 0f || support.Collider == null ||
@@ -759,11 +861,144 @@ public class SensorChainsawContactDetector : MonoBehaviour
         float correctionLimit = Mathf.Max(Mathf.Abs(moveSpeed), Mathf.Max(0f, stickSpeed));
         displacement.y = Mathf.Min(displacement.y, correctionLimit * deltaTime);
         ResolveCeilingPath(bounds, GetCeilingClearance(support.Collider), ref displacement);
+
+        // 下面を連続してたどれた場合、角回避後に刃先の見た目だけが離れても解除しない。
+        if (heldTip != null && !support.HasContinuousCeilingPath &&
+            !CanFollowCeilingTip(support, bounds, heldTip.position, displacement, tipInset, tipContactTolerance))
+            return false;
+
         velocity.x = displacement.x / deltaTime;
         // 角を避ける下向き補正まで制限すると、本体が角に残り続けるため再制限しない。
         velocity.y = displacement.y / deltaTime;
         // 一定の上向き押し付けを重ねない。角で接触反力が横移動を阻害することを防ぐ。
         return true;
+    }
+
+    // 刃先の近接を優先し、斜面では本体の安全補正で生まれる一時的な隙間を判定する。
+    private bool CanFollowCeilingTip(SensorChainsawContact support, Bounds bounds, Vector3 tip,
+        Vector3 displacement, float tipInset, float tolerance)
+    {
+        Vector3 nextTip = tip + displacement;
+        float normalThreshold = Mathf.Clamp(ResolvedSurfaceNormalThreshold, 0.01f, 1f);
+        float maxSlope = Mathf.Sqrt(Mathf.Max(0f, 1f - normalThreshold * normalThreshold)) / normalThreshold;
+        float clearance = Mathf.Max(0f, tolerance) + POINT_TOLERANCE;
+
+        // 平らな天井など、刃先が接したまま移動できる箇所では追加照会を省く。
+        if (Mathf.Abs(displacement.y) <= Mathf.Abs(displacement.x) * maxSlope + clearance &&
+            HasCeilingTipContact(nextTip, tipInset, tolerance))
+            return true;
+
+        // 次の本体中央から、移動前後の刃先まで下面をたどる。壁や段差をまたいで別の下面を拾わない。
+        Vector3 collisionTip = new Vector3(nextTip.x, nextTip.y, bounds.center.z);
+        if (!TryTraceCeilingFace(support, collisionTip, normalThreshold, maxSlope, out RaycastHit face))
+            return false;
+
+        // 初回の固定姿勢では、実際の下面と本体の移動先がつながっていれば追従へ引き継ぐ。
+        float gap = face.point.y - nextTip.y;
+        float insetY = GetTerrainTipInsetAlongAxis(face.normal, Vector3.down, tipInset);
+        float horizontalReach = bounds.extents.x + Mathf.Abs(nextTip.x - support.Point.x);
+        return gap >= -insetY - clearance && gap <= clearance + maxSlope * horizontalReach;
+    }
+
+    // 実際に当たった下面を順番につなぎ、面が途切れたり高さが急に飛んだら打ち切る。
+    private bool TryTraceCeilingFace(SensorChainsawContact support, Vector3 target,
+        float normalThreshold, float maxSlope, out RaycastHit face)
+    {
+        face = default;
+        Vector3 previousPoint = support.Point;
+        Vector3 previousNormal = support.Normal;
+        float span = target.x - previousPoint.x;
+        float seamSkin = CEILING_FOLLOW_SKIN + POINT_TOLERANCE;
+        int sampleCount = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(span) / CEILING_SEAM_SAMPLE_SPACING));
+        for (int sample = 1; sample <= sampleCount; sample++)
+        {
+            float x = support.Point.x + span * (sample / (float)sampleCount);
+            float dx = x - previousPoint.x;
+            float heightRange = Mathf.Abs(dx) * maxSlope + seamSkin;
+            Vector3 origin = new Vector3(x, previousPoint.y - heightRange, target.z);
+            if (!TryReadCeilingFace(origin, heightRange * 2f, normalThreshold, out face, out Vector3 normal) ||
+                !AreCeilingFacesConnected(previousPoint, previousNormal, face.point, normal))
+                return false;
+
+            previousPoint = face.point;
+            previousNormal = normal;
+        }
+
+        return true;
+    }
+
+    // 継ぎ目の真下のRayだけで下面が取れない場合は、ごく近い両側の下面がつながっていることを確認する。
+    private bool TryReadCeilingFace(Vector3 origin, float distance, float normalThreshold,
+        out RaycastHit face, out Vector3 normal)
+    {
+        if (RaycastCeilingFace(origin, distance, normalThreshold, out face, out normal))
+            return true;
+
+        Vector3 sideOffset = Vector3.right * CEILING_SEAM_SIDE_PROBE;
+        float sideHeight = CEILING_SEAM_SIDE_PROBE / normalThreshold;
+        Vector3 sideOrigin = origin - Vector3.up * sideHeight;
+        float sideDistance = distance + sideHeight * 2f;
+        if (!RaycastCeilingFace(sideOrigin - sideOffset, sideDistance, normalThreshold,
+                out RaycastHit left, out Vector3 leftNormal) ||
+            !RaycastCeilingFace(sideOrigin + sideOffset, sideDistance, normalThreshold,
+                out RaycastHit right, out Vector3 rightNormal) ||
+            !AreCeilingFacesConnected(left.point, leftNormal, right.point, rightNormal))
+            return false;
+
+        // 実際のサンプル位置を保持し、次のサンプルでも正しい水平距離で比較する。
+        face = left.point.y <= right.point.y ? left : right;
+        normal = left.point.y <= right.point.y ? leftNormal : rightNormal;
+        return true;
+    }
+
+    // 上向きのRayで、地形レイヤーにある許容斜面の下面を読む。
+    private bool RaycastCeilingFace(Vector3 origin, float distance, float normalThreshold,
+        out RaycastHit face, out Vector3 normal)
+    {
+        normal = default;
+        if (!Physics.Raycast(origin, Vector3.up, out face, distance,
+                contactDetectorParameter.TerrainLayers, QueryTriggerInteraction.Ignore) ||
+            face.collider == null || IsOwner(face.collider) || Mathf.Abs(face.normal.z) > 0.5f)
+            return false;
+
+        normal = new Vector3(face.normal.x, face.normal.y, 0f).normalized;
+        return normal.y <= -normalThreshold;
+    }
+
+    // 高さの差が両面の傾きの範囲に収まる場合だけ、下面が連続しているとみなす。
+    private static bool AreCeilingFacesConnected(Vector3 firstPoint, Vector3 firstNormal,
+        Vector3 secondPoint, Vector3 secondNormal)
+    {
+        float dx = secondPoint.x - firstPoint.x;
+        float rise = secondPoint.y - firstPoint.y;
+        float firstRise = -firstNormal.x / firstNormal.y * dx;
+        float secondRise = -secondNormal.x / secondNormal.y * dx;
+        float seamSkin = CEILING_FOLLOW_SKIN + POINT_TOLERANCE;
+        return rise >= Mathf.Min(firstRise, secondRise) - seamSkin &&
+            rise <= Mathf.Max(firstRise, secondRise) + seamSkin;
+    }
+
+    // 刃先のすぐ上に、壁ではなく天井の下面が残っているかを確認する。
+    private bool HasCeilingTipContact(Vector3 tipPosition, float tipInset, float tolerance)
+    {
+        float threshold = Mathf.Clamp(ResolvedSurfaceNormalThreshold, 0.01f, 1f);
+        float clearance = Mathf.Max(0f, tolerance) + POINT_TOLERANCE;
+        // 許容斜面で縦方向に換算した刺し込み量だけ、Rayの始点を刃先より下に戻す。
+        float startOffset = Mathf.Max(0f, tipInset) / threshold + clearance;
+        Vector3 origin = tipPosition - Vector3.up * startOffset;
+        if (!Physics.Raycast(origin, Vector3.up, out RaycastHit hit, startOffset + clearance,
+                contactDetectorParameter.TerrainLayers, QueryTriggerInteraction.Ignore) ||
+            hit.collider == null || IsOwner(hit.collider) || Mathf.Abs(hit.normal.z) > 0.5f)
+            return false;
+
+        Vector3 normal = new Vector3(hit.normal.x, hit.normal.y, 0f).normalized;
+        if (normal.y > -threshold)
+            return false;
+
+        // 同じColliderの遠い面や、最大刺し込み位置より下の別の面を刃先接触として扱わない。
+        float gap = hit.point.y - tipPosition.y;
+        float insetY = GetTerrainTipInsetAlongAxis(normal, Vector3.down, tipInset);
+        return gap >= -insetY - clearance && gap <= clearance;
     }
 
     // 壁登りの上昇量を保ち、先端が当たる横位置を本体の安全範囲内で求める。

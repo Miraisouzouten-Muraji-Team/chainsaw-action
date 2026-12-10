@@ -25,11 +25,11 @@ Transform:
   m_GameObject: {fileID: 1811058068615186562}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: -0.573, z: 0}
+  m_LocalPosition: {x: 0, y: -0.274, z: 0.945}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
-  m_Father: {fileID: 8123442260714371042}
+  m_Father: {fileID: 8268815077929578589}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2011188334837994653
 GameObject:
@@ -487,6 +487,7 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 6172888250213381541}
+  - {fileID: 7098523344317699445}
   m_Father: {fileID: 8123442260714371042}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &5038815289229187080
@@ -569,7 +570,6 @@ Transform:
   - {fileID: 9058306288110801847}
   - {fileID: 6537021008075066547}
   - {fileID: 6745841539385718071}
-  - {fileID: 7098523344317699445}
   - {fileID: 5537051939644284917}
   - {fileID: 3529243795202867336}
   - {fileID: 1490638485844297486}
@@ -621,7 +621,7 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 1.7, y: 1.2, z: 1.8}
+  m_Size: {x: 1.92, y: 1.2, z: 1.8}
   m_Center: {x: 0, y: 0, z: 0}
 --- !u!114 &7291355265363221450
 MonoBehaviour:
@@ -677,7 +677,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDamageFlash
   targetRenderers:
-  - {fileID: 0}
+  - {fileID: 4204379518700420411}
   whiteFlashMaterial: {fileID: 2100000, guid: 36abff19a458c8e4d996ddfb5292e557, type: 2}
   blackFlashMaterial: {fileID: 2100000, guid: 6af0a454ecd73a6478577c1d9d5b46d2, type: 2}
 --- !u!114 &7656336171417738011
@@ -726,7 +726,7 @@ MonoBehaviour:
     - rid: 3765262294644686929
       type: {class: StandardEnemyAlertStrategy, ns: , asm: Assembly-CSharp}
       data:
-        targetRenderer: {fileID: 0}
+        targetRenderer: {fileID: 4204379518700420411}
         materialIndex: 0
     - rid: 3765262294644686930
       type: {class: NewDroneEnemyAttackStrategy, ns: , asm: Assembly-CSharp}
@@ -764,7 +764,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 0}
+  targetMeshFilter: {fileID: 2142591561785936369}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   pieceScaleMultiplier: 1.2
   densityScale: 1
@@ -899,7 +899,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyHealthBarTarget
   healthBarAnchor: {fileID: 0}
-  defaultPositionOffset: {x: 0, y: 1, z: 0}
+  defaultPositionOffset: {x: 0, y: 0.75, z: 0}
 --- !u!114 &4504115460102594204
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -926,7 +926,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 0}
+  targetMeshFilter: {fileID: 2142591561785936369}
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
@@ -1092,6 +1092,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: drone2 1
       objectReference: {fileID: 0}
+    - target: {fileID: 919132149155446097, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
+      propertyPath: m_Layer
+      value: 6
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -1125,3 +1129,13 @@ MonoBehaviour:
   visualRoot: {fileID: 8268815077929578589}
   cameraTransform: {fileID: 0}
   cameraFacingOffsetAngle: 25
+--- !u!33 &2142591561785936369 stripped
+MeshFilter:
+  m_CorrespondingSourceObject: {fileID: -5754084199372789682, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
+  m_PrefabInstance: {fileID: 5917791852359832142}
+  m_PrefabAsset: {fileID: 0}
+--- !u!23 &4204379518700420411 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: -7511558181221131132, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
+  m_PrefabInstance: {fileID: 5917791852359832142}
+  m_PrefabAsset: {fileID: 0}

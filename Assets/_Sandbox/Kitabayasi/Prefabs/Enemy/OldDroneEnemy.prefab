@@ -225,7 +225,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDamageFlash
   targetRenderers:
-  - {fileID: 0}
+  - {fileID: 8184056885022394351}
   whiteFlashMaterial: {fileID: 2100000, guid: 36abff19a458c8e4d996ddfb5292e557, type: 2}
   blackFlashMaterial: {fileID: 2100000, guid: 6af0a454ecd73a6478577c1d9d5b46d2, type: 2}
 --- !u!114 &2910823792327834281
@@ -287,7 +287,7 @@ MonoBehaviour:
     - rid: 2559746894314340430
       type: {class: StandardEnemyAlertStrategy, ns: , asm: Assembly-CSharp}
       data:
-        targetRenderer: {fileID: 0}
+        targetRenderer: {fileID: 8184056885022394351}
         materialIndex: 0
 --- !u!114 &5117349274879533641
 MonoBehaviour:
@@ -315,7 +315,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 0}
+  targetMeshFilter: {fileID: 6230566436940116773}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   pieceScaleMultiplier: 1.2
   densityScale: 1
@@ -429,7 +429,7 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 1.5, y: 1.5, z: 1.5}
+  m_Size: {x: 1.5, y: 1.92, z: 1.7}
   m_Center: {x: 0, y: 0, z: 0}
 --- !u!114 &7096396500395514263
 MonoBehaviour:
@@ -444,7 +444,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyHealthBarTarget
   healthBarAnchor: {fileID: 0}
-  defaultPositionOffset: {x: 0, y: 1, z: 0}
+  defaultPositionOffset: {x: 0, y: 0.8, z: 0}
 --- !u!114 &5154018025018334176
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -484,7 +484,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 0}
+  targetMeshFilter: {fileID: 6230566436940116773}
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
@@ -590,7 +590,7 @@ Transform:
   m_GameObject: {fileID: 7012529387022130645}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0.8}
+  m_LocalPosition: {x: 0, y: 0, z: 0.62}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -660,6 +660,11 @@ PrefabInstance:
       insertIndex: -1
       addedObject: {fileID: 7489572510784975130}
   m_SourcePrefab: {fileID: 100100000, guid: 609deb615444a5e4484fd770e74e00e5, type: 3}
+--- !u!33 &6230566436940116773 stripped
+MeshFilter:
+  m_CorrespondingSourceObject: {fileID: -5754084199372789682, guid: 609deb615444a5e4484fd770e74e00e5, type: 3}
+  m_PrefabInstance: {fileID: 7372966268518472555}
+  m_PrefabAsset: {fileID: 0}
 --- !u!4 &7050579540586167424 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 609deb615444a5e4484fd770e74e00e5, type: 3}
@@ -685,3 +690,8 @@ MonoBehaviour:
   visualRoot: {fileID: 2952497546087976549}
   cameraTransform: {fileID: 0}
   cameraFacingOffsetAngle: 25
+--- !u!23 &8184056885022394351 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: -7511558181221131132, guid: 609deb615444a5e4484fd770e74e00e5, type: 3}
+  m_PrefabInstance: {fileID: 7372966268518472555}
+  m_PrefabAsset: {fileID: 0}

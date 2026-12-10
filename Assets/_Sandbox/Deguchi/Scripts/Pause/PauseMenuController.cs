@@ -212,28 +212,6 @@ public class PauseMenuController : MonoBehaviour
         Select(settingsButton.gameObject);
     }
 
-    public void ShowPreviousSettingsTab()
-    {
-        if (State != PauseMenuState.Settings)
-            return;
-
-        if (optionsMenu == null)
-            return;
-
-        optionsMenu.ShowPreviousTab();
-    }
-
-    public void ShowNextSettingsTab()
-    {
-        if (State != PauseMenuState.Settings)
-            return;
-
-        if (optionsMenu == null)
-            return;
-
-        optionsMenu.ShowNextTab();
-    }
-
     // -------------------------
     // リトライ
     // -------------------------

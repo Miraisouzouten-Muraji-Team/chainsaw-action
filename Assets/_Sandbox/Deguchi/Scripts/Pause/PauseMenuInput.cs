@@ -60,7 +60,6 @@ public class PauseMenuInput : MonoBehaviour
         }
 
         HandleBackButton();
-        HandleShoulders();
         HandleNavigationMode();
         HandleStickCursor();
         HandleCrossButton();
@@ -111,38 +110,6 @@ public class PauseMenuInput : MonoBehaviour
         if (pad.buttonEast.wasPressedThisFrame)
         {
             pauseMenu.HandleBackButton();
-
-            EnterNavigationMode();
-        }
-    }
-
-    // -------------------------
-    // L1 / R1
-    // -------------------------
-
-    private void HandleShoulders()
-    {
-        if (pauseMenu.State !=
-            PauseMenuState.Settings)
-        {
-            return;
-        }
-
-        Gamepad pad = Gamepad.current;
-
-        if (pad == null)
-            return;
-
-        if (pad.leftShoulder.wasPressedThisFrame)
-        {
-            pauseMenu.ShowPreviousSettingsTab();
-
-            EnterNavigationMode();
-        }
-
-        if (pad.rightShoulder.wasPressedThisFrame)
-        {
-            pauseMenu.ShowNextSettingsTab();
 
             EnterNavigationMode();
         }

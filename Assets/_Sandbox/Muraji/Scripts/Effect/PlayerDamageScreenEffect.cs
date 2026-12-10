@@ -109,7 +109,7 @@ public sealed class PlayerDamageScreenEffect : MonoBehaviour
             return;
         }
 
-        if (PlayerHealth.HasAutoRecoveryScreenPriority())
+        if (PlayerAutoRecoveryScreenVolume.HasPriority(playerHealth))
         {
             ResetEffect();
             return;

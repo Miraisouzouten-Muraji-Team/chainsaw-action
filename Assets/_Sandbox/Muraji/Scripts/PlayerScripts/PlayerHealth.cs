@@ -54,31 +54,14 @@ public sealed class PlayerHealth : MonoBehaviour
     public bool IsAutoRecovering => initialized && isActiveAndEnabled && recoveryStarted &&
         !IsDead && currentHealth < maxHealth && healthData != null && healthData.RecoveryAmount > 0f;
 
-    // ゲーム画面に描画する回復演出の濃さを取得する。
-    internal static float GetAutoRecoveryScreenOpacity()
-    {
-        float opacity = 0f;
-        foreach (PlayerHealth player in activePlayers)
-        {
-            if (player != null && player.isActiveAndEnabled && !player.IsDead)
-                opacity = Mathf.Max(opacity, player.EvaluateRecoveryScreenOpacity());
-        }
+    // このプレイヤーに割り当てた専用Volumeに反映する濃さを返す。
+    internal float RecoveryScreenOpacity => isActiveAndEnabled && !IsDead
+        ? EvaluateRecoveryScreenOpacity()
+        : 0f;
 
-        return opacity;
-    }
-
-    // フェード開始から余韻が消えるまで、被ダメ演出より回復を優先する。
-    internal static bool HasAutoRecoveryScreenPriority()
-    {
-        foreach (PlayerHealth player in activePlayers)
-        {
-            if (player != null && player.isActiveAndEnabled && !player.IsDead &&
-                (player.recoveryScreenVisible || player.EvaluateRecoveryScreenOpacity() > 0f))
-                return true;
-        }
-
-        return false;
-    }
+    // フェード開始時と、回復終了後の余韻が残っている間も回復演出を優先する。
+    internal bool HasRecoveryScreenPriority => isActiveAndEnabled && !IsDead &&
+        (recoveryScreenVisible || RecoveryScreenOpacity > 0f);
 
     // ゲーム時間で濃さを補間する。ヒットストップ中は現在の濃さを保つ。
     private float EvaluateRecoveryScreenOpacity()

@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: PlayerAutoRecoveryScreen
-  m_Shader: {fileID: 4800000, guid: 0ec4397906f140d469ff30b31b64ed5c, type: 3}
+  m_Shader: {fileID: 4800000, guid: 78af10c9dddb466687dd2fa286925c29, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -19,18 +19,16 @@ Material:
   m_CustomRenderQueue: -1
   stringTagMap: {}
   disabledShaderPasses: []
-  m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
     - _GlowStrength: 0.52
-    - _ParticleSpeed: 0.34
     - _ParticleStrength: 0.85
-    - _RecoveryOpacity: 1
+    - _ParticleSpeed: 0.34
     m_Colors:
-    - _AquaColor: {r: 0.32, g: 0.94, b: 0.92, a: 1}
     - _MintColor: {r: 0.16, g: 0.82, b: 0.5, a: 1}
+    - _AquaColor: {r: 0.32, g: 0.94, b: 0.92, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

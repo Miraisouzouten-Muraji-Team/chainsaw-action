@@ -3,7 +3,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
-// プレイヤーが自動回復中のときだけ、ゲームカメラに発光と粒子を重ねる。
+// ゲームカメラのVolume Stackが回復演出を要求する場合に発光と粒子を重ねる。
 [DisallowMultipleRendererFeature("Player Auto Recovery Screen")]
 public sealed class PlayerAutoRecoveryScreenFeature : ScriptableRendererFeature
 {
@@ -22,21 +22,22 @@ public sealed class PlayerAutoRecoveryScreenFeature : ScriptableRendererFeature
         };
     }
 
-    // メインのゲームカメラが描画するフレームで、回復中だけパスを登録する。
+    // カメラ対象のVolumeをURPが合成した濃さで、回復パスを登録する。
     public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
     {
         var cameraData = renderingData.cameraData;
         if (!Application.isPlaying || recoveryPass == null || effectMaterial == null ||
             cameraData.cameraType != CameraType.Game || cameraData.renderType != CameraRenderType.Base ||
-            !cameraData.camera.CompareTag("MainCamera"))
+            !cameraData.postProcessEnabled || !cameraData.camera.CompareTag("MainCamera"))
             return;
 
-        float opacity = PlayerHealth.GetAutoRecoveryScreenOpacity();
-        if (opacity <= 0f)
+        VolumeStack stack = VolumeManager.instance.stack;
+        var recovery = stack?.GetComponent<PlayerAutoRecoveryScreenOverride>();
+        if (recovery == null || !recovery.active || recovery.intensity.value <= 0f)
             return;
 
         recoveryPass.Material = effectMaterial;
-        recoveryPass.Opacity = opacity;
+        recoveryPass.Opacity = recovery.intensity.value;
         renderer.EnqueuePass(recoveryPass);
     }
 

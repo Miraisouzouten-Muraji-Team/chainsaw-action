@@ -1697,6 +1697,7 @@ GameObject:
   - component: {fileID: 4607899587570905884}
   - component: {fileID: 6055099688444937867}
   - component: {fileID: 8245476836282483197}
+  - component: {fileID: 3037149293195315492}
   m_Layer: 5
   m_Name: HPBackground
   m_TagString: Untagged
@@ -1743,7 +1744,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
   m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 2100000, guid: 149a272b257c5454ba58d4773833e0b2, type: 2}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
@@ -1761,3 +1762,19 @@ MonoBehaviour:
   m_FillOrigin: 0
   m_UseSpriteMesh: 0
   m_PixelsPerUnitMultiplier: 1
+--- !u!114 &3037149293195315492
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 9223025992265059993}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0358a14922e88db49bd000528aded208, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HPbarBackgroundEffect
+  timerBar: {fileID: 7195805040710727234}
+  targetImage: {fileID: 0}
+  durationToFull: 1
+  durationToZero: 0.5

@@ -15956,8 +15956,8 @@
     "m_ShaderOutputName": "Tiling",
     "m_StageCapability": 3,
     "m_Value": {
-        "x": 18.0,
-        "y": 6.0
+        "x": 12.0,
+        "y": 4.0
     },
     "m_DefaultValue": {
         "x": 1.0,
@@ -19007,7 +19007,7 @@
     "m_ShaderOutputName": "B",
     "m_StageCapability": 3,
     "m_Value": {
-        "x": 16.0,
+        "x": 5.0,
         "y": 2.0,
         "z": 2.0,
         "w": 2.0

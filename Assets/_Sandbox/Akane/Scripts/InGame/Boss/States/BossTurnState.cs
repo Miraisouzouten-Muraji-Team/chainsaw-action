@@ -3,11 +3,12 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 振り向きモーションに合わせてモデルを回転させる。
+    /// 確定済みの方向へモデルを回転させる。
     /// </summary>
     public sealed class BossTurnState : IBossState
     {
         private const float TURN_TIMEOUT = 2f;
+        private const float ROTATION_TOLERANCE = 0.1f;
 
         private readonly BossContext context;
 
@@ -16,6 +17,8 @@ namespace Project.InGame.Boss
 
         private float turnAngle;
         private float elapsed;
+
+        private bool usesAnimation;
 
         public BossStateType Type => BossStateType.Turn;
 
@@ -30,10 +33,13 @@ namespace Project.InGame.Boss
 
             boss.PhysicsMotor?.StopHorizontal();
 
-            if (!boss.TryGetFacingTurn(out target) ||
-                context.Animation?.TryPlayTurn() != true)
+            if (!boss.Facing.IsTurning)
             {
-                Finish(false);
+                boss.ClearSelectedAttack();
+
+                boss.StateMachine.ChangeState(
+                    BossStateType.Idle);
+
                 return;
             }
 
@@ -41,11 +47,29 @@ namespace Project.InGame.Boss
 
             start = boss.FacingRotation;
 
-            turnAngle = Mathf.DeltaAngle(start.eulerAngles.y, target.eulerAngles.y);
+            target = boss.GetFacingRotation(
+                boss.Facing.TargetDirection);
 
-            if (Mathf.Abs(turnAngle) > 179.9f)
+            turnAngle = Mathf.DeltaAngle(
+                start.eulerAngles.y,
+                target.eulerAngles.y);
+
+            if (Quaternion.Angle(start, target)
+                <= ROTATION_TOLERANCE)
             {
-                turnAngle = 180f * context.Animation.AuthoredTurnDirection;
+                Finish();
+                return;
+            }
+
+            usesAnimation =
+                context.Animation?.TryPlayTurn() == true;
+
+            if (usesAnimation &&
+                Mathf.Abs(turnAngle) > 179.9f)
+            {
+                turnAngle =
+                    180f *
+                    context.Animation.AuthoredTurnDirection;
             }
         }
 
@@ -53,49 +77,74 @@ namespace Project.InGame.Boss
         {
             elapsed += deltaTime;
 
-            if (context.Animation == null ||
-                context.Animation.IsTurnFinished() ||
+            if (usesAnimation &&
+                context.Animation?.CanPlayTurn == true)
+            {
+                UpdateAnimationTurn();
+            }
+            else
+            {
+                UpdateProceduralTurn(deltaTime);
+            }
+        }
+
+        /// <summary>
+        /// Root Motionの回転進捗を使用する。
+        /// </summary>
+        private void UpdateAnimationTurn()
+        {
+            var boss = context.Boss;
+            var animation = context.Animation;
+
+            if (animation.IsTurnFinished() ||
                 elapsed >= TURN_TIMEOUT)
             {
-                Finish(true);
+                Finish();
                 return;
             }
 
-            context.Boss.SetFacingRotation(
-                Quaternion.AngleAxis(turnAngle * context.Animation.TurnProgress, Vector3.up) * start);
+            Quaternion rotation =
+                Quaternion.AngleAxis(
+                    turnAngle * animation.TurnProgress,
+                    Vector3.up) * start;
+
+            boss.SetFacingRotation(rotation);
         }
 
-        private void Finish(bool completedTurn)
+        /// <summary>
+        /// Turnモーションがない場合の代替回転。
+        /// </summary>
+        private void UpdateProceduralTurn(float deltaTime)
         {
             var boss = context.Boss;
 
-            if (completedTurn)
+            Quaternion rotation =
+                Quaternion.RotateTowards(
+                    boss.FacingRotation,
+                    target,
+                    boss.FacingRotationSpeed * deltaTime);
+
+            boss.SetFacingRotation(rotation);
+
+            if (Quaternion.Angle(rotation, target)
+                    <= ROTATION_TOLERANCE ||
+                elapsed >= TURN_TIMEOUT)
             {
-                boss.SetFacingRotation(target);
+                Finish();
             }
+        }
 
-            if (!boss.HasValidSelectedAttack())
-            {
-                boss.ClearSelectedAttack();
-
-                boss.StateMachine.ChangeState(BossStateType.Idle);
-
-                return;
-            }
-
-            float distance = boss.DistanceToPlayer;
-
-            // 振り向き前に抽選した目標距離を再利用する。
-            bool needsMove =
-                boss.NeedsAttackDistanceAdjustment(distance) ||
-                (completedTurn && boss.TryGetFacingTurn(out _));
-
-            boss.StateMachine.ChangeState(needsMove ? BossStateType.Move : BossStateType.Attack);
+        private void Finish()
+        {
+            // Playerの現在方向はここでは再判定しない。
+            context.Boss.CompleteFacingTurn();
         }
 
         public void Exit()
         {
             context.Animation?.EndTurn();
+
+            context.Boss.Facing.CancelTurn();
         }
     }
 }

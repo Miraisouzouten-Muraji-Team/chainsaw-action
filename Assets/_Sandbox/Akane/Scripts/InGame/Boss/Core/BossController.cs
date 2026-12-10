@@ -10,6 +10,8 @@ namespace Project.InGame.Boss
     [RequireComponent(typeof(BossHealth), typeof(BossShieldController))]
     public sealed class BossController : MonoBehaviour
     {
+        private const float FINAL_FACING_DEAD_ZONE = 0.001f;
+
         private readonly List<Collider> playerColliders = new();
 
         [Header("参照")]
@@ -22,12 +24,6 @@ namespace Project.InGame.Boss
         [SerializeField] private BossShieldMotionController shieldMotion;
         [SerializeField] private BossLaserController laserController;
 
-        public BossAttackHitboxController AttackHitboxes => attackHitboxes;
-        public BossAttackVisualController AttackVisuals => attackVisuals;
-        public BossPhysicsMotor PhysicsMotor => physicsMotor;
-        public BossShieldMotionController ShieldMotion => shieldMotion;
-        public BossLaserController LaserController => laserController;
-
         [Header("行動設定")]
         [SerializeField, Min(0f)] private float idleDuration = 2f;
         [SerializeField, Min(0f)] private float moveSpeed = 4f;
@@ -37,11 +33,11 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)] private float noShieldMoveSpeed = 6f;
 
         [Header("距離調整設定")]
-        [Tooltip("移動指示を出しても位置が変化しない場合の許容時間。")]
+        [Tooltip("移動できないと判定するまでの時間。")]
         [SerializeField, Min(0.1f)]
         private float blockedMoveTime = 0.5f;
 
-        [Tooltip("1回のMoveステートで距離調整を継続できる最大時間。")]
+        [Tooltip("距離調整を継続できる最大時間。")]
         [SerializeField, Min(0.1f)]
         private float maxDistanceAdjustmentTime = 12f;
 
@@ -50,7 +46,8 @@ namespace Project.InGame.Boss
         [SerializeField] private float leftFacingAngle = -180f;
         [SerializeField, Min(0f)] private float rotationSpeed = 360f;
 
-        private const float FACING_DEAD_ZONE = 0.12f;
+        [SerializeField]
+        private BossFacingController facing = new();
 
         [Header("攻撃設定")]
         [SerializeField]
@@ -60,8 +57,6 @@ namespace Project.InGame.Boss
         [SerializeField]
         private BossAnimationController animationController;
 
-        public BossAnimationController Animation => animationController;
-
         [SerializeField]
         private BossAttackTelegraph attackTelegraph;
 
@@ -70,16 +65,25 @@ namespace Project.InGame.Boss
         private float attackPower = 50f;
 
         private float lastPlayerDirection = 1f;
-        private float lastFacingDirection = 1f;
+        private float previousDistance = float.NaN;
+
         private bool started;
+
         private EnemyPlayerReference playerReference;
         private Collider outerCollider;
 
-        public float AttackPower => attackPower;
+        public BossAttackHitboxController AttackHitboxes => attackHitboxes;
+        public BossAttackVisualController AttackVisuals => attackVisuals;
+        public BossPhysicsMotor PhysicsMotor => physicsMotor;
+        public BossShieldMotionController ShieldMotion => shieldMotion;
+        public BossLaserController LaserController => laserController;
+        public BossAnimationController Animation => animationController;
 
         public BossAttackTelegraph Telegraph => attackTelegraph;
         public Transform Player => player;
         public Animator Animator => animator;
+
+        public float AttackPower => attackPower;
 
         public BossHealth Health { get; private set; }
         public BossShieldController Shield { get; private set; }
@@ -88,14 +92,28 @@ namespace Project.InGame.Boss
 
         public IBossAttackStrategy SelectedAttack { get; private set; }
 
-        /// <summary>
-        /// 現在選択されている攻撃の目標距離。
-        /// 攻撃抽選時に一度だけ決定する。
-        /// </summary>
         public float TargetAttackDistance { get; private set; }
+
+        public bool HasReachedTargetDistance { get; private set; }
+        public bool DistanceAdjustmentFinished { get; private set; }
 
         public IReadOnlyList<BossAttackDefinition> AttackDefinitions =>
             attackDefinitions;
+
+        public BossFacingController Facing => facing;
+
+        public int FacingDirection => facing.Direction;
+
+        public float FacingRotationSpeed =>
+            Mathf.Max(0f, rotationSpeed);
+
+        internal bool CanRotateFacing =>
+            visualRoot != null;
+
+        internal Quaternion FacingRotation =>
+            visualRoot != null
+                ? visualRoot.rotation
+                : transform.rotation;
 
         public float BlockedMoveTime =>
             Mathf.Max(0.1f, blockedMoveTime);
@@ -111,13 +129,9 @@ namespace Project.InGame.Boss
         public float DistanceToPlayer =>
             CalculateHorizontalSurfaceDistance();
 
-        // 攻撃判定などの実装時に購読するイベント。
         public event Action<BossAttackType> AttackWindowOpened;
         public event Action<BossAttackType> AttackWindowClosed;
 
-        /// <summary>
-        /// 現在の盾状態で攻撃ダメージを計算する。
-        /// </summary>
         public float CalculateAttackDamage(
             BossAttackDefinition definition)
         {
@@ -126,9 +140,6 @@ namespace Project.InGame.Boss
                 Shield != null && Shield.IsActive);
         }
 
-        /// <summary>
-        /// 攻撃開始時の盾状態からダメージを確定する。
-        /// </summary>
         public float CalculateAttackDamage(
             BossAttackDefinition definition,
             bool hasShield)
@@ -162,28 +173,18 @@ namespace Project.InGame.Boss
             playerReference = new EnemyPlayerReference();
             outerCollider = GetComponent<Collider>();
 
+            facing ??= new BossFacingController();
+
             Health = GetComponent<BossHealth>();
             Shield = GetComponent<BossShieldController>();
 
-            attackHitboxes ??=
-                GetComponent<BossAttackHitboxController>();
+            attackHitboxes ??= GetComponent<BossAttackHitboxController>();
+            attackVisuals ??= GetComponent<BossAttackVisualController>();
+            physicsMotor ??= GetComponent<BossPhysicsMotor>();
+            shieldMotion ??= GetComponent<BossShieldMotionController>();
+            laserController ??= GetComponent<BossLaserController>();
 
-            attackVisuals ??=
-                GetComponent<BossAttackVisualController>();
-
-            physicsMotor ??=
-                GetComponent<BossPhysicsMotor>();
-
-            shieldMotion ??=
-                GetComponent<BossShieldMotionController>();
-
-            laserController ??=
-                GetComponent<BossLaserController>();
-
-            // アニメーション制御の初期化。
-            animationController ??=
-                GetComponent<BossAnimationController>();
-
+            animationController ??= GetComponent<BossAnimationController>();
             animationController?.Initialize(animator);
 
             var context = new BossContext(this);
@@ -192,10 +193,10 @@ namespace Project.InGame.Boss
             AttackSelector = new BossAttackSelector(strategies);
             StateMachine = new BossStateMachine();
 
-            // 各行動状態を登録する。
             StateMachine.Register(new BossIdleState(context));
             StateMachine.Register(new BossMoveState(context));
             StateMachine.Register(new BossTurnState(context));
+            StateMachine.Register(new BossAttackReadyState(context));
             StateMachine.Register(new BossAttackState(context));
             StateMachine.Register(new BossDeadState(context));
 
@@ -212,12 +213,12 @@ namespace Project.InGame.Boss
             }
 
             started = true;
+
             BeginBoss();
         }
 
         private void OnEnable()
         {
-            // Start実行後に再有効化された場合のみ再開する。
             if (started)
             {
                 BeginBoss();
@@ -227,7 +228,9 @@ namespace Project.InGame.Boss
         private void OnDisable()
         {
             StateMachine?.Stop();
+
             attackTelegraph?.Hide();
+
             StopAllRuntimeActions();
             ClearSelectedAttack();
         }
@@ -247,9 +250,6 @@ namespace Project.InGame.Boss
             StateMachine?.Dispose();
         }
 
-        /// <summary>
-        /// 盾を使う攻撃中に盾が壊れた場合、攻撃を終了する。
-        /// </summary>
         private void HandleShieldBroken()
         {
             if (StateMachine == null ||
@@ -272,9 +272,6 @@ namespace Project.InGame.Boss
             StateMachine.ChangeState(BossStateType.Idle);
         }
 
-        /// <summary>
-        /// 参照を検証し、初期状態へ遷移する。
-        /// </summary>
         private void BeginBoss()
         {
             if (!TryResolvePlayer())
@@ -314,6 +311,8 @@ namespace Project.InGame.Boss
                 return;
             }
 
+            InitializeFacing();
+
             var initialState = Health.IsDead
                 ? BossStateType.Dead
                 : BossStateType.Idle;
@@ -321,9 +320,6 @@ namespace Project.InGame.Boss
             StateMachine.ChangeState(initialState);
         }
 
-        /// <summary>
-        /// Inspector参照がない場合は共通Player参照から再解決する。
-        /// </summary>
         private bool TryResolvePlayer()
         {
             if (player != null)
@@ -342,13 +338,19 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            Shield.Tick(Time.deltaTime);
-            StateMachine.Tick(Time.deltaTime);
+            float deltaTime = Time.deltaTime;
+
+            Shield.Tick(deltaTime);
+
+            UpdateFacing(deltaTime);
+
+            // Moveだけでなく着地中や振り向き中も
+            // 目標距離への到達を検出する。
+            UpdateDistanceArrival();
+
+            StateMachine.Tick(deltaTime);
         }
 
-        /// <summary>
-        /// 設定データから攻撃Strategyを生成する。
-        /// </summary>
         private List<IBossAttackStrategy> CreateAttackStrategies()
         {
             var strategies = new List<IBossAttackStrategy>();
@@ -370,7 +372,6 @@ namespace Project.InGame.Boss
                     continue;
                 }
 
-                // 同じ種類の攻撃が重複登録されないようにする。
                 if (!registeredTypes.Add(definition.Type))
                 {
                     Debug.LogWarning(
@@ -382,21 +383,11 @@ namespace Project.InGame.Boss
 
                 IBossAttackStrategy strategy = definition.Type switch
                 {
-                    BossAttackType.ShieldBash =>
-                        new ShieldBashAttack(definition),
-
-                    BossAttackType.ShieldThrow =>
-                        new ShieldThrowAttack(definition),
-
-                    BossAttackType.Thrust =>
-                        new ThrustAttack(definition),
-
-                    BossAttackType.VerticalSlash =>
-                        new VerticalSlashAttack(definition),
-
-                    BossAttackType.Laser =>
-                        new LaserAttack(definition),
-
+                    BossAttackType.ShieldBash => new ShieldBashAttack(definition),
+                    BossAttackType.ShieldThrow => new ShieldThrowAttack(definition),
+                    BossAttackType.Thrust => new ThrustAttack(definition),
+                    BossAttackType.VerticalSlash => new VerticalSlashAttack(definition),
+                    BossAttackType.Laser => new LaserAttack(definition),
                     _ => throw new ArgumentOutOfRangeException()
                 };
 
@@ -406,8 +397,10 @@ namespace Project.InGame.Boss
             return strategies;
         }
 
+        #region Attack Selection
+
         /// <summary>
-        /// 次に使用する攻撃と目標距離を抽選する。
+        /// 次の攻撃と目標距離を抽選する。
         /// </summary>
         public void SelectNextAttack()
         {
@@ -417,96 +410,279 @@ namespace Project.InGame.Boss
             TargetAttackDistance =
                 SelectedAttack?.Definition.DrawPreferredDistance()
                 ?? 0f;
+
+            ResetDistanceAdjustment();
+
+            // 抽選時点で目標距離に到達している場合も記録する。
+            UpdateDistanceArrival();
         }
 
-        /// <summary>
-        /// 選択中の攻撃と目標距離を解除する。
-        /// </summary>
         public void ClearSelectedAttack()
         {
             SelectedAttack = null;
             TargetAttackDistance = 0f;
+
+            ResetDistanceAdjustment();
         }
 
-        /// <summary>
-        /// 選択中の攻撃が現在も使用可能か。
-        /// </summary>
         public bool HasValidSelectedAttack()
         {
             var definition = SelectedAttack?.Definition;
 
             return player != null &&
                    definition != null &&
-                   (!definition.RequiresShield ||
-                    Shield.IsActive);
+                   (!definition.RequiresShield || Shield.IsActive);
         }
 
         /// <summary>
-        /// 選択中の攻撃に対して距離調整が必要か。
+        /// 攻撃可能な最大射程内にいるか。
+        /// 適正射程への到達状態とは分離する。
+        /// </summary>
+        public bool IsSelectedAttackInRange()
+        {
+            if (!HasValidSelectedAttack())
+            {
+                return false;
+            }
+
+            return SelectedAttack.Definition.IsInAttackRange(
+                DistanceToPlayer);
+        }
+
+        /// <summary>
+        /// 現在の攻撃に対して距離調整が必要か。
+        /// 一度完了した距離調整は再開しない。
         /// </summary>
         public bool NeedsAttackDistanceAdjustment(float distance)
         {
             var definition = SelectedAttack?.Definition;
 
             return definition != null &&
+                   !DistanceAdjustmentFinished &&
                    !definition.IsPreferredDistance(
                        distance,
                        TargetAttackDistance);
         }
 
+        #endregion
+
+        #region Distance Adjustment
+
         /// <summary>
-        /// プレイヤーの方向へモデルの向きを変更する。
+        /// 目標距離への到達を一度だけ記録する。
         /// </summary>
-        public void FacePlayer(float deltaTime)
+        private void UpdateDistanceArrival()
         {
-            if (visualRoot == null || player == null)
+            if (DistanceAdjustmentFinished ||
+                !HasValidSelectedAttack())
             {
                 return;
             }
 
-            Quaternion targetRotation = GetPlayerFacingRotation();
+            var definition = SelectedAttack.Definition;
 
-            visualRoot.rotation = Quaternion.RotateTowards(
-                visualRoot.rotation,
-                targetRotation,
-                rotationSpeed * deltaTime);
-        }
+            float distance = DistanceToPlayer;
 
-        /// <summary>
-        /// 攻撃開始時にPlayerのいる方向へ即座に向きを確定する。
-        /// </summary>
-        public void FacePlayerImmediately()
-        {
-            if (visualRoot == null || player == null)
+            if (float.IsNaN(distance) ||
+                float.IsInfinity(distance))
+            {
+                previousDistance = float.NaN;
+                return;
+            }
+
+            bool reached = definition.IsPreferredDistance(
+                distance,
+                TargetAttackDistance);
+
+            bool crossed = false;
+
+            if (definition.UsePreferredDistance &&
+                !float.IsNaN(previousDistance) &&
+                !float.IsInfinity(previousDistance))
+            {
+                float targetDistance = TargetAttackDistance;
+
+                // 前フレームと現在フレームの間で
+                // 抽選された目標距離を通過したか判定する。
+                crossed =
+                    (previousDistance > targetDistance &&
+                     distance <= targetDistance) ||
+                    (previousDistance < targetDistance &&
+                     distance >= targetDistance);
+            }
+
+            previousDistance = distance;
+
+            if (!reached && !crossed)
             {
                 return;
             }
 
-            visualRoot.rotation = GetPlayerFacingRotation();
+            HasReachedTargetDistance = true;
+            DistanceAdjustmentFinished = true;
         }
 
-        internal bool TryGetFacingTurn(out Quaternion target)
+        /// <summary>
+        /// 移動不能や時間切れによって距離調整を打ち切る。
+        /// 到達済みフラグとは区別する。
+        /// </summary>
+        internal void FinishDistanceAdjustment()
         {
-            target = FacingRotation;
+            DistanceAdjustmentFinished = true;
+        }
 
-            if (visualRoot == null ||
-                player == null ||
-                animationController?.CanPlayTurn != true)
+        private void ResetDistanceAdjustment()
+        {
+            HasReachedTargetDistance = false;
+            DistanceAdjustmentFinished = false;
+
+            previousDistance = float.NaN;
+        }
+
+        #endregion
+
+        #region Facing
+
+        private void InitializeFacing()
+        {
+            Quaternion currentRotation = FacingRotation;
+
+            float rightDistance = Quaternion.Angle(
+                currentRotation,
+                GetFacingRotation(1));
+
+            float leftDistance = Quaternion.Angle(
+                currentRotation,
+                GetFacingRotation(-1));
+
+            int initialDirection =
+                rightDistance <= leftDistance ? 1 : -1;
+
+            facing.Initialize(initialDirection);
+
+            lastPlayerDirection = initialDirection;
+
+            SetFacingRotation(
+                GetFacingRotation(initialDirection));
+        }
+
+        private void UpdateFacing(float deltaTime)
+        {
+            BossStateType? currentState =
+                StateMachine.CurrentType;
+
+            bool canTrackPlayer =
+                player != null &&
+                CanRotateFacing &&
+                ((currentState == BossStateType.Idle &&
+                  !Shield.IsRestoring) ||
+                 currentState == BossStateType.Move);
+
+            float playerDeltaX = player != null
+                ? player.position.x - transform.position.x
+                : 0f;
+
+            facing.Tick(
+                playerDeltaX,
+                deltaTime,
+                canTrackPlayer);
+        }
+
+        /// <summary>
+        /// 通常の振り向きが可能か確認する。
+        /// </summary>
+        internal bool CanStartFacingTurn()
+        {
+            if (!CanRotateFacing || player == null)
             {
                 return false;
             }
 
-            target = GetPlayerFacingRotation();
+            BossStateType? currentState =
+                StateMachine.CurrentType;
 
-            return Quaternion.Angle(
-                FacingRotation,
-                target) > 5f;
+            return (currentState == BossStateType.Idle ||
+                    currentState == BossStateType.Move) &&
+                   facing.CanTurn;
         }
 
-        internal Quaternion FacingRotation =>
-            visualRoot != null
-                ? visualRoot.rotation
-                : transform.rotation;
+        /// <summary>
+        /// 通常の振り向きを開始する。
+        /// </summary>
+        internal bool TryStartFacingTurn()
+        {
+            if (!CanStartFacingTurn())
+            {
+                return false;
+            }
+
+            BossStateType? sourceState =
+                StateMachine.CurrentType;
+
+            if (!sourceState.HasValue ||
+                !facing.TryBeginNormalTurn(sourceState.Value))
+            {
+                return false;
+            }
+
+            StateMachine.ChangeState(BossStateType.Turn);
+
+            return true;
+        }
+
+        /// <summary>
+        /// 攻撃直前の追加振り向きを開始する。
+        /// </summary>
+        internal bool TryStartFinalFacingTurn(int desiredDirection)
+        {
+            if (!CanRotateFacing ||
+                player == null ||
+                StateMachine.CurrentType != BossStateType.AttackReady)
+            {
+                return false;
+            }
+
+            if (!facing.TryBeginFinalTurn(desiredDirection))
+            {
+                return false;
+            }
+
+            StateMachine.ChangeState(BossStateType.Turn);
+
+            return true;
+        }
+
+        /// <summary>
+        /// 攻撃直前のプレイヤー方向を取得する。
+        /// 通常の振り向き用デッドゾーンは使用しない。
+        /// </summary>
+        internal int GetAttackFacingDirection()
+        {
+            if (player == null)
+            {
+                return facing.Direction;
+            }
+
+            float deltaX =
+                player.position.x - transform.position.x;
+
+            // ほぼ同じX座標の場合は現在の向きを維持する。
+            if (Mathf.Abs(deltaX) <= FINAL_FACING_DEAD_ZONE)
+            {
+                return facing.Direction;
+            }
+
+            return deltaX > 0f ? 1 : -1;
+        }
+
+        internal Quaternion GetFacingRotation(int direction)
+        {
+            float angle = direction > 0
+                ? rightFacingAngle
+                : leftFacingAngle;
+
+            return Quaternion.Euler(0f, angle, 0f);
+        }
 
         internal void SetFacingRotation(Quaternion rotation)
         {
@@ -516,38 +692,82 @@ namespace Project.InGame.Boss
             }
         }
 
-        private Quaternion GetPlayerFacingRotation()
+        /// <summary>
+        /// 振り向きを完了して元の行動へ復帰する。
+        /// </summary>
+        internal void CompleteFacingTurn()
         {
-            float distanceX =
-                player.position.x - transform.position.x;
+            BossStateType returnState =
+                facing.ReturnState;
 
-            if (Mathf.Abs(distanceX) > FACING_DEAD_ZONE)
+            SetFacingRotation(
+                GetFacingRotation(facing.TargetDirection));
+
+            bool requiresAttack =
+                returnState == BossStateType.Move ||
+                returnState == BossStateType.AttackReady;
+
+            if (requiresAttack && !HasValidSelectedAttack())
             {
-                lastFacingDirection = Mathf.Sign(distanceX);
+                facing.CompleteTurn(false);
+
+                ClearSelectedAttack();
+
+                StateMachine.ChangeState(
+                    BossStateType.Idle);
+
+                return;
             }
 
-            float targetAngle = lastFacingDirection > 0f
-                ? rightFacingAngle
-                : leftFacingAngle;
+            facing.CompleteTurn();
 
-            return Quaternion.Euler(
-                0f,
-                targetAngle,
-                0f);
+            StateMachine.ChangeState(returnState);
         }
 
         /// <summary>
-        /// プレイヤーとの距離が指定値になるよう、
-        /// X軸方向に移動する。
+        /// 攻撃開始時点の方向を確定する。
         /// </summary>
-        public void MoveToTargetDistance(
-            float targetDistance,
-            float deltaTime)
+        internal void ConfirmAttackFacing()
+        {
+            int desiredDirection =
+                GetAttackFacingDirection();
+
+            SetFacingRotation(
+                GetFacingRotation(desiredDirection));
+
+            facing.CommitDirection(desiredDirection);
+        }
+
+        /// <summary>
+        /// 確定済みの攻撃方向を維持する。
+        /// </summary>
+        public void LockAttackFacing()
+        {
+            SetFacingRotation(
+                GetFacingRotation(facing.Direction));
+        }
+
+        /// <summary>
+        /// 既存の呼び出しとの互換用。
+        /// 攻撃中に方向を再取得することはしない。
+        /// </summary>
+        public void FacePlayerImmediately()
+        {
+            LockAttackFacing();
+        }
+
+        #endregion
+
+        #region Movement
+
+        /// <summary>
+        /// 指定された表面間距離になるボスのX座標を取得する。
+        /// </summary>
+        internal float GetTargetPositionX(float targetDistance)
         {
             if (player == null)
             {
-                physicsMotor?.StopHorizontal();
-                return;
+                return transform.position.x;
             }
 
             Vector3 currentPosition = transform.position;
@@ -563,8 +783,6 @@ namespace Project.InGame.Boss
             float safeTargetDistance =
                 Mathf.Max(0f, targetDistance);
 
-            float targetX;
-
             if (outerCollider != null &&
                 TryGetPlayerBounds(out Bounds playerBounds))
             {
@@ -575,27 +793,41 @@ namespace Project.InGame.Boss
                     float rootToRight =
                         bossBounds.max.x - currentPosition.x;
 
-                    targetX =
-                        playerBounds.min.x -
-                        safeTargetDistance -
-                        rootToRight;
+                    return playerBounds.min.x -
+                           safeTargetDistance -
+                           rootToRight;
                 }
-                else
-                {
-                    float rootToLeft =
-                        currentPosition.x - bossBounds.min.x;
 
-                    targetX =
-                        playerBounds.max.x +
-                        safeTargetDistance +
-                        rootToLeft;
-                }
+                float rootToLeft =
+                    currentPosition.x - bossBounds.min.x;
+
+                return playerBounds.max.x +
+                       safeTargetDistance +
+                       rootToLeft;
             }
-            else
+
+            return player.position.x -
+                   lastPlayerDirection * safeTargetDistance;
+        }
+
+        /// <summary>
+        /// モデルの向きに対して後退する移動か判定する。
+        /// </summary>
+        internal bool IsBackwardMovement(float targetX)
+        {
+            float movementX =
+                targetX - transform.position.x;
+
+            return movementX * FacingDirection < 0f;
+        }
+
+        internal void MoveToTargetX(float targetX)
+        {
+            if (player == null ||
+                DistanceAdjustmentFinished)
             {
-                targetX =
-                    player.position.x -
-                    lastPlayerDirection * safeTargetDistance;
+                physicsMotor?.StopHorizontal();
+                return;
             }
 
             float currentMoveSpeed =
@@ -608,9 +840,16 @@ namespace Project.InGame.Boss
                 currentMoveSpeed);
         }
 
-        /// <summary>
-        /// 外周Collider同士のX軸方向の表面間距離を返す。
-        /// </summary>
+        public void MoveToTargetDistance(
+            float targetDistance,
+            float deltaTime)
+        {
+            MoveToTargetX(
+                GetTargetPositionX(targetDistance));
+        }
+
+        #endregion
+
         private float CalculateHorizontalSurfaceDistance()
         {
             if (player == null)
@@ -680,9 +919,6 @@ namespace Project.InGame.Boss
             return found;
         }
 
-        /// <summary>
-        /// 地形用外周ColliderとPlayerの物理衝突だけを無効化する。
-        /// </summary>
         private void IgnoreOuterCollisionWithPlayer()
         {
             if (outerCollider == null || player == null)
@@ -708,11 +944,10 @@ namespace Project.InGame.Boss
             }
         }
 
-        /// <summary>
-        /// 死亡・無効化時に実行中の攻撃と再生成を停止する。
-        /// </summary>
         public void StopAllRuntimeActions()
         {
+            facing?.CancelTurn();
+
             animationController?.CancelAttack();
 
             attackHitboxes?.CloseAll();
@@ -724,35 +959,23 @@ namespace Project.InGame.Boss
             physicsMotor?.EndScriptedMotion();
         }
 
-        /// <summary>
-        /// 攻撃の有効判定開始を通知する。
-        /// </summary>
         public void NotifyAttackWindowOpened(
             BossAttackType attackType)
         {
             AttackWindowOpened?.Invoke(attackType);
         }
 
-        /// <summary>
-        /// 攻撃の有効判定終了を通知する。
-        /// </summary>
         public void NotifyAttackWindowClosed(
             BossAttackType attackType)
         {
             AttackWindowClosed?.Invoke(attackType);
         }
 
-        /// <summary>
-        /// 死亡アニメーションを再生する。
-        /// </summary>
         public void PlayDeathAnimation()
         {
             animationController?.PlayDeath();
         }
 
-        /// <summary>
-        /// 本体のHPが0になった際に死亡状態へ遷移する。
-        /// </summary>
         private void HandleDeath()
         {
             StateMachine.ChangeState(BossStateType.Dead);

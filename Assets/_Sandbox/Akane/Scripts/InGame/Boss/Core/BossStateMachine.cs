@@ -14,7 +14,8 @@ namespace Project.InGame.Boss
         Move,
         Attack,
         Dead,
-        Turn
+        Turn,
+        AttackReady
     }
 
     /// <summary>

@@ -29,7 +29,7 @@ MonoBehaviour:
     position: {x: 612.99, y: 34.049995, z: 0}
     faceRight: 0
   - areaNumber: 6
-    position: {x: 807.75195, y: 50.250004, z: 0}
+    position: {x: 760.23, y: 44.049995, z: 0}
     faceRight: 0
   fallbackAreaNumber: 1
   deathMotionSeconds: 0.8

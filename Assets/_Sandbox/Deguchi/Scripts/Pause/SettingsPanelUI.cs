@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -26,10 +25,6 @@ public class SettingsPanelUI : MonoBehaviour
     [SerializeField]
     private TMP_Text seVolumeValueText;
 
-    [Header("Controller")]
-    [SerializeField]
-    private TMP_Dropdown ChainsawModeDropdown;
-
     private void Awake()
     {
         SetupSlider(
@@ -46,23 +41,6 @@ public class SettingsPanelUI : MonoBehaviour
             seVolumeSlider,
             OnSeVolumeChanged
         );
-
-        if (ChainsawModeDropdown != null)
-        {
-            ChainsawModeDropdown.ClearOptions();
-
-            ChainsawModeDropdown.AddOptions(
-                new List<string>
-                {
-                    "í∑âüÇµ",
-                    "êÿÇËë÷Ç¶"
-                }
-            );
-
-            ChainsawModeDropdown.onValueChanged.AddListener(
-                OnChainsawModeChanged
-            );
-        }
     }
 
     private void OnEnable()
@@ -112,13 +90,6 @@ public class SettingsPanelUI : MonoBehaviour
         {
             seVolumeSlider.SetValueWithoutNotify(
                 settings.SeVolume
-            );
-        }
-
-        if (ChainsawModeDropdown != null)
-        {
-            ChainsawModeDropdown.SetValueWithoutNotify(
-                (int)settings.ChainsawMode
             );
         }
 
@@ -181,18 +152,6 @@ public class SettingsPanelUI : MonoBehaviour
 
         SettingsManager.Instance
             ?.SetSeVolume(value);
-    }
-
-    // =========================
-    // Aim
-    // =========================
-
-    private void OnChainsawModeChanged(int value)
-    {
-        SettingsManager.Instance
-            ?.SetChainsawMode(
-                (ChainsawInputMode)value
-            );
     }
 
     // =========================

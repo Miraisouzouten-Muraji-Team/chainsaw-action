@@ -926,27 +926,15 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             CalculatePieceMass(
                 meshBounds);
 
-        // 現在の通常攻撃Pieceと同じく、ゲームプレイ上の奥行き移動を固定し、
-        // 画面に垂直な軸まわりの回転だけを許可する。
-        pieceRigidbody.ResetInertiaTensor();
-
-        Vector3 calculatedInertiaTensor =
-            pieceRigidbody.inertiaTensor;
-
-        pieceRigidbody.automaticInertiaTensor =
-            false;
-
-        pieceRigidbody.inertiaTensor =
-            calculatedInertiaTensor;
-
-        pieceRigidbody.inertiaTensorRotation =
-            Quaternion.Inverse(
-                pieceRigidbody.rotation);
-
+        // 通常攻撃Pieceと同様に奥行き移動だけを固定し、初期回転や床・壁との衝突による3軸回転を許可する。
         pieceRigidbody.constraints =
-            RigidbodyConstraints.FreezePositionZ |
-            RigidbodyConstraints.FreezeRotationX |
-            RigidbodyConstraints.FreezeRotationY;
+            RigidbodyConstraints.FreezePositionZ;
+
+        // 回転制限に合わせた慣性空間の手動固定は不要になるため、Collider形状とMassに基づく自動計算へ戻す。
+        pieceRigidbody.automaticInertiaTensor =
+            true;
+
+        pieceRigidbody.ResetInertiaTensor();
 
         piece.PushReaction.Configure(
             pieceRigidbody,

@@ -1,38 +1,25 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
 
 public class OptionsMenuController : MonoBehaviour
 {
-    [Header("Menu")]
-    [SerializeField]
-    private GameObject menuVisualRoot;
+    [SerializeField] private GameObject menuVisualRoot;
+    [SerializeField] private GameObject firstSelected;
 
-    [Header("Pages")]
-    [SerializeField]
-    private GameObject gamePage;
+    [Header("Title Scene")]
+    [SerializeField] private CanvasGroup titleControls;
+    [SerializeField] private Button titleSettingsButton;
+    [SerializeField] private InputSystemUIInputModule titleInputModule;
 
-    [SerializeField]
-    private GameObject controllerPage;
+    private bool openedFromTitle;
+    private bool titleWasInteractable;
+    private bool titleBlockedRaycasts;
+    private bool deselectedOnBackgroundClick;
 
-    [Header("Tab Indicators")]
-    [SerializeField]
-    private GameObject gameTabIndicator;
-
-    [SerializeField]
-    private GameObject controllerTabIndicator;
-
-    [Header("First Selected")]
-    [SerializeField]
-    private GameObject gameFirstSelected;
-
-    [SerializeField]
-    private GameObject controllerFirstSelected;
-
-    private int currentTab = 0;
-
-    public int CurrentTab => currentTab;
-
-    private void Start()
+    private void Awake()
     {
         if (menuVisualRoot != null)
         {
@@ -40,119 +27,92 @@ public class OptionsMenuController : MonoBehaviour
         }
     }
 
-    // ポーズ画面から設定を開く
+    private void Update()
+    {
+        if (!openedFromTitle)
+            return;
+
+        if (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
+            Gamepad.current?.buttonEast.wasPressedThisFrame == true ||
+            (titleInputModule != null && titleInputModule.cancel?.action?.WasPressedThisFrame() == true))
+        {
+            CloseFromTitle();
+        }
+    }
+
+    public void OpenFromTitle()
+    {
+        if (!isActiveAndEnabled || openedFromTitle || titleControls == null || menuVisualRoot == null)
+            return;
+
+        openedFromTitle = true;
+        titleWasInteractable = titleControls.interactable;
+        titleBlockedRaycasts = titleControls.blocksRaycasts;
+        titleControls.interactable = false;
+        titleControls.blocksRaycasts = false;
+
+        if (titleInputModule != null)
+        {
+            deselectedOnBackgroundClick = titleInputModule.deselectOnBackgroundClick;
+            titleInputModule.deselectOnBackgroundClick = false;
+        }
+
+        OpenFromPause();
+    }
+
+    public void CloseFromTitle()
+    {
+        if (!openedFromTitle)
+            return;
+
+        openedFromTitle = false;
+        CloseFromPause();
+
+        if (titleControls != null)
+        {
+            titleControls.interactable = titleWasInteractable;
+            titleControls.blocksRaycasts = titleBlockedRaycasts;
+        }
+
+        if (titleInputModule != null)
+        {
+            titleInputModule.deselectOnBackgroundClick = deselectedOnBackgroundClick;
+        }
+
+        if (titleSettingsButton != null && titleSettingsButton.isActiveAndEnabled && EventSystem.current != null)
+        {
+            EventSystem.current.SetSelectedGameObject(titleSettingsButton.gameObject);
+        }
+    }
+
     public void OpenFromPause()
     {
         if (menuVisualRoot == null)
             return;
 
         menuVisualRoot.SetActive(true);
-
-        ShowGameTab();
+        if (EventSystem.current != null && firstSelected != null)
+        {
+            EventSystem.current.SetSelectedGameObject(firstSelected);
+        }
     }
 
-    // 設定を閉じてポーズ画面へ戻るとき
     public void CloseFromPause()
     {
         SettingsManager.Instance?.Save();
+        if (EventSystem.current != null)
+        {
+            EventSystem.current.SetSelectedGameObject(null);
+        }
 
         if (menuVisualRoot != null)
         {
             menuVisualRoot.SetActive(false);
         }
-
-        if (EventSystem.current != null)
-        {
-            EventSystem.current.SetSelectedGameObject(null);
-        }
     }
 
-    public void ShowGameTab()
+    private void OnDisable()
     {
-        currentTab = 0;
-
-        if (gamePage != null)
-            gamePage.SetActive(true);
-
-        if (controllerPage != null)
-            controllerPage.SetActive(false);
-
-        if (gameTabIndicator != null)
-            gameTabIndicator.SetActive(true);
-
-        if (controllerTabIndicator != null)
-            controllerTabIndicator.SetActive(false);
-
-        SelectObject(gameFirstSelected);
-    }
-
-    public void ShowControllerTab()
-    {
-        currentTab = 1;
-
-        if (gamePage != null)
-            gamePage.SetActive(false);
-
-        if (controllerPage != null)
-            controllerPage.SetActive(true);
-
-        if (gameTabIndicator != null)
-            gameTabIndicator.SetActive(false);
-
-        if (controllerTabIndicator != null)
-            controllerTabIndicator.SetActive(true);
-
-        SelectObject(controllerFirstSelected);
-    }
-
-    // R1
-    public void ShowNextTab()
-    {
-        if (currentTab == 0)
-        {
-            ShowControllerTab();
-        }
-        else
-        {
-            ShowGameTab();
-        }
-    }
-
-    // L1
-    public void ShowPreviousTab()
-    {
-        // 今は2タブなのでNextと同じ切り替えでOK
-        if (currentTab == 0)
-        {
-            ShowControllerTab();
-        }
-        else
-        {
-            ShowGameTab();
-        }
-    }
-
-    public void SelectCurrentTabFirstItem()
-    {
-        if (currentTab == 0)
-        {
-            SelectObject(gameFirstSelected);
-        }
-        else
-        {
-            SelectObject(controllerFirstSelected);
-        }
-    }
-
-    private void SelectObject(GameObject target)
-    {
-        if (EventSystem.current == null ||
-            target == null)
-        {
-            return;
-        }
-
-        EventSystem.current.SetSelectedGameObject(null);
-        EventSystem.current.SetSelectedGameObject(target);
+        CloseFromTitle();
     }
 }

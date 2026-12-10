@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 食い込み攻撃で死亡したEnemyの分割Pieceを、ゲームプレイ平面内のランダムな方向へ飛ばす。
+/// 食い込み攻撃で死亡したEnemyの分割Pieceに、ゲームプレイ平面内の飛散初速と個別の初期回転を与える。
 /// </summary>
 /// <remarks>
 /// 分割・Piece生成・死亡判定は担当しない。
@@ -16,8 +16,17 @@ public sealed class EnemyDiggingDeathBurst : MonoBehaviour
     [Min(0f)]
     private float burstSpeed = 8f;
 
+    [Header("初期回転")]
+    [Tooltip("Pieceごとに与える初期角速度の最小値（rad/s）。")]
+    [SerializeField, Min(0f)]
+    private float minimumAngularSpeed = 3f;
+
+    [Tooltip("Pieceごとに与える初期角速度の最大値（rad/s）。最小値とともに0にすると初期回転を付与しない。")]
+    [SerializeField, Min(0f)]
+    private float maximumAngularSpeed = 12f;
+
     /// <summary>
-    /// 今回の食い込み死亡で生成した各Pieceへ、それぞれ異なるランダム方向の初速度を与える。
+    /// 今回の食い込み死亡で生成した各Pieceへ、ランダムな飛散初速度と初期角速度を与える。
     /// </summary>
     public bool BeginBurst(IReadOnlyList<Transform> pieces)
     {
@@ -30,6 +39,7 @@ public sealed class EnemyDiggingDeathBurst : MonoBehaviour
         }
 
         float resolvedBurstSpeed = Mathf.Max(0f, burstSpeed);
+        ResolveAngularSpeedRange(out float resolvedMinimumAngularSpeed, out float resolvedMaximumAngularSpeed);
         int appliedPieceCount = 0;
 
         for (int pieceIndex = 0; pieceIndex < pieces.Count; pieceIndex++)
@@ -66,6 +76,19 @@ public sealed class EnemyDiggingDeathBurst : MonoBehaviour
                     ForceMode.VelocityChange);
             }
 
+            if (resolvedMaximumAngularSpeed > 0f)
+            {
+                // 3Dの回転軸をPieceごとに選ぶ。飛散方向と独立させ、断面の見え方にばらつきを出す。
+                Vector3 spinAxis = Random.onUnitSphere;
+                float angularSpeed = Random.Range(resolvedMinimumAngularSpeed, resolvedMaximumAngularSpeed);
+
+                // Rigidbodyの既定の角速度上限で、設定した初期角速度が切り詰められないようにする。
+                pieceRigidbody.maxAngularVelocity = Mathf.Max(
+                    pieceRigidbody.maxAngularVelocity, resolvedMaximumAngularSpeed);
+                pieceRigidbody.angularVelocity = spinAxis * angularSpeed;
+                pieceRigidbody.WakeUp();
+            }
+
             appliedPieceCount++;
         }
 
@@ -80,10 +103,17 @@ public sealed class EnemyDiggingDeathBurst : MonoBehaviour
         return false;
     }
 
+    private void ResolveAngularSpeedRange(out float minimum, out float maximum)
+    {
+        minimum = float.IsFinite(minimumAngularSpeed) ? Mathf.Max(0f, minimumAngularSpeed) : 0f;
+        maximum = float.IsFinite(maximumAngularSpeed) ? Mathf.Max(minimum, maximumAngularSpeed) : minimum;
+    }
+
 #if UNITY_EDITOR
     private void OnValidate()
     {
         burstSpeed = Mathf.Max(0f, burstSpeed);
+        ResolveAngularSpeedRange(out minimumAngularSpeed, out maximumAngularSpeed);
     }
 #endif
 }

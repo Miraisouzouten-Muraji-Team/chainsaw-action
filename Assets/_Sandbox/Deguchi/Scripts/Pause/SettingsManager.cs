@@ -24,6 +24,9 @@ public class SettingsManager : MonoBehaviour
 
     public event Action<GameSettingsData> OnSettingsChanged;
 
+    private const float DefaultVolume = 0.8f;
+    private bool mixerReady;
+
     private const string MasterVolumeKey =
         "Settings_MasterVolume";
 
@@ -55,6 +58,13 @@ public class SettingsManager : MonoBehaviour
     private void Start()
     {
         // AudioMixerÇ÷ÇÃîΩâfÇÕStartÇ≈çsÇ§
+        if (audioMixer == null)
+        {
+            Debug.LogError("Assign GameAudioMixer to SettingsManager.", this);
+            return;
+        }
+
+        mixerReady = true;
         ApplyAll();
     }
 
@@ -64,8 +74,7 @@ public class SettingsManager : MonoBehaviour
 
     public void SetMasterVolume(float value)
     {
-        Current.MasterVolume =
-            Mathf.Clamp01(value);
+        Current.MasterVolume = NormalizeVolume(value);
 
         ApplyMasterVolume();
 
@@ -78,8 +87,7 @@ public class SettingsManager : MonoBehaviour
 
     public void SetBgmVolume(float value)
     {
-        Current.BgmVolume =
-            Mathf.Clamp01(value);
+        Current.BgmVolume = NormalizeVolume(value);
 
         ApplyBgmVolume();
 
@@ -92,8 +100,7 @@ public class SettingsManager : MonoBehaviour
 
     public void SetSeVolume(float value)
     {
-        Current.SeVolume =
-            Mathf.Clamp01(value);
+        Current.SeVolume = NormalizeVolume(value);
 
         ApplySeVolume();
 
@@ -148,23 +155,11 @@ public class SettingsManager : MonoBehaviour
     {
         Current = new GameSettingsData
         {
-            MasterVolume =
-                PlayerPrefs.GetFloat(
-                    MasterVolumeKey,
-                    0.8f
-                ),
+            MasterVolume = NormalizeVolume(PlayerPrefs.GetFloat(MasterVolumeKey, DefaultVolume)),
 
-            BgmVolume =
-                PlayerPrefs.GetFloat(
-                    BgmVolumeKey,
-                    0.8f
-                ),
+            BgmVolume = NormalizeVolume(PlayerPrefs.GetFloat(BgmVolumeKey, DefaultVolume)),
 
-            SeVolume =
-                PlayerPrefs.GetFloat(
-                    SeVolumeKey,
-                    0.8f
-                ),
+            SeVolume = NormalizeVolume(PlayerPrefs.GetFloat(SeVolumeKey, DefaultVolume)),
 
             ChainsawMode =
                 (ChainsawInputMode)
@@ -210,11 +205,16 @@ public class SettingsManager : MonoBehaviour
         );
     }
 
+    private static float NormalizeVolume(float value)
+    {
+        return float.IsFinite(value) ? Mathf.Clamp01(value) : DefaultVolume;
+    }
+
     private void SetMixerVolume(
         string parameter,
         float value)
     {
-        if (audioMixer == null)
+        if (!mixerReady)
             return;
 
         float db =
@@ -222,9 +222,9 @@ public class SettingsManager : MonoBehaviour
                 ? -80f
                 : Mathf.Log10(value) * 20f;
 
-        audioMixer.SetFloat(
-            parameter,
-            db
-        );
+        if (!audioMixer.SetFloat(parameter, db))
+        {
+            Debug.LogError($"Failed to set {parameter} on {audioMixer.name}.", this);
+        }
     }
 }

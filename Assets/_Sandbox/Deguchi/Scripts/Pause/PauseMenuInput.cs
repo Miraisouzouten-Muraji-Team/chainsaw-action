@@ -10,6 +10,9 @@ public class PauseMenuInput : MonoBehaviour
     [SerializeField]
     private PauseMenuController pauseMenu;
 
+    [SerializeField]
+    private bool useVirtualCursor = true;
+
     [Header("Virtual Cursor")]
     [SerializeField]
     private Canvas cursorCanvas;
@@ -51,107 +54,50 @@ public class PauseMenuInput : MonoBehaviour
 
     private void Update()
     {
-        HandleMenuButton();
+        if (pauseMenu == null)
+            return;
+
+        if (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
+            Gamepad.current?.startButton.wasPressedThisFrame == true)
+        {
+            pauseMenu.HandleMenuButton();
+            EnterNavigationMode();
+            return;
+        }
 
         if (!pauseMenu.IsPaused)
         {
-            EnterNavigationMode();
+            if (cursorMode)
+            {
+                EnterNavigationMode();
+            }
             return;
         }
 
-        HandleBackButton();
-        HandleShoulders();
-        HandleNavigationMode();
-        HandleStickCursor();
-        HandleCrossButton();
-    }
-
-    // -------------------------
-    // ESC / OPTIONS
-    // -------------------------
-
-    private void HandleMenuButton()
-    {
-        bool pressed = false;
-
-        if (Keyboard.current != null &&
-            Keyboard.current.escapeKey.wasPressedThisFrame)
-        {
-            pressed = true;
-        }
-
-        if (Gamepad.current != null &&
-            Gamepad.current.startButton.wasPressedThisFrame)
-        {
-            pressed = true;
-        }
-
-        if (!pressed)
-            return;
-
-        pauseMenu.HandleMenuButton();
-
-        if (pauseMenu.IsPaused)
-        {
-            EnterNavigationMode();
-        }
-    }
-
-    // -------------------------
-    // ○ = 戻る
-    // -------------------------
-
-    private void HandleBackButton()
-    {
-        Gamepad pad = Gamepad.current;
-
-        if (pad == null)
-            return;
-
-        if (pad.buttonEast.wasPressedThisFrame)
+        if (Gamepad.current?.buttonEast.wasPressedThisFrame == true)
         {
             pauseMenu.HandleBackButton();
-
             EnterNavigationMode();
+            return;
+        }
+
+        // Production scenes use InputSystemUIInputModule for submit and pointer input.
+        if (useVirtualCursor)
+        {
+            HandleNavigationMode();
+            HandleStickCursor();
+            HandleCrossButton();
         }
     }
 
-    // -------------------------
-    // L1 / R1
-    // -------------------------
-
-    private void HandleShoulders()
+    private void OnDisable()
     {
-        if (pauseMenu.State !=
-            PauseMenuState.Settings)
+        EnterNavigationMode();
+        if (pauseMenu != null && pauseMenu.isActiveAndEnabled)
         {
-            return;
-        }
-
-        Gamepad pad = Gamepad.current;
-
-        if (pad == null)
-            return;
-
-        if (pad.leftShoulder.wasPressedThisFrame)
-        {
-            pauseMenu.ShowPreviousSettingsTab();
-
-            EnterNavigationMode();
-        }
-
-        if (pad.rightShoulder.wasPressedThisFrame)
-        {
-            pauseMenu.ShowNextSettingsTab();
-
-            EnterNavigationMode();
+            pauseMenu.ClosePauseMenu();
         }
     }
-
-    // -------------------------
-    // 十字キーを使ったら
-    // Navigationモードへ戻す
-    // -------------------------
 
     private void HandleNavigationMode()
     {
@@ -439,7 +385,7 @@ public class PauseMenuInput : MonoBehaviour
     // 仮想マウス Up
     // -------------------------
 
-    private void PointerUp()
+    private void PointerUp(bool allowClick = true)
     {
         if (pointerData == null)
             return;
@@ -458,7 +404,7 @@ public class PauseMenuInput : MonoBehaviour
 
         GameObject clickHandler = null;
 
-        if (TryRaycast(
+        if (allowClick && TryRaycast(
                 out RaycastResult hit))
         {
             clickHandler =
@@ -545,6 +491,7 @@ public class PauseMenuInput : MonoBehaviour
 
     private void EnterNavigationMode()
     {
+        PointerUp(allowClick: false);
         cursorMode = false;
 
         if (cursorVisual != null)

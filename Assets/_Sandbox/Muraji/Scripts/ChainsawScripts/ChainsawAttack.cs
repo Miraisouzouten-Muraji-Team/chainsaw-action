@@ -5,6 +5,9 @@ using UnityEngine;
 [DefaultExecutionOrder(10000)]
 public class ChainsawAttack : MonoBehaviour
 {
+    // ダメージが成立した弱攻撃を、そのプレイヤーを追従するカメラへ通知する。
+    internal static event System.Action<SensorPlayerController> WeakAttackHit;
+
     private PlayerAnimator weakAttackAnimator;
     private PlayerSoundPlayer weakAttackSound;
     private bool weakSwingPlayed;
@@ -460,7 +463,10 @@ public class ChainsawAttack : MonoBehaviour
         }
 
         if (isWeakDiggingHit && lastHitDealtDamage)
+        {
+            NotifyWeakAttackHit();
             weakAttackSound?.PlayWeakAttackDiggingHit();
+        }
 
         // 食い込みも、呼び出し元が渡した攻撃SOの演出設定を使用する。
         PlayHitEffects(
@@ -668,12 +674,21 @@ public class ChainsawAttack : MonoBehaviour
 
         if (dealtDamage)
         {
+            NotifyWeakAttackHit();
             GrantWeakFinisherAccelerator();
             weakAttackSound?.PlayWeakAttackFinisher();
         }
 
         PlayHitEffects(point, hitStopTime, true, shakeMagnitude);
         return true;
+    }
+
+    // 弱攻撃の命中が成立したプレイヤーをカメラへ伝える。
+    private void NotifyWeakAttackHit()
+    {
+        System.Action<SensorPlayerController> notify = WeakAttackHit;
+        if (weakAttackController != null && notify != null)
+            notify(weakAttackController);
     }
 
     // 命中時のPlayer本体と敵の位置から、SOのXだけを必要に応じて反転する。

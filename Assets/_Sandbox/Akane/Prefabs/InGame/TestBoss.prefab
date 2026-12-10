@@ -1477,6 +1477,7 @@ GameObject:
   - component: {fileID: 5459176963322406557}
   - component: {fileID: 6521883134616495681}
   - component: {fileID: 8735554094279728835}
+  - component: {fileID: 2629018309290946697}
   m_Layer: 16
   m_Name: TestBoss
   m_TagString: Untagged
@@ -1553,6 +1554,8 @@ MonoBehaviour:
   moveSpeed: 4
   noShieldIdleDuration: 1.5
   noShieldMoveSpeed: 6
+  blockedMoveTime: 0.5
+  maxDistanceAdjustmentTime: 12
   rightFacingAngle: 180
   leftFacingAngle: 0
   rotationSpeed: 360
@@ -1806,8 +1809,42 @@ MonoBehaviour:
   idleState: Idle
   moveForwardState: MoveForward
   deadState: Dead
+  turnClipYaw: -220
   eventTimeout: 10
   weaponAnimationReady: 1
+--- !u!114 &2629018309290946697
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8411000464735059551}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8977b8d0a6175c14b82be66d7605dd74, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossRangeGizmos
+  showGizmos: 1
+  onlyWhenSelected: 0
+  displayMode: 0
+  previewAttack: 2
+  showBothSides: 1
+  showAttackRange: 1
+  showPreferredRange: 1
+  showTooCloseRange: 1
+  showTargetDistance: 1
+  showCurrentDistance: 1
+  showLabels: 1
+  gizmoHeight: 1
+  gizmoDepth: 0.05
+  verticalOffset: 0
+  attackSpacing: 0.5
+  attackRangeColor: {r: 1, g: 1, b: 1, a: 0.6}
+  preferredRangeColor: {r: 0.1, g: 1, b: 0.3, a: 1}
+  tooCloseColor: {r: 1, g: 0.2, b: 0.2, a: 1}
+  targetDistanceColor: {r: 1, g: 0.85, b: 0.1, a: 1}
+  currentDistanceColor: {r: 0.2, g: 0.8, b: 1, a: 1}
+  fillAlpha: 0.12
 --- !u!1 &8586960198825688788
 GameObject:
   m_ObjectHideFlags: 0

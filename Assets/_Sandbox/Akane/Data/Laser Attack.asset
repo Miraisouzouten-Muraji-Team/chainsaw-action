@@ -14,7 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackDefinition
   type: 4
   range: 50
-  targetDistanceRatio: 1
+  usePreferredDistance: 1
+  minPreferredDistance: 8
+  maxPreferredDistance: 15
+  distanceTolerance: 0.15
   recoveryTime: 1
   animatorState: Laser
   noShieldAnimatorState: Laser_NoShield

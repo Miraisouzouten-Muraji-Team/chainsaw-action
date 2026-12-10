@@ -6,6 +6,7 @@ namespace Project.InGame.Boss
     public sealed class BossIdleState : IBossState
     {
         private readonly BossContext context;
+
         private float elapsedTime;
         private bool hasShield;
 
@@ -22,6 +23,7 @@ namespace Project.InGame.Boss
 
             // 待機モーションを再生する。
             hasShield = context.Shield.IsActive;
+
             context.Animation?.PlayIdle(hasShield);
 
             context.Shield.TryRestore();
@@ -29,16 +31,22 @@ namespace Project.InGame.Boss
 
         public void Tick(float deltaTime)
         {
-            if (context.Boss.TryGetFacingTurn(out _))
+            var boss = context.Boss;
+
+            if (boss.TryGetFacingTurn(out _))
             {
-                context.Boss.StateMachine.ChangeState(BossStateType.Turn);
+                boss.StateMachine.ChangeState(
+                    BossStateType.Turn);
+
                 return;
             }
-            context.Boss.FacePlayer(deltaTime);
+
+            boss.FacePlayer(deltaTime);
 
             if (hasShield != context.Shield.IsActive)
             {
                 hasShield = context.Shield.IsActive;
+
                 context.Animation?.PlayIdle(hasShield);
             }
 
@@ -50,30 +58,29 @@ namespace Project.InGame.Boss
 
             elapsedTime += deltaTime;
 
-            if (elapsedTime < context.Boss.IdleDuration)
+            if (elapsedTime < boss.IdleDuration)
             {
                 return;
             }
 
-            context.Boss.SelectNextAttack();
+            // 次の攻撃と適正射程内の目標距離を抽選する。
+            boss.SelectNextAttack();
 
-            IBossAttackStrategy attack =
-                context.Boss.SelectedAttack;
-
-            if (attack == null)
+            if (!boss.HasValidSelectedAttack())
             {
+                boss.ClearSelectedAttack();
                 elapsedTime = 0f;
                 return;
             }
 
-            float distance = context.Boss.DistanceToPlayer;
+            float distance = boss.DistanceToPlayer;
+
             BossStateType nextState =
-                distance > attack.Definition.Range ||
-                BossMoveState.ShouldRetreat(attack.Definition, distance)
+                boss.NeedsAttackDistanceAdjustment(distance)
                     ? BossStateType.Move
                     : BossStateType.Attack;
 
-            context.Boss.StateMachine.ChangeState(nextState);
+            boss.StateMachine.ChangeState(nextState);
         }
 
         public void Exit()

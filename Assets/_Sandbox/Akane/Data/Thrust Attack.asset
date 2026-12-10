@@ -14,7 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackDefinition
   type: 2
   range: 5
-  targetDistanceRatio: 0.5
+  usePreferredDistance: 1
+  minPreferredDistance: 2
+  maxPreferredDistance: 3
+  distanceTolerance: 0.15
   recoveryTime: 1
   animatorState: Thrust
   noShieldAnimatorState: Thrust_NoShield

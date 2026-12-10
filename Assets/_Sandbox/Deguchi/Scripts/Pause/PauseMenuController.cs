@@ -1,6 +1,7 @@
 ﻿using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -54,6 +55,18 @@ public class PauseMenuController : MonoBehaviour
     [SerializeField]
     private OptionsMenuController optionsMenu;
 
+    [Header("Player")]
+    [SerializeField] private PlayerInputHandler playerInput;
+    [SerializeField] private PlayerHealth playerHealth;
+    [SerializeField] private PlayerRespawn playerRespawn;
+
+    private PauseManager pauseOwner;
+    private Scene pausedScene;
+    private CursorLockMode previousCursorLock;
+    private bool previousCursorVisible;
+    private bool restorePlayerInput;
+    private int resumeInputAfterFrame;
+
     [Header("Scene Destinations")]
     [SerializeField]
     private string retrySceneName;
@@ -86,18 +99,40 @@ public class PauseMenuController : MonoBehaviour
 
     public void OpenPauseMenu()
     {
-        if (IsPaused)
+        PauseManager manager = PauseManager.Instance;
+        if (!isActiveAndEnabled || IsPaused || manager == null || manager.IsPaused ||
+            Time.timeScale <= 0f || GameplaySequenceLock.IsSequenceLocked ||
+            (playerInput != null && !playerInput.isActiveAndEnabled) ||
+            (playerHealth != null && playerHealth.IsDead) ||
+            (playerRespawn != null && playerRespawn.IsRespawning))
+        {
             return;
+        }
 
-        PauseManager.Instance?.RequestPause(this);
+        pauseOwner = manager;
+        pauseOwner.RequestPause(this);
+
+        restorePlayerInput = playerInput != null && playerInput.enabled;
+        if (restorePlayerInput)
+        {
+            playerInput.enabled = false;
+        }
+
+        pausedScene = SceneManager.GetActiveScene();
+        previousCursorLock = Cursor.lockState;
+        previousCursorVisible = Cursor.visible;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
 
         State = PauseMenuState.Main;
-
         pauseVisualRoot.SetActive(true);
         commandPanel.SetActive(true);
         confirmPanel.SetActive(false);
 
-        Select(retryButton.gameObject);
+        Button firstButton = retryButton.isActiveAndEnabled && retryButton.IsInteractable()
+            ? retryButton
+            : settingsButton;
+        Select(firstButton.gameObject);
     }
 
     public void ClosePauseMenu()
@@ -111,14 +146,51 @@ public class PauseMenuController : MonoBehaviour
         }
 
         State = PauseMenuState.Closed;
-
         pauseVisualRoot.SetActive(false);
 
-        PauseManager.Instance?.ReleasePause(this);
-
-        if (EventSystem.current != null)
+        if (pauseOwner != null)
         {
-            EventSystem.current.SetSelectedGameObject(null);
+            pauseOwner.ReleasePause(this);
+        }
+        pauseOwner = null;
+
+        if (SceneManager.GetActiveScene() == pausedScene)
+        {
+            Cursor.lockState = previousCursorLock;
+            Cursor.visible = previousCursorVisible;
+        }
+
+        // A UI submit or back press can also be bound to Jump.
+        resumeInputAfterFrame = Time.frameCount;
+    }
+
+    private void LateUpdate()
+    {
+        if (IsPaused || !restorePlayerInput || Time.frameCount <= resumeInputAfterFrame ||
+            Keyboard.current?.spaceKey.isPressed == true)
+        {
+            return;
+        }
+
+        foreach (Gamepad gamepad in Gamepad.all)
+        {
+            if (gamepad.buttonSouth.isPressed || gamepad.buttonEast.isPressed)
+                return;
+        }
+
+        RestorePlayerInput();
+    }
+
+    private void RestorePlayerInput()
+    {
+        if (!restorePlayerInput)
+            return;
+
+        restorePlayerInput = false;
+        if (playerInput != null)
+        {
+            playerInput.ResetInput();
+            playerInput.enabled = true;
         }
     }
 
@@ -308,11 +380,7 @@ public class PauseMenuController : MonoBehaviour
             return;
         }
 
-        SettingsManager.Instance?.Save();
-
-        PauseManager.Instance?.ReleasePause(this);
-
-        State = PauseMenuState.Closed;
+        ClosePauseMenu();
 
         SceneManager.LoadScene(
             pendingSceneName
@@ -352,12 +420,7 @@ public class PauseMenuController : MonoBehaviour
 
     private void OnDisable()
     {
-        if (!IsPaused)
-            return;
-
-        PauseManager.Instance
-            ?.ReleasePause(this);
-
-        State = PauseMenuState.Closed;
+        ClosePauseMenu();
+        RestorePlayerInput();
     }
 }

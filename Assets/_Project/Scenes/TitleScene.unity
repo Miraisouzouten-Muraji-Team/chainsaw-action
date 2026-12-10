@@ -476,6 +476,34 @@ PrefabInstance:
     m_TransformParent: {fileID: 0}
     m_Modifications:
     - target: {fileID: 233855450344079919, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_Enabled
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value:
+      objectReference: {fileID: 879400000000000012}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: OptionsMenuController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: OpenFromTitle
+      objectReference: {fileID: 0}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 233855450344079919, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: transitionType
       value: 0
       objectReference: {fileID: 0}
@@ -598,8 +626,128 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 1056142040764566641, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 879400000000000014}
   m_SourcePrefab: {fileID: 100100000, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+--- !u!1 &879400000000000013 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 1056142040764566641, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+  m_PrefabInstance: {fileID: 7410164984038034399}
+  m_PrefabAsset: {fileID: 0}
+--- !u!225 &879400000000000014
+CanvasGroup:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 879400000000000013}
+  m_Enabled: 1
+  m_Alpha: 1
+  m_Interactable: 1
+  m_BlocksRaycasts: 1
+  m_IgnoreParentGroups: 0
+--- !u!114 &879400000000000015 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+  m_PrefabInstance: {fileID: 7410164984038034399}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Button
+--- !u!1001 &879400000000000010
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications: []
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 635501ca603502046a0eaad52bbabd25, type: 3}
+--- !u!1001 &879400000000000011
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 4298369981794103726, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_Name
+      value: TitleOptions
+      objectReference: {fileID: 0}
+    - target: {fileID: 2789314328445415587, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 28134597552983682, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5895761429692320925, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 7219682617773834027, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4555449332108227371, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: titleControls
+      value:
+      objectReference: {fileID: 879400000000000014}
+    - target: {fileID: 4555449332108227371, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: titleSettingsButton
+      value:
+      objectReference: {fileID: 879400000000000015}
+    - target: {fileID: 4555449332108227371, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: titleInputModule
+      value:
+      objectReference: {fileID: 536079993}
+    - target: {fileID: 1225520726107714073, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value:
+      objectReference: {fileID: 879400000000000012}
+    - target: {fileID: 1225520726107714073, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: OptionsMenuController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 1225520726107714073, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: CloseFromTitle
+      objectReference: {fileID: 0}
+    - target: {fileID: 1225520726107714073, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1225520726107714073, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+--- !u!114 &879400000000000012 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 4555449332108227371, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+  m_PrefabInstance: {fileID: 879400000000000011}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9b1fd6099adf87e4c84bc652bc515542, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::OptionsMenuController
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -608,3 +756,5 @@ SceneRoots:
   - {fileID: 73971519}
   - {fileID: 7410164984038034399}
   - {fileID: 536079995}
+  - {fileID: 879400000000000010}
+  - {fileID: 879400000000000011}

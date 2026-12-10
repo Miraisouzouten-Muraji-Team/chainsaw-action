@@ -112458,7 +112458,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 3454130195425467301, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Layer
-      value: 12
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 3506330344640151480, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Layer
@@ -112676,6 +112676,10 @@ PrefabInstance:
       propertyPath: orthographic
       value: 1
       objectReference: {fileID: 0}
+    - target: {fileID: 6664937679246464238, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: DIGGING_FLOOR_SECONDS_TO_ZERO
+      value: 
+      objectReference: {fileID: 11400000, guid: 5ad56b5d13d198743bb27867269a81da, type: 2}
     - target: {fileID: 6870913615251527396, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Size.x
       value: 51.93625

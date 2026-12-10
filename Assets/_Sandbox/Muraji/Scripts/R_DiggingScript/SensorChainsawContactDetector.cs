@@ -247,6 +247,17 @@ public class SensorChainsawContactDetector : MonoBehaviour
             !health.IsDead;
     }
 
+    // 移動から敵へ派生する場合、接触攻撃1回で倒せるHPの敵を食い込み候補から外す。
+    internal static bool CanSelectEnemyDiggingContact(MonoBehaviour enemy, int movementContactDamage)
+    {
+        if (!CanReceiveEnemyHit(enemy)) return false;
+        if (movementContactDamage <= 0 || !(enemy is EnemyAttackHitReceiver))
+            return true;
+
+        return enemy.TryGetComponent(out EnemyHealth health) &&
+            health.CurrentHealth > movementContactDamage;
+    }
+
     // 壁の優先順位に隠されないように、Upperだけで天井を調べる。
     public bool TryGetCeilingContact(out SensorChainsawContact contact)
     {
@@ -474,7 +485,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         Vector3 ceilingPreviousNormal = default,
         bool allowEnemyDigging = true,
         Transform heldTerrainTip = null,
-        float terrainTipInset = 0f)
+        float terrainTipInset = 0f,
+        int movementContactDamage = 0)
     {
         contact = default;
 
@@ -527,7 +539,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
             currentSurface,
             ref contact,
             ref bestScore,
-            allowEnemyDigging
+            allowEnemyDigging,
+            movementContactDamage
         );
 
         CollectContacts(
@@ -931,7 +944,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
         ChainsawSurface currentSurface,
         ref SensorChainsawContact contact,
         ref float bestScore,
-        bool allowEnemyDigging = true)
+        bool allowEnemyDigging = true,
+        int movementContactDamage = 0)
     {
         if (!sensor.enabled || !sensor.gameObject.activeInHierarchy)
         {
@@ -990,7 +1004,7 @@ public class SensorChainsawContactDetector : MonoBehaviour
                 MonoBehaviour enemy =
                     FindAttackReceiver(target);
 
-                if (!CanReceiveEnemyHit(enemy))
+                if (!CanSelectEnemyDiggingContact(enemy, movementContactDamage))
                 {
                     continue;
                 }

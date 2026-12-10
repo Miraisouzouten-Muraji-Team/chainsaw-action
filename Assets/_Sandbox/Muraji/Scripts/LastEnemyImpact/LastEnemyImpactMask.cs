@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 internal static class LastEnemyImpactMask
 {
     private const float FIRST_SLASH_PROGRESS = 0.075f;
+    private const string BARRIER_SHADER_NAME = "Shader Graphs/SG_Barrier";
 
     private static readonly int BASE_MAP = Shader.PropertyToID("_BaseMap");
     private static readonly int MAIN_TEX = Shader.PropertyToID("_MainTex");
@@ -259,6 +260,10 @@ internal static class LastEnemyImpactMask
     private static Material ReadMask(Renderer renderer, Material source, int index, MaterialPropertyBlock overrides,
         Shader shader, float threshold, Bounds bounds, bool effect, bool primed, Mesh baked)
     {
+        // バリアはインパクトフレームのマスクに含めず、材質のテクスチャを読む前に除外する。
+        if (source != null && source.shader != null && source.shader.name == BARRIER_SHADER_NAME)
+            return null;
+
         renderer.GetPropertyBlock(overrides, index);
         if (overrides.isEmpty) renderer.GetPropertyBlock(overrides);
         bool particleMesh = renderer is ParticleSystemRenderer ps && ps.renderMode == ParticleSystemRenderMode.Mesh;

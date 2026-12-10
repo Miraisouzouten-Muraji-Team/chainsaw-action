@@ -13,6 +13,12 @@ public sealed class PlayerHealth : MonoBehaviour
     [Tooltip("実行中の現在HPです。自動更新される確認用の値です。")]
     [SerializeField] private float currentHealth;
 
+    [Tooltip("自動回復が始まってから画面演出が最大の濃さになるまでの秒数です。0なら即時表示します。")]
+    [SerializeField, Min(0f)] private float recoveryScreenFadeIn = 0.25f;
+
+    [Tooltip("自動回復が止まってから画面演出が消えるまでの秒数です。0なら即時に消します。")]
+    [SerializeField, Min(0f)] private float recoveryScreenFadeOut = 0.45f;
+
     private static readonly HashSet<PlayerHealth> activePlayers =
         new HashSet<PlayerHealth>();
 
@@ -36,10 +42,57 @@ public sealed class PlayerHealth : MonoBehaviour
     private bool initialized;
     private bool recoveryStarted;
     private double nextRecoveryTime;
+    private bool recoveryScreenVisible;
+    private float recoveryScreenStartOpacity;
+    private double recoveryScreenTransitionStart;
 
     public float CurrentHealth => currentHealth;
     public float MaxHealth => maxHealth;
     public bool IsDead => currentHealth <= 0f;
+
+    // 最初にHPが回復したフレームから、全快・再被弾・無効化までを回復中とする。
+    public bool IsAutoRecovering => initialized && isActiveAndEnabled && recoveryStarted &&
+        !IsDead && currentHealth < maxHealth && healthData != null && healthData.RecoveryAmount > 0f;
+
+    // このプレイヤーに割り当てた専用Volumeに反映する濃さを返す。
+    internal float RecoveryScreenOpacity => isActiveAndEnabled && !IsDead
+        ? EvaluateRecoveryScreenOpacity()
+        : 0f;
+
+    // フェード開始時と、回復終了後の余韻が残っている間も回復演出を優先する。
+    internal bool HasRecoveryScreenPriority => isActiveAndEnabled && !IsDead &&
+        (recoveryScreenVisible || RecoveryScreenOpacity > 0f);
+
+    // ゲーム時間で濃さを補間する。ヒットストップ中は現在の濃さを保つ。
+    private float EvaluateRecoveryScreenOpacity()
+    {
+        float target = recoveryScreenVisible ? 1f : 0f;
+        float duration = recoveryScreenVisible ? recoveryScreenFadeIn : recoveryScreenFadeOut;
+        if (duration <= 0f || recoveryScreenStartOpacity == target)
+            return target;
+
+        float elapsed = (float)(Time.timeAsDouble - recoveryScreenTransitionStart);
+        return Mathf.SmoothStep(recoveryScreenStartOpacity, target, Mathf.Clamp01(elapsed / duration));
+    }
+
+    // 切り替え時の濃さから補間し、フェード途中で反転しても表示を飛ばさない。
+    private void SetRecoveryScreenVisible(bool visible)
+    {
+        if (recoveryScreenVisible == visible)
+            return;
+
+        recoveryScreenStartOpacity = EvaluateRecoveryScreenOpacity();
+        recoveryScreenTransitionStart = Time.timeAsDouble;
+        recoveryScreenVisible = visible;
+    }
+
+    // 死亡・リスポーン・無効化で回復演出を即時に消す。
+    private void ClearRecoveryScreen()
+    {
+        recoveryScreenVisible = false;
+        recoveryScreenStartOpacity = 0f;
+        recoveryScreenTransitionStart = 0d;
+    }
 
     // 現在HPと最大HP、HPが0になった瞬間を外部へ通知する。
     public event Action<float, float> HealthChanged;
@@ -132,6 +185,7 @@ public sealed class PlayerHealth : MonoBehaviour
             playerSound?.PlayAutoHealStart();
         }
         currentHealth = recoveredHealth;
+        SetRecoveryScreenVisible(IsAutoRecovering);
         HealthChanged?.Invoke(currentHealth, maxHealth);
     }
 
@@ -151,6 +205,7 @@ public sealed class PlayerHealth : MonoBehaviour
     private void OnDisable()
     {
         activePlayers.Remove(this);
+        ClearRecoveryScreen();
         ResetBonusFloorContact();
     }
 
@@ -303,6 +358,8 @@ public sealed class PlayerHealth : MonoBehaviour
         // 敵の攻撃とダメージ床のどちらでも、受けた時点で回復待ち時間を数え直す。
         ResetRecoveryTimer();
         bool died = IsDead;
+        if (died) ClearRecoveryScreen();
+        else SetRecoveryScreenVisible(false);
         HealthChanged?.Invoke(currentHealth, maxHealth);
         if (died) Died?.Invoke();
     }
@@ -316,6 +373,7 @@ public sealed class PlayerHealth : MonoBehaviour
         ResetBonusFloorContact();
         currentHealth = maxHealth;
         ResetRecoveryTimer();
+        ClearRecoveryScreen();
         HealthChanged?.Invoke(currentHealth, maxHealth);
         HealthRestored?.Invoke();
     }

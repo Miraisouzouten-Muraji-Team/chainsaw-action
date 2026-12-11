@@ -15,6 +15,7 @@ public class DiagonalClipImage : Image
 
     [Tooltip("表示する割合。斜め線の傾きを合わせるため使用します。基本は１(全表示)に設定してください。")]
     [SerializeField, Range(0f, 1f)] private float visibleRatio = 1f;
+    public float VisibleRatio => visibleRatio;//読み取り専用プロパティ
 
     /// <summary>
     /// 表示割合を設定する。

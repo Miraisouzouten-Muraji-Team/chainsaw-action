@@ -1254,7 +1254,19 @@ public class EnemyStateMachine : MonoBehaviour
         }
         finally
         {
-            Destroy(gameObject);
+            try
+            {
+                if (TryGetComponent<EnemyCutPieceBurst>(out var burst))
+                    burst.StopBurst();
+                if (TryGetComponent<EnemyMeshCutter>(out var cutter))
+                    cutter.ReturnDeathPieces();
+                if (TryGetComponent<EnemyDiggingMeshDeathEffect>(out var digging))
+                    digging.ReturnDeathPieces();
+            }
+            finally
+            {
+                Destroy(gameObject);
+            }
         }
     }
 

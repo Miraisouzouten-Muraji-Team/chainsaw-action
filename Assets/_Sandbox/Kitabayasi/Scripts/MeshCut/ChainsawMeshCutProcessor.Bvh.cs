@@ -43,7 +43,7 @@ public sealed partial class ChainsawMeshCutProcessor
     };
 
     private static TriangleBvh BuildTriangleBvh(
-        List<Vector3> vertices, List<List<int>> indices)
+        List<Vector3> vertices, List<List<int>> indices, bool buildBounds)
     {
         for (int vertex = 0; vertex < vertices.Count; vertex++)
         {
@@ -84,12 +84,13 @@ public sealed partial class ChainsawMeshCutProcessor
         {
             Nodes = nodes.ToArray(),
             Triangles = new BvhTriangle[triangleCount],
-            Bounds = new BvhBounds[nodes.Count],
+            Bounds = buildBounds ? new BvhBounds[nodes.Count] : null,
             SubMeshTriangleCounts = subMeshCounts
         };
         for (int triangle = 0; triangle < triangleCount; triangle++)
             bvh.Triangles[triangle] = sortedTriangles[triangle].Triangle;
-        UpdateBvhBounds(bvh, vertices, indices, bvh.Bounds, null);
+        if (buildBounds)
+            UpdateBvhBounds(bvh, vertices, indices, bvh.Bounds);
         return bvh;
     }
 
@@ -137,7 +138,7 @@ public sealed partial class ChainsawMeshCutProcessor
 
     private static void UpdateBvhBounds(
         TriangleBvh bvh, List<Vector3> vertices, List<List<int>> indices,
-        BvhBounds[] bounds, bool[] referencedVertices)
+        BvhBounds[] bounds)
     {
         // 子が後ろに並ぶので、末尾からリーフを更新すると親に必要なBoundsが揃っている。
         for (int index = bvh.Nodes.Length - 1; index >= 0; index--)
@@ -164,8 +165,6 @@ public sealed partial class ChainsawMeshCutProcessor
                 Vector3 positionA = vertices[a], positionB = vertices[b], positionC = vertices[c];
                 min = Vector3.Min(min, Vector3.Min(positionA, Vector3.Min(positionB, positionC)));
                 max = Vector3.Max(max, Vector3.Max(positionA, Vector3.Max(positionB, positionC)));
-                if (referencedVertices != null)
-                    referencedVertices[a] = referencedVertices[b] = referencedVertices[c] = true;
             }
             bounds[index] = new BvhBounds { Min = min, Max = max };
         }

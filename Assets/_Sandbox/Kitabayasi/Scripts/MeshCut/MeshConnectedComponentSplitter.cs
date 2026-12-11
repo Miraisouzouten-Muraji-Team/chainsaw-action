@@ -20,62 +20,17 @@ public sealed class MeshConnectedComponentSplitter
     private const float MIN_POSITION_EPSILON = 0.000001f;
     private const double POSITION_CELL_SIZE_EPSILON_MULTIPLIER = 2.0;
 
-    // 1体目と2体目以降のBuildComponentMesh Allocation差分を起動時へ移すための調整値。
-    // Enemy頂点数の上限ではなく、Profiler結果に応じてこの1箇所だけを調整する。
-    private const int COMPONENT_MESH_SCRATCH_LIST_WARMUP_CAPACITY = 65536;
-
-    // UnityEngine.Pool.ListPool<T>へ返すとuGUI等の別システムが同じListを取得できるため、
-    // BuildComponentMesh専用のScratch Bufferはこのクラスが所有し続ける。
-    // 現在の呼び出しは同期Main Thread上で完結し、同時・再入実行しないことを前提とする。
-    private static readonly List<Vector3> componentVerticesScratch =
-        new List<Vector3>();
-
-    private static readonly List<Vector3> componentNormalsScratch =
-        new List<Vector3>();
-
-    private static readonly List<Vector2> componentUvScratch =
-        new List<Vector2>();
-
-    private static readonly List<Vector3> componentEmissionUvScratch =
-        new List<Vector3>();
-
-    private static readonly List<Vector4> componentTangentsScratch =
-        new List<Vector4>();
-
+    private static readonly List<Vector3> componentEmissionUvScratch = new();
+    private static readonly List<List<int>> componentTrianglesBySubMesh = new();
     private static bool isComponentMeshScratchInUse;
 
-    // SubMesh別Triangle Listは現在のSplitter内で再利用する。
-    // 内側ListまでPool化すると返却責務が複雑になるため、今回のEnemy間Pool化対象には含めない。
-    private readonly List<List<int>> componentTrianglesBySubMesh =
-        new List<List<int>>();
-
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-    private static void WarmUpComponentMeshScratchBuffers()
+    internal static void ResetScratch()
     {
-        isComponentMeshScratchInUse = false;
-
-        componentVerticesScratch.Clear();
-        componentNormalsScratch.Clear();
-        componentUvScratch.Clear();
+        if (isComponentMeshScratchInUse)
+            return;
+        componentTrianglesBySubMesh.Clear();
         componentEmissionUvScratch.Clear();
-        componentTangentsScratch.Clear();
-
-        // 初回Enemy死亡フレームへ集中していたBacking Arrayの拡張Allocationを
-        // Scene内MonoBehaviourのAwakeより前へ移し、その後も専用Scratchとして保持する。
-        EnsureWarmupCapacity(componentVerticesScratch);
-        EnsureWarmupCapacity(componentNormalsScratch);
-        EnsureWarmupCapacity(componentUvScratch);
-        EnsureWarmupCapacity(componentTangentsScratch);
-    }
-
-    private static void EnsureWarmupCapacity<T>(List<T> list)
-    {
-        // 既により大きなCapacityまで成長済みの場合は縮小しない。
-        // 現在のUnity/C# API互換範囲ではEnsureCapacityを使わず、同じ目的をCapacityで満たす。
-        if (list.Capacity < COMPONENT_MESH_SCRATCH_LIST_WARMUP_CAPACITY)
-        {
-            list.Capacity = COMPONENT_MESH_SCRATCH_LIST_WARMUP_CAPACITY;
-        }
+        componentEmissionUvScratch.Capacity = 0;
     }
 
     /// <summary>
@@ -246,10 +201,10 @@ public sealed class MeshConnectedComponentSplitter
         int[] groupedTriangleIndices = null;
         int[] destinationVertexIndexBySourceVertexIndex = null;
         int[] destinationVertexGenerationBySourceVertexIndex = null;
-        List<Vector3> componentVertices = componentVerticesScratch;
-        List<Vector3> componentNormals = componentNormalsScratch;
-        List<Vector2> componentUv = componentUvScratch;
-        List<Vector4> componentTangents = componentTangentsScratch;
+        List<Vector3> componentVertices = null;
+        List<Vector3> componentNormals = null;
+        List<Vector2> componentUv = null;
+        List<Vector4> componentTangents = null;
         bool componentMeshScratchAcquired = false;
 
         try
@@ -344,6 +299,16 @@ public sealed class MeshConnectedComponentSplitter
                 }
                 }
 
+            // Union後は辺表とrankを参照しない。出力の作業領域を借りる前に返す。
+            ReturnPooledArray(rank);
+            rank = null;
+            ReturnPooledArray(edgeKeys);
+            edgeKeys = null;
+            ReturnPooledArray(edgeOwnerTriangles);
+            edgeOwnerTriangles = null;
+            ReturnPooledArray(edgeOccupied);
+            edgeOccupied = null;
+
             int componentCount = 0;
 
                 {
@@ -404,11 +369,12 @@ public sealed class MeshConnectedComponentSplitter
                     return true;
                 }
 
-                componentStarts = ArrayPool<int>.Shared.Rent(triangleCount);
-                componentWriteCursor =
-                    ArrayPool<int>.Shared.Rent(triangleCount);
-                groupedTriangleIndices =
-                    ArrayPool<int>.Shared.Rent(triangleCount);
+                // UnionとRootマッピングは完了済み。以降はその領域を出力の並べ替えに使う。
+                componentStarts = ArrayPool<int>.Shared.Rent(componentCount);
+                componentWriteCursor = rootToComponent;
+                rootToComponent = null;
+                groupedTriangleIndices = parent;
+                parent = null;
                 firstTriangleIndexBySubMesh =
                     ArrayPool<int>.Shared.Rent(trianglesBySubMesh.Count + 1);
                 destinationVertexIndexBySourceVertexIndex =
@@ -468,12 +434,10 @@ public sealed class MeshConnectedComponentSplitter
             isComponentMeshScratchInUse = true;
             componentMeshScratchAcquired = true;
 
-            PrepareComponentMeshScratchBuffers(
-                trianglesBySubMesh.Count,
-                componentVertices,
-                componentNormals,
-                componentUv,
-                componentTangents);
+            (componentVertices, componentNormals, componentUv, componentTangents) =
+                MeshPlaneSplitter.AcquireComponentAttributes();
+            while (componentTrianglesBySubMesh.Count < trianglesBySubMesh.Count)
+                componentTrianglesBySubMesh.Add(new List<int>());
 
             // Source Vertex Indexは0..Count-1の連続整数なのでHash Dictionaryを使わず直接参照する。
             // Generation配列によりComponent切替時の全配列初期化を不要にする。
@@ -556,12 +520,7 @@ public sealed class MeshConnectedComponentSplitter
 
             if (componentMeshScratchAcquired)
             {
-                // Countだけを破棄し、CapacityとList自体の所有権はSplitter専用Scratchへ残す。
-                // 共有Poolへ返さないため、uGUIや他システムに事前確保済みBacking Arrayを取得されない。
-                componentVertices.Clear();
-                componentNormals.Clear();
-                componentUv.Clear();
-                componentTangents.Clear();
+                MeshPlaneSplitter.ReleaseComponentAttributes(componentVertices, componentNormals, componentUv, componentTangents);
                 isComponentMeshScratchInUse = false;
             }
         }
@@ -1042,33 +1001,6 @@ public sealed class MeshConnectedComponentSplitter
         }
     }
 
-    private void PrepareComponentMeshScratchBuffers(
-        int requiredSubMeshCount,
-        List<Vector3> componentVertices,
-        List<Vector3> componentNormals,
-        List<Vector2> componentUv,
-        List<Vector4> componentTangents)
-    {
-        // 前回利用時の要素を持ち越さず、CapacityだけをEnemy間で再利用する。
-        // 起動時の事前確保を超えた場合だけ、実際に必要な分まで自然成長させる。
-        componentVertices.Clear();
-        componentNormals.Clear();
-        componentUv.Clear();
-        componentTangents.Clear();
-
-        for (int subMeshIndex = 0;
-             subMeshIndex < componentTrianglesBySubMesh.Count;
-             subMeshIndex++)
-        {
-            componentTrianglesBySubMesh[subMeshIndex].Clear();
-        }
-
-        while (componentTrianglesBySubMesh.Count < requiredSubMeshCount)
-        {
-            componentTrianglesBySubMesh.Add(new List<int>());
-        }
-    }
-
     private static void ReturnPooledArray<T>(T[] array)
     {
         if (array != null)
@@ -1098,7 +1030,7 @@ public sealed class MeshConnectedComponentSplitter
         {
             mesh.name = $"{meshNamePrefix}_Component_00";
             // BuilderのListと増分計算済みBoundsを使い、属性のコピーや頂点の再走査を避ける。
-            PopulateComponentMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+            PopulatePieceMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
                 trianglesBySubMesh.Count, emissionUv, sourceBounds);
             return mesh;
         }
@@ -1265,7 +1197,7 @@ public sealed class MeshConnectedComponentSplitter
         {
             mesh.name = $"{meshNamePrefix}_Component_{componentIndex:D2}";
             var bounds = new Bounds((minimum + maximum) * 0.5f, maximum - minimum);
-            PopulateComponentMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+            PopulatePieceMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
                 sourceTrianglesBySubMesh.Count, sourceEmissionUv != null ? componentEmissionUvScratch : null, bounds);
             return mesh;
         }
@@ -1276,13 +1208,14 @@ public sealed class MeshConnectedComponentSplitter
         }
     }
 
-    private static void PopulateComponentMesh(
+    internal static void PopulatePieceMesh(
         Mesh mesh, List<Vector3> vertices, List<Vector3> normals, List<Vector2> uv,
         List<Vector4> tangents, bool hasTangents, List<List<int>> trianglesBySubMesh,
         int subMeshCount, List<Vector3> emissionUv, Bounds bounds)
     {
         mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
-        mesh.SetVertices(vertices);
+        // MeshのBoundsはBuilderまたは頂点リマップ処理で算出済み。
+        mesh.SetVertices(vertices, 0, vertices.Count, MeshUpdateFlags.DontRecalculateBounds);
         mesh.SetNormals(normals);
         mesh.SetUVs(0, uv);
         if (emissionUv != null)

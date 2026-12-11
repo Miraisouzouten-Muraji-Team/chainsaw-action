@@ -19,42 +19,81 @@ internal static class MeshCutValidation
     private static readonly MethodInfo Split = typeof(MeshPlaneSplitter).GetMethod(
         "TrySplitConnectedPieces", BindingFlags.Instance | BindingFlags.NonPublic);
 
-    private static readonly MethodInfo ExportConnectivity = typeof(ChainsawMeshCutProcessor).GetMethod(
-        "ExportSkinnedConnectivity", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo ExportPreparedSource = typeof(ChainsawMeshCutProcessor).GetMethod(
+        "ExportPreparedSource", BindingFlags.Static | BindingFlags.NonPublic);
     private static readonly MethodInfo PrepareSource = typeof(ChainsawMeshCutProcessor).GetMethod(
         "PrepareSourceMesh", BindingFlags.Static | BindingFlags.NonPublic);
     private const string ChargeConnectivityPath =
         "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/ChargeEnemy/ChargeEnemyConnectivity.bytes";
 
-    [MenuItem("Tools/Enemy/Mesh Cut Validation/Generate Selected Skinned Mesh Connectivity")]
-    private static void GenerateSelectedConnectivity()
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Bake Selected Enemy Prepared Source")]
+    private static void BakeSelectedPreparedSource()
     {
-        Mesh mesh = Selection.activeObject as Mesh;
-        if (mesh == null && Selection.activeGameObject != null)
-            mesh = Selection.activeGameObject.GetComponentInChildren<SkinnedMeshRenderer>(true)?.sharedMesh;
-        if (mesh == null) throw new InvalidOperationException("MeshまたはSkinnedMeshRendererを選択してください。");
-        string path = EditorUtility.SaveFilePanelInProject("Save source connectivity", mesh.name + "Connectivity",
-            "bytes", "Assign the saved TextAsset and the original Mesh to EnemyMeshCutter.");
-        if (!string.IsNullOrEmpty(path)) Export(mesh, path);
+        string path = AssetDatabase.GetAssetPath(Selection.activeObject);
+        if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("ProjectでEnemy Prefabを選択してください。");
+        BakePrefabPreparedSource(path);
     }
 
-    [MenuItem("Tools/Enemy/Mesh Cut Validation/Regenerate ChargeEnemy Connectivity")]
-    private static void GenerateChargeConnectivity()
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Bake Prepared Sources for Enemy Prefabs")]
+    private static void BakeAllPreparedSources()
     {
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ChargeEnemyPath);
-        using var cutter = new SerializedObject(prefab.GetComponent<EnemyMeshCutter>());
+        foreach (string name in new[] { "ChargeEnemy", "SandBag", "OldDroneEnemy", "NewDroneEnemy" })
+            BakePrefabPreparedSource($"Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/{name}.prefab");
+    }
+
+    private static void BakePrefabPreparedSource(string prefabPath)
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("Play Modeを終了してから事前計算してください。");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+        var component = prefab != null ? prefab.GetComponent<EnemyMeshCutter>() : null;
+        if (component == null)
+            throw new InvalidOperationException($"EnemyMeshCutterが見つかりません。{prefabPath}");
+
+        using var cutter = new SerializedObject(component);
         var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
-        Export(renderer.sharedMesh, ChargeConnectivityPath);
-    }
+        var filter = (MeshFilter)cutter.FindProperty("targetMeshFilter").objectReferenceValue;
+        Mesh mesh = renderer != null ? renderer.sharedMesh : filter != null ? filter.sharedMesh : null;
+        if (mesh == null || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId))
+            throw new InvalidOperationException($"切断元のMeshアセットが見つかりません。{prefabPath}");
 
-    private static void Export(Mesh mesh, string path)
-    {
-        var bytes = (byte[])ExportConnectivity.Invoke(null, new object[] { mesh });
-        if (bytes == null) throw new InvalidOperationException($"接続情報を取得できません。Mesh={mesh.name}");
-        File.WriteAllBytes(path, bytes);
-        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId);
-        Debug.Log($"[MeshCutValidation] Exported {mesh.name}: Readable={mesh.isReadable}, Vertices={mesh.vertexCount}, BlendShapes={mesh.blendShapeCount}, Bytes={bytes.Length}, GUID={guid}, FileID={fileId}");
+        var bytes = (byte[])ExportPreparedSource.Invoke(null, new object[] { mesh, renderer != null });
+        if (bytes == null)
+            throw new InvalidOperationException($"事前計算データを生成できません。Mesh={mesh.name}");
+
+        const string enemyFolder = "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy";
+        const string outputFolder = enemyFolder + "/PreparedSources";
+        string path;
+        var charge = AssetDatabase.LoadAssetAtPath<GameObject>(ChargeEnemyPath);
+        using var chargeCutter = new SerializedObject(charge.GetComponent<EnemyMeshCutter>());
+        var chargeRenderer = (SkinnedMeshRenderer)chargeCutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
+        if (renderer != null && mesh == chargeRenderer.sharedMesh)
+        {
+            // 旧バージョンのアセットを同じGUIDのまま更新する。
+            path = ChargeConnectivityPath;
+        }
+        else
+        {
+            if (!AssetDatabase.IsValidFolder(outputFolder))
+                AssetDatabase.CreateFolder(enemyFolder, "PreparedSources");
+            string geometry = renderer != null ? "Skinned" : "Fixed";
+            path = $"{outputFolder}/{guid}_{fileId}_{geometry}.bytes";
+        }
+
+        if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+        {
+            File.WriteAllBytes(path, bytes);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        }
+        var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+        if (asset == null)
+            throw new InvalidOperationException($"事前計算アセットをインポートできません。{path}");
+        cutter.FindProperty("preparedSourceMesh").objectReferenceValue = mesh;
+        cutter.FindProperty("preparedSourceAsset").objectReferenceValue = asset;
+        if (cutter.ApplyModifiedPropertiesWithoutUndo())
+            PrefabUtility.SavePrefabAsset(prefab);
+        Debug.Log($"[MeshCutValidation] Prepared source {mesh.name}, vertices={mesh.vertexCount}, bytes={bytes.Length}, asset={path}", prefab);
     }
 
     [MenuItem("Tools/Enemy/Mesh Cut Validation/Normal Cut Optimization Comparison")]
@@ -74,7 +113,7 @@ internal static class MeshCutValidation
                 using var cutter = new SerializedObject(instance.GetComponent<EnemyMeshCutter>());
                 var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
                 var filter = (MeshFilter)cutter.FindProperty("targetMeshFilter").objectReferenceValue;
-                var asset = (TextAsset)cutter.FindProperty("skinnedConnectivityAsset").objectReferenceValue;
+                var asset = (TextAsset)cutter.FindProperty("preparedSourceAsset").objectReferenceValue;
                 var rangeAxis = (MeshCutRangeAxis)cutter.FindProperty("cutRangeAxis").enumValueIndex;
                 float rangeMin = cutter.FindProperty("cutRangeMinimumNormalized").floatValue;
                 float rangeMax = cutter.FindProperty("cutRangeMaximumNormalized").floatValue;
@@ -82,7 +121,7 @@ internal static class MeshCutValidation
                 int directionSamples = cutter.FindProperty("cutDirectionSampleCount").intValue;
                 bool singlePiece = cutter.FindProperty("keepCutSidesAsSinglePieces").boolValue;
                 Mesh original = renderer != null ? renderer.sharedMesh : filter.sharedMesh;
-                if (original != cutter.FindProperty("skinnedConnectivitySource").objectReferenceValue) asset = null;
+                if (original != cutter.FindProperty("preparedSourceMesh").objectReferenceValue) asset = null;
                 Debug.Log($"[MeshCutModel] Enemy={name}, Mesh={original.name}, Path={AssetDatabase.GetAssetPath(original)}, Skinned={renderer != null}, Readable={original.isReadable}, Vertices={original.vertexCount}, BlendShapes={original.blendShapeCount}, Asset={asset != null}");
                 PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });
                 PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });

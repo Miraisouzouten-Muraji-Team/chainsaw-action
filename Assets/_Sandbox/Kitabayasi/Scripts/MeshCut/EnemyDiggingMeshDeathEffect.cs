@@ -140,18 +140,11 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private float playerPushInitialDelay = 0.15f;
 
 
-    private readonly List<GameObject> pieceObjects =
-        new List<GameObject>(BakedPieceCount);
-
-    private readonly List<EnemyCutPieceShell> preGeneratedPieceObjects =
-        new List<EnemyCutPieceShell>(BakedPieceCount);
+    private readonly List<EnemyCutPieceShell> pieceObjects = new();
 
     private readonly EnemyPlayerReference playerReference =
         new EnemyPlayerReference();
 
-    // 同じ分割元のPiece間でMaterial配列を共有する。分割元が変わるたびにキャッシュを破棄する。
-    private readonly Dictionary<int, Material[]> pieceMaterialsBySubMeshCount =
-        new Dictionary<int, Material[]>();
     private static MaterialPropertyBlock cutBoundaryProperties;
 
     private int SourceCount => secondaryTargetMeshFilter != null ? 2 : 1;
@@ -181,7 +174,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         activityStateMachine = GetComponentInParent<EnemyStateMachine>();
         if (TryValidatePieceCounts(out string reason))
         {
-            PreGeneratePieceObjects();
+            EnemyCutPiecePool.Reserve(gameObject.scene, TotalPieceCount);
         }
         else
         {
@@ -428,7 +421,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
                 {
                     try
                     {
-                        CleanupFailedPieceCreation();
+                        ReturnDeathPieces();
                     }
                     finally
                     {
@@ -477,7 +470,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
              i++)
         {
             GameObject pieceObject =
-                pieceObjects[i];
+                pieceObjects[i].Object;
 
             if (pieceObject != null)
             {
@@ -684,7 +677,7 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     private void CreatePieceObjects(Renderer sourceRenderer, Material[] sourceMaterials,
         Renderer secondaryRenderer, Material[] secondaryMaterials)
     {
-        pieceMaterialsBySubMeshCount.Clear();
+        using var materialsLease = UnityEngine.Pool.DictionaryPool<int, Material[]>.Get(out var pieceMaterialsBySubMeshCount);
         playerReference.TryGetPlayerTransform(out Transform playerRoot);
 
         bool applyCutBoundary = bakedCutBoundaryTexture != null &&
@@ -698,9 +691,9 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
                 pieceMaterialsBySubMeshCount.Clear();
             }
             Material[] originalMaterials = isSecondary ? secondaryMaterials : sourceMaterials;
-            Material[] materials = BuildPieceMaterials(originalMaterials, mesh.subMeshCount);
-            EnemyCutPieceShell piece = GetOrCreatePieceObject(index);
-            pieceObjects.Add(piece.Object);
+            Material[] materials = BuildPieceMaterials(originalMaterials, mesh.subMeshCount, pieceMaterialsBySubMeshCount);
+            EnemyCutPieceShell piece = EnemyCutPiecePool.Rent(gameObject.scene);
+            pieceObjects.Add(piece);
             ConfigurePieceObject(piece, index, mesh, materials, originalMaterials.Length, applyCutBoundary,
                 isSecondary ? secondaryRenderer : sourceRenderer, playerRoot);
         }
@@ -711,7 +704,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     /// </summary>
     private Material[] BuildPieceMaterials(
         IReadOnlyList<Material> sourceMaterials,
-        int pieceSubMeshCount)
+        int pieceSubMeshCount,
+        Dictionary<int, Material[]> pieceMaterialsBySubMeshCount)
     {
         if (pieceMaterialsBySubMeshCount.TryGetValue(
                 pieceSubMeshCount, out Material[] cachedMaterials))
@@ -735,79 +729,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         return pieceMaterials;
     }
 
-    /// <summary>
-    /// くい込み死亡Piece用GameObjectと必要Componentを死亡前に生成する。
-    /// </summary>
-    private void PreGeneratePieceObjects()
-    {
-        for (int pieceIndex = 0;
-             pieceIndex < TotalPieceCount;
-             pieceIndex++)
-        {
-            EnemyCutPieceShell piece =
-                CreatePieceShell(
-                    $"{name}_PreGeneratedDiggingPiece_{pieceIndex:D2}");
-
-            preGeneratedPieceObjects.Add(
-                piece);
-        }
-    }
-
-    /// <summary>
-    /// 事前生成範囲内なら既存の殻を返し、殻が失われていた場合のみ死亡時に追加生成する。
-    /// </summary>
-    private EnemyCutPieceShell GetOrCreatePieceObject(
-        int pieceIndex)
-    {
-        if (pieceIndex < preGeneratedPieceObjects.Count)
-        {
-            EnemyCutPieceShell piece = preGeneratedPieceObjects[pieceIndex];
-            if (!piece.TryResolveComponents(requiresBoxCollider: false))
-            {
-                GameObject unusablePiece = piece.Object;
-                piece = CreatePieceShell($"{name}_FallbackDiggingPiece_{pieceIndex:D2}");
-                DestroyRuntimeObject(unusablePiece);
-            }
-            preGeneratedPieceObjects[pieceIndex] = piece;
-            return piece;
-        }
-
-        return CreatePieceShell(
-            $"{name}_FallbackDiggingPiece_{pieceIndex:D2}");
-    }
-
-    /// <summary>
-    /// Meshを持たないくい込み死亡Piece用の殻を作る。
-    /// </summary>
-    /// <remarks>
-    /// GameObjectを先に非アクティブ化してからCollider/Rigidbodyを追加し、
-    /// 使用前の殻がPhysicsシミュレーションへ参加しないようにする。
-    /// </remarks>
-    private EnemyCutPieceShell CreatePieceShell(
-        string objectName)
-    {
-        var pieceObject = new GameObject(objectName);
-        try
-        {
-            pieceObject.SetActive(false);
-            pieceObject.transform.SetParent(transform, false);
-            MeshFilter meshFilter = pieceObject.AddComponent<MeshFilter>();
-            MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
-            CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>();
-            Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
-            EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
-            return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer, capsuleCollider, rigidbody, pushReaction);
-        }
-        catch
-        {
-            DestroyRuntimeObject(pieceObject);
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// 事前生成済み、または不足時に追加生成した殻へ死亡時固有のPiece設定を適用する。
-    /// </summary>
     private void ConfigurePieceObject(
         EnemyCutPieceShell piece,
         int pieceIndex,
@@ -905,7 +826,6 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         pieceCollider.isTrigger =
             false;
 
-        // 死亡処理で事前生成PieceのColliderが無効化されるため、分割後に衝突判定を復帰させる。
         pieceCollider.enabled =
             true;
 
@@ -1052,63 +972,9 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
             source.sortingOrder;
     }
 
-    private void CleanupFailedPieceCreation()
-    {
-        for (int i = 0;
-             i < pieceObjects.Count;
-             i++)
-        {
-            GameObject pieceObject = pieceObjects[i];
+    internal void ReturnDeathPieces() => EnemyCutPiecePool.ReleaseAll(pieceObjects);
 
-            if (pieceObject == null)
-            {
-                continue;
-            }
-
-            if (i < preGeneratedPieceObjects.Count && preGeneratedPieceObjects[i].Object == pieceObject)
-            {
-                EnemyCutPieceShell piece = preGeneratedPieceObjects[i];
-                // 事前生成殻はEnemy初期化時の生成コストを再利用するため破棄せず戻す。
-                // Mesh参照を外し、再試行できるInactive状態へ戻す。
-                pieceObject.SetActive(
-                    false);
-
-                MeshFilter meshFilter = piece.MeshFilter != null
-                    ? piece.MeshFilter : pieceObject.GetComponent<MeshFilter>();
-                MeshRenderer meshRenderer = piece.MeshRenderer != null
-                    ? piece.MeshRenderer : pieceObject.GetComponent<MeshRenderer>();
-                if (meshRenderer != null)
-                {
-                    if (bakedCutBoundaryTexture != null)
-                    {
-                        int materialCount = meshRenderer.sharedMaterials.Length;
-                        for (int slot = 0; slot < materialCount; slot++)
-                            meshRenderer.SetPropertyBlock(null, slot);
-                    }
-                    meshRenderer.sharedMaterials = System.Array.Empty<Material>();
-                }
-                if (meshFilter != null)
-                    meshFilter.sharedMesh = null;
-                if (piece.CapsuleCollider != null)
-                    piece.CapsuleCollider.enabled = false;
-
-                pieceObject.transform.SetParent(
-                    transform,
-                    false);
-            }
-            else
-            {
-                pieceObject.SetActive(
-                    false);
-
-                DestroyRuntimeObject(
-                    pieceObject);
-            }
-        }
-
-        pieceObjects.Clear();
-        pieceMaterialsBySubMeshCount.Clear();
-    }
+    private void OnDestroy() => EnemyCutPiecePool.ReleaseAll(pieceObjects, discard: true);
 
 #if UNITY_EDITOR
     private void OnValidate()
@@ -1150,21 +1016,4 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
         Debug.LogError($"[EnemyDiggingBakedPieces] '{name}' の死亡破片を生成できませんでした。{reason}", this);
     }
 
-    private static void DestroyRuntimeObject(
-        GameObject targetObject)
-    {
-        if (targetObject == null)
-        {
-            return;
-        }
-
-        if (Application.isPlaying)
-        {
-            Destroy(targetObject);
-        }
-        else
-        {
-            DestroyImmediate(targetObject);
-        }
-    }
 }

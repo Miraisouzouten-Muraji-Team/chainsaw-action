@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Pool;
+using UnityEngine.Serialization;
 
 /// <summary>
 /// Enemy死亡時に切断対象Meshを取得し、
@@ -100,16 +101,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [Min(1.1f)]
     private float minimumCapsuleAspectRatio = 1.5f;
 
-    [Header("分割片事前生成")]
-
-    [Tooltip(
-        "通常攻撃死亡用Piece GameObjectを死亡前に準備する個数。" +
-        "Connected Componentにより最終Piece数はモデルと切断位置で変化する。" +
-        "不足分だけ死亡時に従来方式で追加生成する。")]
-    [SerializeField]
-    [Min(0)]
-    private int preGeneratedPieceCount;
-
     [Header("切断Piece構成")]
 
     [Tooltip(
@@ -151,13 +142,15 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private bool usePrebuiltConnectivity = true;
 
-    [Tooltip("Read/Write無効のSkinnedMesh用にEditorで生成した元Meshの接続データ。")]
+    [Tooltip("切断元Meshの接続、面の連結成分、BVHの事前計算データ。")]
+    [FormerlySerializedAs("skinnedConnectivityAsset")]
     [SerializeField]
-    private TextAsset skinnedConnectivityAsset;
+    private TextAsset preparedSourceAsset;
 
-    [Tooltip("接続データを抽出した元Mesh。RendererのsharedMeshと同じ場合にだけ接続データを使う。")]
+    [Tooltip("事前計算データを生成した元Mesh。")]
+    [FormerlySerializedAs("skinnedConnectivitySource")]
     [SerializeField]
-    private Mesh skinnedConnectivitySource;
+    private Mesh preparedSourceMesh;
 
     [Tooltip("正常な切断境界では修復用データを省略し、複雑な境界は従来の断面生成へ渡す。")]
     [SerializeField]
@@ -181,8 +174,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     [SerializeField]
     private bool enableDiagnosticLogs = false;
 
-    private readonly ChainsawMeshCutProcessor cutProcessor =
-        new ChainsawMeshCutProcessor();
+    // 通常切断は同期処理。頂点・候補の状態は呼出し単位で保持する。
+    private static ChainsawMeshCutProcessor cutProcessor;
 
     private Texture2D cutBoundaryTexture;
     // SetPropertyBlockは値をコピーする。Piece有効化中の再入でも使用中のBlockを共有しない。
@@ -192,13 +185,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private readonly List<Mesh> runtimePieceMeshes =
         new List<Mesh>();
 
-    private readonly List<GameObject> pieceObjects =
-        new List<GameObject>();
-
-    // 死亡フレームでGameObject生成とAddComponentを行わないための事前生成殻。
-    // Mesh依存のTransform・Renderer・Collider・Rigidbody設定は死亡時まで確定しない。
-    private readonly List<EnemyCutPieceShell> preGeneratedPieceObjects =
-        new List<EnemyCutPieceShell>();
+    private readonly List<EnemyCutPieceShell> pieceObjects = new();
 
     private readonly EnemyPlayerReference playerReference =
         new EnemyPlayerReference();
@@ -233,13 +220,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private Dictionary<string, string> lastGizmoDiagnosticMessages;
 #endif
 
-    private void Awake()
-    {
-        PreGeneratePieceObjects();
-    }
-
     private void OnEnable()
     {
+        EnemyCutPiecePool.Reserve(gameObject.scene, 2);
         // 死亡方式はシリアライズ済みの設定から読み取り、StateMachineのAwake順序に依存しない。
         sourcePreparationDeferred = TryGetComponent(out EnemyStateMachine stateMachine) &&
             stateMachine.UsesExistingModelsForNormalDeath;
@@ -252,9 +235,13 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         Mesh sharedMesh = targetSkinnedMeshRenderer != null
             ? targetSkinnedMeshRenderer.sharedMesh
             : targetMeshFilter != null ? targetMeshFilter.sharedMesh : null;
+        if (sharedMesh != null)
+            cutProcessor ??= new ChainsawMeshCutProcessor();
         ChainsawMeshCutProcessor.PrepareSourceMesh(sharedMesh, targetSkinnedMeshRenderer, gameObject.scene,
             usePrebuiltConnectivity, useTriangleBvh,
-            sharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null);
+            sharedMesh == preparedSourceMesh ? preparedSourceAsset : null);
+        if (sharedMesh != null && !keepCutSidesAsSinglePieces)
+            MeshPlaneSplitter.ReserveComponentOutput(sharedMesh.vertexCount);
     }
 
     /// <summary>
@@ -356,6 +343,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             {
                 cutEmissionData = ListPool<Vector4>.Get();
             }
+            cutProcessor ??= new ChainsawMeshCutProcessor();
             bool succeeded = cutProcessor.TryCutInto(
                 sourceMesh,
                 usePrebuiltConnectivity,
@@ -372,7 +360,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 out failureReason,
                 useTriangleBvh,
                 skinnedSharedMesh,
-                skinnedSharedMesh == skinnedConnectivitySource ? skinnedConnectivityAsset : null,
+                (skinnedSharedMesh != null ? skinnedSharedMesh : sourceMesh) == preparedSourceMesh ? preparedSourceAsset : null,
                 useCapFastPath,
                 cutEmissionData);
 
@@ -434,11 +422,10 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                     finalPieceMeshes[pieceIndex];
 
                 EnemyCutPieceShell piece =
-                    GetOrCreatePieceObject(
-                        pieceIndex);
+                    EnemyCutPiecePool.Rent(gameObject.scene);
 
                 // Configure中に失敗したPieceも後片付けの対象にする。
-                pieceObjects.Add(piece.Object);
+                pieceObjects.Add(piece);
                 ConfigurePieceObject(
                     piece,
                     $"Piece_{pieceIndex:D2}",
@@ -563,8 +550,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             for (int i = 0; i < sourceModels.Count; i++)
             {
                 MeshRenderer sourceRenderer = sourceRenderers[i];
-                EnemyCutPieceShell piece = GetOrCreatePieceObject(i);
-                pieceObjects.Add(piece.Object);
+                EnemyCutPieceShell piece = EnemyCutPiecePool.Rent(gameObject.scene);
+                pieceObjects.Add(piece);
 
                 // sharedMeshの所有権は元モデルに残す。
                 Mesh mesh = sourceModels[i].sharedMesh;
@@ -643,7 +630,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
              i++)
         {
             GameObject pieceObject =
-                pieceObjects[i];
+                pieceObjects[i].Object;
 
             if (pieceObject != null)
             {
@@ -963,92 +950,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
     }
 
-    /// <summary>
-    /// 死亡前に通常攻撃Piece用GameObjectと必要Componentだけを生成する。
-    /// </summary>
-    private void PreGeneratePieceObjects()
-    {
-        int resolvedCount =
-            Mathf.Max(
-                0,
-                preGeneratedPieceCount);
-
-        for (int pieceIndex = 0;
-             pieceIndex < resolvedCount;
-             pieceIndex++)
-        {
-            EnemyCutPieceShell piece =
-                CreatePieceShell(
-                    $"{name}_PreGeneratedCutPiece_{pieceIndex:D2}");
-
-            preGeneratedPieceObjects.Add(
-                piece);
-        }
-    }
-
-    /// <summary>
-    /// 事前生成範囲内なら既存の殻を返し、不足時だけ死亡フレームで追加生成する。
-    /// </summary>
-    private EnemyCutPieceShell GetOrCreatePieceObject(
-        int pieceIndex)
-    {
-        if (pieceIndex < preGeneratedPieceObjects.Count)
-        {
-            EnemyCutPieceShell piece = preGeneratedPieceObjects[pieceIndex];
-            if (!piece.TryResolveComponents(requiresBoxCollider: true))
-            {
-                GameObject unusablePiece = piece.Object;
-                piece = CreatePieceShell($"{name}_FallbackCutPiece_{pieceIndex:D2}");
-                DestroyRuntimeObject(unusablePiece);
-            }
-            preGeneratedPieceObjects[pieceIndex] = piece;
-            return piece;
-        }
-
-        return CreatePieceShell(
-            $"{name}_FallbackCutPiece_{pieceIndex:D2}");
-    }
-
-    /// <summary>
-    /// Meshを持たない通常攻撃Piece用の殻を作る。
-    /// </summary>
-    /// <remarks>
-    /// GameObjectを先に非アクティブ化してからCollider/Rigidbodyを追加し、
-    /// 使用前の殻がPhysicsシミュレーションへ参加しないようにする。
-    /// </remarks>
-    private EnemyCutPieceShell CreatePieceShell(
-        string objectName)
-    {
-        var pieceObject = new GameObject(objectName);
-        try
-        {
-            pieceObject.SetActive(false);
-            pieceObject.transform.SetParent(transform, false);
-            MeshFilter meshFilter = pieceObject.AddComponent<MeshFilter>();
-            MeshRenderer meshRenderer = pieceObject.AddComponent<MeshRenderer>();
-
-            // 死亡時のAddComponentを避けるため、両方のCollider候補を用意する。
-            CapsuleCollider capsuleCollider = pieceObject.AddComponent<CapsuleCollider>();
-            BoxCollider boxCollider = pieceObject.AddComponent<BoxCollider>();
-            capsuleCollider.enabled = false;
-            boxCollider.enabled = false;
-
-            Rigidbody rigidbody = pieceObject.AddComponent<Rigidbody>();
-            EnemyCutPiecePlayerPushReaction.CreateForPiece(pieceObject, out var pushReaction);
-            return new EnemyCutPieceShell(pieceObject, meshFilter, meshRenderer,
-                capsuleCollider, rigidbody, pushReaction, boxCollider);
-        }
-        catch
-        {
-            // まだ呼び出し側のPieceリストへ登録されていない。
-            DestroyRuntimeObject(pieceObject);
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// 事前生成済み、または不足時に追加生成した殻へ死亡時固有のPiece設定を適用する。
-    /// </summary>
     private void ConfigurePieceObject(
         EnemyCutPieceShell piece,
         string suffix,
@@ -1434,54 +1335,38 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             this);
     }
 
+    internal void ReturnDeathPieces()
+    {
+        try
+        {
+            EnemyCutPiecePool.ReleaseAll(pieceObjects);
+        }
+        finally
+        {
+            ReleasePieceAssets();
+        }
+    }
+
     private void OnDestroy()
     {
-        ReleaseCutBoundaryTexture();
-        DestroyRuntimeMeshes(
-            runtimePieceMeshes);
-
-        runtimePieceMeshes.Clear();
-        pieceObjects.Clear();
-        preGeneratedPieceObjects.Clear();
-    }
-
-    private void RollbackPieces()
-    {
-        for (int i = 0; i < pieceObjects.Count; i++)
+        try
         {
-            GameObject pieceObject = pieceObjects[i];
-            if (pieceObject == null)
-                continue;
-
-            // Destroyがフレーム末まで遅れても、代替Pieceと同時に描画・衝突しないようにする。
-            pieceObject.SetActive(false);
-            if (i >= preGeneratedPieceObjects.Count || preGeneratedPieceObjects[i].Object != pieceObject)
-            {
-                DestroyRuntimeObject(pieceObject);
-                continue;
-            }
-
-            EnemyCutPieceShell piece = preGeneratedPieceObjects[i];
-            if (piece.MeshRenderer != null)
-            {
-                if (cutBoundaryTexture != null)
-                {
-                    int materialCount = piece.MeshRenderer.sharedMaterials.Length;
-                    for (int slot = 0; slot < materialCount; slot++)
-                        piece.MeshRenderer.SetPropertyBlock(null, slot);
-                }
-                piece.MeshRenderer.sharedMaterials = System.Array.Empty<Material>();
-            }
-            if (piece.MeshFilter != null)
-                piece.MeshFilter.sharedMesh = null;
-            if (piece.CapsuleCollider != null)
-                piece.CapsuleCollider.enabled = false;
-            if (piece.BoxCollider != null)
-                piece.BoxCollider.enabled = false;
-            pieceObject.transform.SetParent(transform, false);
+            EnemyCutPiecePool.ReleaseAll(pieceObjects, discard: true);
         }
-        pieceObjects.Clear();
+        finally
+        {
+            ReleasePieceAssets();
+        }
     }
+
+    private void ReleasePieceAssets()
+    {
+        ReleaseCutBoundaryTexture();
+        DestroyRuntimeMeshes(runtimePieceMeshes);
+        runtimePieceMeshes.Clear();
+    }
+
+    private void RollbackPieces() => EnemyCutPiecePool.ReleaseAll(pieceObjects);
 
     private void ReleaseCutBoundaryTexture()
     {
@@ -1541,11 +1426,6 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             Mathf.Max(
                 1.1f,
                 minimumCapsuleAspectRatio);
-
-        preGeneratedPieceCount =
-            Mathf.Max(
-                0,
-                preGeneratedPieceCount);
 
         cutDirectionSampleCount =
             Mathf.Max(

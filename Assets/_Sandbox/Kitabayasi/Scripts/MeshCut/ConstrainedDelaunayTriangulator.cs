@@ -12,15 +12,16 @@ internal sealed class ConstrainedDelaunayTriangulator
     {
         reason = null;
         // Nativeコンテナを同期処理のスコープ内で確実に解放する。入力頂点のみを使用し、Steiner点は追加しない。
-        using var points = new NativeArray<double2>(graph.Nodes.Count, Allocator.TempJob);
-        using var constraints = new NativeArray<int>(graph.Edges.Count * 2, Allocator.TempJob);
+        using var points = new NativeArray<double2>(graph.Nodes.Count, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+        using var constraints = new NativeArray<int>(graph.Edges.Count * 2, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
         // using変数自体を変更せず、同じNativeバッファの書き込み用コピーを使用する。
         var writablePoints = points;
         var writableConstraints = constraints;
         for (int i = 0; i < points.Length; i++) writablePoints[i] = graph.Nodes[i].Point;
         for (int i = 0; i < graph.Edges.Count; i++)
         { writableConstraints[i * 2] = graph.Edges[i].A; writableConstraints[i * 2 + 1] = graph.Edges[i].B; }
-        using var triangulator = new Triangulator<double2>(Math.Max(16, graph.Nodes.Count * 6), Allocator.TempJob)
+        // パッケージ側で面・半辺バッファを頂点容量の6倍にする。入力は頂点数を渡す。
+        using var triangulator = new Triangulator<double2>(Math.Max(16, graph.Nodes.Count), Allocator.TempJob)
         {
             Input = { Positions = points, ConstraintEdges = constraints },
             Settings = { ValidateInput = true, RefineMesh = false, RestoreBoundary = false, AutoHolesAndBoundary = false, Verbose = false }

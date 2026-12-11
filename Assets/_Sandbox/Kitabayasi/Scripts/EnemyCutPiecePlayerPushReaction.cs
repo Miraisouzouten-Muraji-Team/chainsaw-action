@@ -132,6 +132,18 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
         }
     }
 
+    internal void ResetForPool()
+    {
+        pieceRigidbody = null;
+        physicalPieceCollider = null;
+        playerRoot = null;
+        activeTriggerCollider = null;
+        boxTrigger.enabled = false;
+        capsuleTrigger.enabled = false;
+        pushReadyFixedTime = 0f;
+        lastPushFixedTime = float.NegativeInfinity;
+    }
+
     private void OnTriggerEnter(Collider other)
     {
         TryPushPiece(other);
@@ -250,21 +262,23 @@ public sealed class EnemyCutPiecePlayerPushReaction : MonoBehaviour
     }
 }
 
-// 通常切断とベイク済み破片が、それぞれ作成した殻のComponent参照を所有する。
-internal struct EnemyCutPieceShell
+internal readonly struct EnemyCutPieceShell
 {
+    internal readonly EnemyCutPiecePool Pool;
     internal readonly GameObject Object;
-    internal MeshFilter MeshFilter;
-    internal MeshRenderer MeshRenderer;
-    internal CapsuleCollider CapsuleCollider;
-    internal BoxCollider BoxCollider;
-    internal Rigidbody Rigidbody;
-    internal EnemyCutPiecePlayerPushReaction PushReaction;
+    internal readonly MeshFilter MeshFilter;
+    internal readonly MeshRenderer MeshRenderer;
+    internal readonly CapsuleCollider CapsuleCollider;
+    internal readonly BoxCollider BoxCollider;
+    internal readonly Rigidbody Rigidbody;
+    internal readonly EnemyCutPiecePlayerPushReaction PushReaction;
+    internal readonly float InitialMaxAngularVelocity;
 
-    internal EnemyCutPieceShell(GameObject piece, MeshFilter meshFilter, MeshRenderer meshRenderer,
-        CapsuleCollider capsuleCollider, Rigidbody rigidbody, EnemyCutPiecePlayerPushReaction pushReaction,
-        BoxCollider boxCollider = null)
+    internal EnemyCutPieceShell(EnemyCutPiecePool pool, GameObject piece, MeshFilter meshFilter,
+        MeshRenderer meshRenderer, CapsuleCollider capsuleCollider, BoxCollider boxCollider,
+        Rigidbody rigidbody, EnemyCutPiecePlayerPushReaction pushReaction)
     {
+        Pool = pool;
         Object = piece;
         MeshFilter = meshFilter;
         MeshRenderer = meshRenderer;
@@ -272,28 +286,9 @@ internal struct EnemyCutPieceShell
         BoxCollider = boxCollider;
         Rigidbody = rigidbody;
         PushReaction = pushReaction;
+        InitialMaxAngularVelocity = rigidbody.maxAngularVelocity;
     }
 
-    internal bool TryResolveComponents(bool requiresBoxCollider)
-    {
-        if (Object == null)
-            return false;
-
-        // Unity Objectの比較で、破棄済みの参照だけを再解決する。
-        if (MeshFilter == null)
-            MeshFilter = Object.GetComponent<MeshFilter>();
-        if (MeshRenderer == null)
-            MeshRenderer = Object.GetComponent<MeshRenderer>();
-        if (CapsuleCollider == null)
-            CapsuleCollider = Object.GetComponent<CapsuleCollider>();
-        if (requiresBoxCollider && BoxCollider == null)
-            BoxCollider = Object.GetComponent<BoxCollider>();
-        if (Rigidbody == null)
-            Rigidbody = Object.GetComponent<Rigidbody>();
-        if (PushReaction == null)
-            PushReaction = Object.GetComponentInChildren<EnemyCutPiecePlayerPushReaction>(true);
-
-        return MeshFilter != null && MeshRenderer != null && CapsuleCollider != null &&
-            (!requiresBoxCollider || BoxCollider != null) && Rigidbody != null && PushReaction != null;
-    }
+    internal bool IsUsable => Object != null && MeshFilter != null && MeshRenderer != null &&
+        CapsuleCollider != null && BoxCollider != null && Rigidbody != null && PushReaction != null;
 }

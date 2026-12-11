@@ -79,8 +79,7 @@ public sealed class MeshPlaneSplitter
     private const int DIAGNOSTIC_FINAL_TRIANGLE_INDEX_CAPACITY = 27;
     private const int DIAGNOSTIC_RELEASED = 28;
 
-    private static readonly int[,] builderCapacityRecords =
-        new int[MAX_BUILDER_CAPACITY_RECORDS, BUILDER_CAPACITY_RECORD_FIELD_COUNT];
+    private static int[,] builderCapacityRecords;
     private static int builderCapacityRecordCount;
     private static int omittedBuilderCapacityRecordCount;
     private static int nextDiagnosticBuilderId;
@@ -241,6 +240,7 @@ public sealed class MeshPlaneSplitter
 
     internal static void BeginTargetCountBuilderDiagnostics()
     {
+        builderCapacityRecords ??= new int[MAX_BUILDER_CAPACITY_RECORDS, BUILDER_CAPACITY_RECORD_FIELD_COUNT];
         newBuilderCount = 0;
         reusedBuilderCount = 0;
         newSourceIndexMapCount = 0;
@@ -390,14 +390,12 @@ public sealed class MeshPlaneSplitter
 
     // MeshTargetCountSplitterごとの呼出し先インスタンスに保持する。
     // List/文字列の生成はTriangleLoop内で行わず、記録上限を超えた件数は明示する。
-    private readonly int[,] triangleLoopGrowthRecords =
-        new int[MAX_TRIANGLE_LOOP_GROWTH_RECORDS, 5];
-    private readonly int[] triangleLoopGrowthCounts = new int[LOOP_BUFFER_KIND_COUNT];
-    private readonly int[] triangleLoopPeakCounts = new int[LOOP_BUFFER_KIND_COUNT];
-    private readonly int[] triangleLoopPeakCapacities = new int[LOOP_BUFFER_KIND_COUNT];
-    private readonly int[] triangleLoopPeakUnusedCapacities = new int[LOOP_BUFFER_KIND_COUNT];
-    private readonly long[] triangleLoopEstimatedGrowthBytes = new long[LOOP_BUFFER_KIND_COUNT];
-    private bool triangleLoopDiagnosticsActive;
+    private int[,] triangleLoopGrowthRecords;
+    private int[] triangleLoopGrowthCounts;
+    private int[] triangleLoopPeakCounts;
+    private int[] triangleLoopPeakCapacities;
+    private int[] triangleLoopPeakUnusedCapacities;
+    private long[] triangleLoopEstimatedGrowthBytes;    private bool triangleLoopDiagnosticsActive;
     private bool triangleLoopDiagnosticsInsideLoop;
     private int triangleLoopDiagnosticRunNumber;
     private int triangleLoopDiagnosticFrame;
@@ -433,6 +431,12 @@ public sealed class MeshPlaneSplitter
             return;
         }
 
+        triangleLoopGrowthRecords ??= new int[MAX_TRIANGLE_LOOP_GROWTH_RECORDS, 5];
+        triangleLoopGrowthCounts ??= new int[LOOP_BUFFER_KIND_COUNT];
+        triangleLoopPeakCounts ??= new int[LOOP_BUFFER_KIND_COUNT];
+        triangleLoopPeakCapacities ??= new int[LOOP_BUFFER_KIND_COUNT];
+        triangleLoopPeakUnusedCapacities ??= new int[LOOP_BUFFER_KIND_COUNT];
+        triangleLoopEstimatedGrowthBytes ??= new long[LOOP_BUFFER_KIND_COUNT];
         triangleLoopDiagnosticsActive = true;
         triangleLoopDiagnosticsInsideLoop = false;
         triangleLoopDiagnosticRunNumber++;
@@ -749,17 +753,7 @@ public sealed class MeshPlaneSplitter
         PLANE_TOUCHING_EDGE_NEGATIVE_SIDE_MASK;
 
     private const float SOURCE_SPLIT_VERTEX_MATCH_EPSILON_SCALE = 0.1f;
-    // 新型ドローンのモデル変更に伴う死亡時の容量拡張を抑えるため、事前確保容量を暫定的に増やす。
-    // 通常のEnemy死亡ではこの専用Bufferを直接再利用し、ArrayPoolへ所有権を渡さない。
-    private const int SOURCE_VERTEX_DATA_BUFFER_LENGTH = 65536;
-
-    // MeshのVertex属性を配列Propertyで取得せず、Capacityを保持したListへ直接読み込むための調整値。
-    // 通常攻撃はVertex位置をChainsawMeshCutProcessorから受け取るため、主にNormal / UV / Tangentで使用する。
-    private const int SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY = 65536;
-
-    private const int NORMAL_SPLIT_OUTPUT_COUNT = 2;
-    private const int NORMAL_SPLIT_INPUT_INDEX_WARMUP_CAPACITY = 248964;
-    private const int CUT_SEGMENT_WARMUP_CAPACITY = 4096;
+    private const int NormalSplitOutputCount = 2;
 
     private static VertexData[] sourceVertexDataBuffer;
     private static int sourceVertexDataBufferLeaseState;
@@ -794,52 +788,76 @@ public sealed class MeshPlaneSplitter
     // 必要Capacityに合うBuilderを選ぶため、Pool内の空き要素を走査できるListで保持する。
     // 貸し出し中のBuilderはこのListへ含めず、同時分割でも共有しない。
     private static readonly List<PieceMeshBuilder> pieceMeshBuilderPool =
-        new List<PieceMeshBuilder>(NORMAL_SPLIT_OUTPUT_COUNT);
+        new List<PieceMeshBuilder>(NormalSplitOutputCount);
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-    private static void InitializeSourceVertexDataBuffer()
+    internal static void ReserveNormalCutScratch(Mesh mesh)
     {
-        if (sourceVertexDataBuffer == null ||
-            sourceVertexDataBuffer.Length < SOURCE_VERTEX_DATA_BUFFER_LENGTH)
+        int vertexCount = mesh.vertexCount;
+        if (sourceVertexDataBufferLeaseState == 0 && vertexCount > (sourceVertexDataBuffer?.Length ?? 0))
+            sourceVertexDataBuffer = new VertexData[vertexCount];
+
+        // まとめたVertexDataの構築後に返却し、連結成分出力の属性と同じ領域を使う。
+        EnsurePooledListAvailable(sourceNormalListPool, vertexCount);
+        bool hasUv = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
+        bool hasTangents = mesh.HasVertexAttribute(VertexAttribute.Tangent);
+        if (hasUv)
+            EnsurePooledListAvailable(sourceUvListPool, vertexCount);
+        if (hasTangents)
+            EnsurePooledListAvailable(sourceTangentListPool, vertexCount);
+
+        int subMeshCount = mesh.subMeshCount + 1;
+        int vertexCapacity = CalculateInitialPieceVertexCapacity(vertexCount);
+        while (pieceMeshBuilderPool.Count < NormalSplitOutputCount)
+            pieceMeshBuilderPool.Add(new PieceMeshBuilder(subMeshCount, hasTangents, vertexCount,
+                vertexCapacity, true, true));
+        for (int i = 0; i < NormalSplitOutputCount; i++)
         {
-            sourceVertexDataBuffer =
-                new VertexData[SOURCE_VERTEX_DATA_BUFFER_LENGTH];
+            var builder = pieceMeshBuilderPool[i];
+            builder.ReserveForNormalSource(mesh, hasTangents, vertexCapacity);
         }
+    }
 
-        sourceVertexDataBufferLeaseState = 0;
+    internal static void ResetScratch()
+    {
+        if (sourceVertexDataBufferLeaseState != 0)
+            return;
+        sourceVertexDataBuffer = null;
+        sourceVertexListPool.Clear();
+        sourceTriangleIndexListPool.Clear();
+        sourceNormalListPool.Clear();
+        sourceUvListPool.Clear();
+        sourceTangentListPool.Clear();
+        cutSegmentListPool.Clear();
+        clippedPolygonListPool.Clear();
+        cutPointListPool.Clear();
+        cutPointIndexListPool.Clear();
+        pieceMeshBuilderPool.Clear();
+    }
 
-        EnsurePooledListAvailable(
-            sourceVertexListPool,
-            SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY);
+    internal static void ReserveComponentOutput(int vertexCount)
+    {
+        EnsurePooledListAvailable(sourceVertexListPool, vertexCount);
+        // 出力は元MeshのUV0がなくても、既存仕様どおり0のUV0を持つ。
+        EnsurePooledListAvailable(sourceUvListPool, vertexCount);
+    }
 
-        EnsurePooledListAvailable(
-            sourceTriangleIndexListPool,
-            SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY * 3);
+    internal static (List<Vector3> Positions, List<Vector3> Normals, List<Vector2> Uv, List<Vector4> Tangents)
+        AcquireComponentAttributes() => (AcquireReusableList(sourceVertexListPool, 0),
+            AcquireReusableList(sourceNormalListPool, 0), AcquireReusableList(sourceUvListPool, 0),
+            AcquireReusableList(sourceTangentListPool, 0));
 
-        // 交差Triangleから生成するCutSegmentも1つの作業Listを繰り返し使用する。
-        EnsurePooledListAvailable(cutSegmentListPool,
-            CUT_SEGMENT_WARMUP_CAPACITY);
-        EnsurePooledListAvailable(clippedPolygonListPool, 4);
-        EnsurePooledListAvailable(cutPointListPool, 3);
-        // 端点ごとの元Edge index 2種類＋接続IDの合計3本を同時に使用する。
-        while (cutPointIndexListPool.Count < 3)
-        {
-            cutPointIndexListPool.Push(new List<int>(3));
-        }
+    internal static void ReleaseComponentAttributes(List<Vector3> positions, List<Vector3> normals,
+        List<Vector2> uv, List<Vector4> tangents)
+    {
+        ReleaseReusableList(sourceVertexListPool, positions);
+        ReleaseAttributeLists(normals, uv, tangents);
+    }
 
-        EnsurePooledListAvailable(
-            sourceNormalListPool,
-            SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY);
-
-        EnsurePooledListAvailable(
-            sourceUvListPool,
-            SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY);
-
-        EnsurePooledListAvailable(
-            sourceTangentListPool,
-            SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY);
-
-        WarmupPieceMeshBuilderPool();
+    private static void ReleaseAttributeLists(List<Vector3> normals, List<Vector2> uv, List<Vector4> tangents)
+    {
+        ReleaseReusableList(sourceNormalListPool, normals);
+        ReleaseReusableList(sourceUvListPool, uv);
+        ReleaseReusableList(sourceTangentListPool, tangents);
     }
 
     private readonly MeshConnectedComponentSplitter connectedComponentSplitter =
@@ -1054,7 +1072,7 @@ public sealed class MeshPlaneSplitter
         internal VertexData[] Vertices { get; private set; }
         internal bool HasTangents { get; private set; }
         internal int FirstCutConnectivityVertexId { get; private set; }
-        internal int DeferredTriangleCount { get; private set; }
+        internal int ExpectedCutSegments { get; set; }
 
         internal NormalSplitSourceData(bool hasCurrentTriangleIndices)
         {
@@ -1062,12 +1080,11 @@ public sealed class MeshPlaneSplitter
         }
 
         internal void Store(VertexData[] vertices, bool pooled, bool hasTangents,
-            int firstCutConnectivityVertexId, int deferredTriangleCount)
+            int firstCutConnectivityVertexId)
         {
             returnToPool = pooled;
             HasTangents = hasTangents;
             FirstCutConnectivityVertexId = firstCutConnectivityVertexId;
-            DeferredTriangleCount = deferredTriangleCount;
             Vertices = vertices;
         }
 
@@ -1453,6 +1470,8 @@ public sealed class MeshPlaneSplitter
         PieceMeshBuilder firstBuilder = null;
         PieceMeshBuilder secondBuilder = null;
         // 通常分割の分類結果とSource indexを借用し、遠方のSurfaceは成功するまで展開しない。
+        // Processorから渡された分類はこの候補が消費する。直接呼び出しは分類を保持する。
+        bool reuseClassificationForDeferredFaces = deferUncutTriangles && normalSplitSourceData != null;
         byte[] deferredTriangleSides = null;
         int[] deferredTriangleCounts = null;
         HashSet<int> planeSourceIds = null;
@@ -1488,8 +1507,10 @@ public sealed class MeshPlaneSplitter
                 else
                 {
                     sourceNormalBuffer = AcquireReusableList(sourceNormalListPool, sourceVertices.Count);
-                    sourceUvBuffer = AcquireReusableList(sourceUvListPool, sourceVertices.Count);
-                    sourceTangentBuffer = AcquireReusableList(sourceTangentListPool, sourceVertices.Count);
+                    sourceUvBuffer = AcquireReusableList(sourceUvListPool,
+                        sourceMesh.HasVertexAttribute(VertexAttribute.TexCoord0) ? sourceVertices.Count : 0);
+                    sourceTangentBuffer = AcquireReusableList(sourceTangentListPool,
+                        sourceMesh.HasVertexAttribute(VertexAttribute.Tangent) ? sourceVertices.Count : 0);
                     sourceMesh.GetNormals(sourceNormalBuffer);
                     sourceMesh.GetUVs(0, sourceUvBuffer);
                     sourceMesh.GetTangents(sourceTangentBuffer);
@@ -1545,7 +1566,7 @@ public sealed class MeshPlaneSplitter
             ? normalSplitSourceData.FirstCutConnectivityVertexId
             : GetNextConnectivityVertexId(sourceConnectivityVertexIds);
         int nextConnectivityVertexId = firstCutConnectivityVertexId;
-        var cutConnectivityVertexIdsBySourceEdge = new Dictionary<long, int>();
+        using var cutEdgeIdsLease = UnityEngine.Pool.DictionaryPool<long, int>.Get(out var cutConnectivityVertexIdsBySourceEdge);
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (isTargetCountSplit && triangleLoopDiagnosticsActive)
@@ -1556,7 +1577,7 @@ public sealed class MeshPlaneSplitter
             triangleLoopTemporaryNewLists += Mathf.Max(0, 3 - cutPointIndexListPool.Count);
         }
 #endif
-        cutSegments = AcquireReusableList(cutSegmentListPool, 0);
+        cutSegments = AcquireReusableList(cutSegmentListPool, normalSplitSourceData?.ExpectedCutSegments ?? 0);
 
         // Triangle単位で一時Collectionを生成しないため、分割処理中だけ使う作業領域を再利用する。
         // List.Clear()後もCapacityは維持されるため、交差Triangle数に比例したManaged Allocationを避けられる。
@@ -1574,9 +1595,17 @@ public sealed class MeshPlaneSplitter
         int negativeSourceVertexCount = 0;
         int onPlaneSourceVertexCount = 0;
 
-        void DeferTriangle(int index, int subMesh, byte side)
+        void SetDeferredSide(int subMesh, int face, int index, byte side)
         {
-            deferredTriangleSides[index] = side;
+            if (reuseClassificationForDeferredFaces)
+                cachedTriangleClassificationsBySubMesh[subMesh][face] = side;
+            else
+                deferredTriangleSides[index] = side;
+        }
+
+        void DeferTriangle(int subMesh, int face, int index, byte side)
+        {
+            SetDeferredSide(subMesh, face, index, side);
             int sideIndex = side == TRIANGLE_CLASSIFICATION_POSITIVE ? 0 : 1;
             deferredTriangleCounts[subMesh * 2 + sideIndex]++;
         }
@@ -1610,15 +1639,15 @@ public sealed class MeshPlaneSplitter
 #endif
                 }
 
-                int deferredTriangleCount = 0;
                 if (deferUncutTriangles)
                 {
-                    if (reuseSourceVertexData)
-                        deferredTriangleCount = normalSplitSourceData.DeferredTriangleCount;
-                    else
+                    if (!reuseClassificationForDeferredFaces)
+                    {
+                        int deferredTriangleCount = 0;
                         foreach (var indices in cachedSourceTrianglesBySubMesh)
                             deferredTriangleCount = checked(deferredTriangleCount + indices.Count / 3);
-                    deferredTriangleSides = ArrayPool<byte>.Shared.Rent(deferredTriangleCount);
+                        deferredTriangleSides = ArrayPool<byte>.Shared.Rent(deferredTriangleCount);
+                    }
                     deferredTriangleCounts = ArrayPool<int>.Shared.Rent(checked(originalSubMeshCount * 2));
                     Array.Clear(deferredTriangleCounts, 0, originalSubMeshCount * 2);
                 }
@@ -1672,11 +1701,17 @@ public sealed class MeshPlaneSplitter
                         }
                     }
                 }
+                // 以降はVertexDataを参照するので、入力属性の領域は連結成分出力にも使える。
+                ReleaseAttributeLists(sourceNormalBuffer, sourceUvBuffer, sourceTangentBuffer);
+                sourceNormalBuffer = null;
+                sourceUvBuffer = null;
+                sourceTangentBuffer = null;
+
                 if (ownedSourceVertexData != null && normalSplitSourceData != null)
                 {
                     // 全要素を初期化してから要求側へ所有権を移す。以後の試行は読み取り専用。
                     normalSplitSourceData.Store(ownedSourceVertexData, returnSourceVertexDataBufferToPool,
-                        hasTangents, firstCutConnectivityVertexId, deferredTriangleCount);
+                        hasTangents, firstCutConnectivityVertexId);
                     ownedSourceVertexData = null;
                 }
 
@@ -1856,11 +1891,11 @@ public sealed class MeshPlaneSplitter
                      triangleIndex < sourceTriangleIndices.Count;
                      triangleIndex += 3)
                 {
-                    // Rent直後の配列に残っている値は読まない。全Triangleの使用範囲を上書きする。
-                    int deferredIndex = deferUncutTriangles ? deferredTriangleCursor++ : -1;
-                    if (deferUncutTriangles) deferredTriangleSides[deferredIndex] = 0;
+                    int face = triangleIndex / 3;
+                    int deferredIndex = deferUncutTriangles && !reuseClassificationForDeferredFaces
+                        ? deferredTriangleCursor++ : -1;
                     byte cachedClassification = useCachedTriangleValidation
-                        ? cachedTriangleClassificationsBySubMesh[subMeshIndex][triangleIndex / 3] : (byte)0;
+                        ? cachedTriangleClassificationsBySubMesh[subMeshIndex][face] : (byte)0;
                     bool bulkClassified = cachedClassification == TRIANGLE_CLASSIFICATION_BULK_POSITIVE ||
                         cachedClassification == TRIANGLE_CLASSIFICATION_BULK_NEGATIVE;
                     if (bulkClassified)
@@ -1870,7 +1905,7 @@ public sealed class MeshPlaneSplitter
                         // Plane近傍の溶接IDがある場合だけ、離れた面も境界fanへ入るか既存規則で調べる。
                         if (deferUncutTriangles && planeSourceIds == null)
                         {
-                            DeferTriangle(deferredIndex, subMeshIndex, cachedClassification);
+                            DeferTriangle(subMeshIndex, face, deferredIndex, cachedClassification);
                             continue;
                         }
                     }
@@ -1886,9 +1921,10 @@ public sealed class MeshPlaneSplitter
                         indexB = sourceTriangleIndices[triangleIndex + 1];
                         indexC = sourceTriangleIndices[triangleIndex + 2];
 
-                        if (!IsValidVertexIndex(indexA, sourceVertices.Count) ||
-                            !IsValidVertexIndex(indexB, sourceVertices.Count) ||
-                            !IsValidVertexIndex(indexC, sourceVertices.Count))
+                        if (normalSplitSourceData == null &&
+                            (!IsValidVertexIndex(indexA, sourceVertices.Count) ||
+                             !IsValidVertexIndex(indexB, sourceVertices.Count) ||
+                             !IsValidVertexIndex(indexC, sourceVertices.Count)))
                         {
                             failureReason =
                                 $"SubMesh {subMeshIndex} に範囲外の頂点indexがあります。";
@@ -1973,10 +2009,12 @@ public sealed class MeshPlaneSplitter
                           !planeSourceIds.Contains(vertexB.ConnectivityVertexId) &&
                           !planeSourceIds.Contains(vertexC.ConnectivityVertexId))))
                     {
-                        DeferTriangle(deferredIndex, subMeshIndex, triangleClassification);
+                        DeferTriangle(subMeshIndex, face, deferredIndex, triangleClassification);
                         continue;
                     }
 
+                    if (deferUncutTriangles)
+                        SetDeferredSide(subMeshIndex, face, deferredIndex, 0);
                     if (triangleClassification ==
                         TRIANGLE_CLASSIFICATION_POSITIVE)
                     {
@@ -2298,11 +2336,12 @@ public sealed class MeshPlaneSplitter
                     var indices = cachedSourceTrianglesBySubMesh[sub];
                     for (int offset = 0; offset < indices.Count; offset += 3)
                     {
-                        byte side = deferredTriangleSides[cursor++];
+                        byte side = reuseClassificationForDeferredFaces
+                            ? cachedTriangleClassificationsBySubMesh[sub][offset / 3]
+                            : deferredTriangleSides[cursor++];
                         if (side == 0) continue;
                         PieceMeshBuilder builder = side == TRIANGLE_CLASSIFICATION_POSITIVE ? firstBuilder : secondBuilder;
-                        builder.AddTriangle(sourceVertexDataByIndex[indices[offset]],
-                            sourceVertexDataByIndex[indices[offset + 1]], sourceVertexDataByIndex[indices[offset + 2]], sub, false);
+                        builder.AddSourceTriangle(sourceVertexDataByIndex, indices[offset], indices[offset + 1], indices[offset + 2], sub);
                     }
                 }
             }
@@ -2453,7 +2492,7 @@ public sealed class MeshPlaneSplitter
             if (sourcePlaneDistances != null)
                 ArrayPool<float>.Shared.Return(sourcePlaneDistances);
             ReleaseSourceVertexDataBuffer(ownedSourceVertexData, returnSourceVertexDataBufferToPool);
-            // 通常攻撃・食い込み攻撃の双方がここでBuilderの所有権を返す。
+            // 通常攻撃とEditorベイクの両方で、ここでBuilderを返却する。
             // 途中returnや例外でも保持済みの作業領域を解放する。
             ReleasePieceMeshBuilder(secondBuilder);
             ReleasePieceMeshBuilder(firstBuilder);
@@ -2466,17 +2505,7 @@ public sealed class MeshPlaneSplitter
             ReleaseReusableList(sourceTriangleIndexListPool, triangleIndices);
             ReleaseReusableList(sourceVertexListPool, sourceVertexBuffer);
 
-            ReleaseReusableList(
-                sourceTangentListPool,
-                sourceTangentBuffer);
-
-            ReleaseReusableList(
-                sourceUvListPool,
-                sourceUvBuffer);
-
-            ReleaseReusableList(
-                sourceNormalListPool,
-                sourceNormalBuffer);
+            ReleaseAttributeLists(sourceNormalBuffer, sourceUvBuffer, sourceTangentBuffer);
         }
 
         }
@@ -2615,22 +2644,6 @@ public sealed class MeshPlaneSplitter
         pool.Push(list);
     }
 
-    private static void WarmupPieceMeshBuilderPool()
-    {
-        // 通常のPlane分割に必要な正側・負側のBuilderと三角形Index領域を用意する。
-        // Editorの反復分割では同じPoolから借り、不足する分を必要時に追加する。
-        const int warmupSubMeshCount = 2;
-        int vertexCapacity = CalculateInitialPieceVertexCapacity(SOURCE_VERTEX_DATA_BUFFER_LENGTH);
-
-        while (pieceMeshBuilderPool.Count < NORMAL_SPLIT_OUTPUT_COUNT)
-        {
-            var builder = new PieceMeshBuilder(warmupSubMeshCount, true,
-                SOURCE_VERTEX_DATA_BUFFER_LENGTH, vertexCapacity, true, true);
-            builder.WarmupNormalSplitIndexBuffers();
-            pieceMeshBuilderPool.Add(builder);
-        }
-    }
-
     private static PieceMeshBuilder AcquirePieceMeshBuilder(
         int subMeshCount,
         bool hasTangents,
@@ -2643,7 +2656,7 @@ public sealed class MeshPlaneSplitter
         bool deferVertexCapacityReservation = false)
     {
         // Pool選択は従来の最終容量推定を使う。新規確保・拡張だけを局所処理用の初期容量に抑える。
-        // Warmup済みの大容量Builderは縮小せず再利用し、断面成功後に不足分を予約する。
+        // 既存の容量を維持し、断面成功後に不足分を予約する。
         const int LOCAL_BOUNDARY_INITIAL_VERTEX_CAPACITY = 1024;
         int initialVertexCapacity = deferVertexCapacityReservation
             ? Math.Min(estimatedVertexCapacity, LOCAL_BOUNDARY_INITIAL_VERTEX_CAPACITY)
@@ -2825,8 +2838,7 @@ public sealed class MeshPlaneSplitter
             return retainedBuffer;
         }
 
-        // 32,768頂点超過または想定外の再入時だけ、従来のPool経路へ退避する。
-        // 通常のEnemy死亡ではBeforeSceneLoadで保持した専用Bufferを使用する。
+        // 未準備の入力や再入時は共有Poolから取得する。
         returnToPool = true;
         return ArrayPool<VertexData>.Shared.Rent(requiredLength);
     }
@@ -5187,11 +5199,17 @@ public sealed class MeshPlaneSplitter
             return shortfall;
         }
 
-        public void WarmupNormalSplitIndexBuffers()
+        public void ReserveForNormalSource(Mesh mesh, bool useTangents, int estimatedVertexCapacity)
         {
-            trianglesBySubMesh[0].Capacity =
-                CalculateInitialPieceTriangleIndexCapacity(NORMAL_SPLIT_INPUT_INDEX_WARMUP_CAPACITY);
-            trianglesBySubMesh[1].Capacity = NORMAL_SPLIT_INPUT_INDEX_WARMUP_CAPACITY / 16;
+            // 空のBuilderだけを準備する。大きなMeshの後に小さいMeshが来ても容量を維持する。
+            hasTangents = useTangents;
+            storeConnectivityVertexIds = true;
+            ReserveVertexAttributeCapacity(estimatedVertexCapacity);
+            if (outputVertexIndexBySourceVertexIndex.Length < mesh.vertexCount)
+                outputVertexIndexBySourceVertexIndex = new int[mesh.vertexCount];
+            ResetSubMeshTriangleLists(mesh.subMeshCount + 1);
+            for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                SetInitialSubMeshIndexCapacity(sub, CalculateInitialPieceTriangleIndexCapacity((int)mesh.GetIndexCount(sub)));
         }
 
         public long GetSourceMeshIndexCapacityShortfall(
@@ -5977,6 +5995,23 @@ public sealed class MeshPlaneSplitter
             return true;
         }
 
+        // 保留していた未切断面用。出力済み頂点はIndexだけを参照し、属性を再読込しない。
+        public void AddSourceTriangle(VertexData[] source, int first, int second, int third, int subMeshIndex)
+        {
+            var indices = trianglesBySubMesh[subMeshIndex];
+            indices.Add(GetOrAddSourceVertex(source, first));
+            indices.Add(GetOrAddSourceVertex(source, second));
+            indices.Add(GetOrAddSourceVertex(source, third));
+            OriginalTriangleCount++;
+            TotalTriangleCount++;
+        }
+
+        private int GetOrAddSourceVertex(VertexData[] source, int sourceIndex)
+        {
+            int storedOutputIndex = outputVertexIndexBySourceVertexIndex[sourceIndex];
+            return storedOutputIndex != 0 ? storedOutputIndex - 1 : AddVertex(source[sourceIndex]);
+        }
+
         public void AddTriangle(
             VertexData first,
             VertexData second,
@@ -6136,43 +6171,8 @@ public sealed class MeshPlaneSplitter
             try
             {
             mesh.name = meshName;
-            mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            mesh.SetVertices(
-                vertices);
-
-            mesh.SetNormals(
-                normals);
-
-            mesh.SetUVs(
-                0,
-                uv);
-
-            List<Vector3> cutUv = GetEmissionUv();
-            if (cutUv != null)
-                mesh.SetUVs(1, cutUv);
-
-            if (hasTangents)
-            {
-                mesh.SetTangents(
-                    tangents);
-            }
-
-            mesh.subMeshCount =
-                trianglesBySubMesh.Count;
-
-            for (int subMeshIndex = 0;
-                 subMeshIndex <
-                 trianglesBySubMesh.Count;
-                 subMeshIndex++)
-            {
-                mesh.SetTriangles(
-                    trianglesBySubMesh[
-                        subMeshIndex],
-                    subMeshIndex,
-                    false);
-            }
-
-            mesh.bounds = BuilderBounds;
+            MeshConnectedComponentSplitter.PopulatePieceMesh(mesh, vertices, normals, uv, tangents,
+                hasTangents, trianglesBySubMesh, trianglesBySubMesh.Count, GetEmissionUv(), BuilderBounds);
 
             return mesh;
             }

@@ -12,9 +12,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f5d1814da0a558d4f8fc4ae6af900098, type: 3}
   m_Name: NewDroneEnemy
   m_EditorClassIdentifier: Assembly-CSharp::NewDroneEnemyData
-  maxHealth: 1
-  attackPower: 10
-  detectionRadius: 2
+  maxHealth: 100
+  attackPower: 15
+  detectionRadius: 7
   postAttackSearchFailureWaitDuration: 0.8
   alertDuration: 1
   alertContactDamagePercent: 0
@@ -25,8 +25,8 @@ MonoBehaviour:
   hitTiltAngle: 0
   deathShrinkDelay: 3
   deathShrinkDuration: 3
-  patrolMoveSpeed: 5
-  patrolTurnDuration: 0.5
+  patrolMoveSpeed: 7
+  patrolTurnDuration: 1
   navigationMoveSpeed: 5
   pathSafetyMargin: 0.05
   pathSearchPadding: 5
@@ -37,6 +37,6 @@ MonoBehaviour:
   navigationObstacleMask:
     serializedVersion: 2
     m_Bits: 128
-  attackPreparationDuration: 0.75
-  shootingFollowSpeed: 4
+  attackPreparationDuration: 0.5
+  shootingFollowSpeed: 10
   shootingPositionSearchTimeout: 3

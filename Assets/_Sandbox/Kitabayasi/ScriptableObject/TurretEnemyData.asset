@@ -16,7 +16,7 @@ MonoBehaviour:
   attackPower: 10
   detectionRadius: 7
   postAttackSearchFailureWaitDuration: 0.5
-  alertDuration: 1
+  alertDuration: 0.5
   alertContactDamagePercent: 60
   damageFlashDuration: 0.1
   hitTiltDuration: 0.5
@@ -25,4 +25,4 @@ MonoBehaviour:
   hitTiltAngle: 0
   deathShrinkDelay: 3
   deathShrinkDuration: 1
-  attackPreparationDuration: 0.75
+  attackPreparationDuration: 0.25

@@ -132,6 +132,10 @@ public class EnemyStateMachine : MonoBehaviour
         deathStrategy is StandardEnemyDeathStrategy standardDeathStrategy &&
         standardDeathStrategy.UsesExistingModelsForNormalDeath;
 
+    internal bool IsWaitingForDeathImpact =>
+        deathStrategy is StandardEnemyDeathStrategy standardDeathStrategy &&
+        standardDeathStrategy.IsWaitingForImpact;
+
     private void Awake()
     {
         enemyHealth =
@@ -1214,12 +1218,14 @@ public class EnemyStateMachine : MonoBehaviour
                 return;
             }
 
+            (deathStrategy as StandardEnemyDeathStrategy)?.CaptureImpactPose();
             ChangeState(deathState);
         }
         catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
         {
             // 旧Stateの終了など、Death Stateへ入る前に失敗しても生存Stateを残さない。
             Debug.LogException(exception, this);
+            (deathStrategy as StandardEnemyDeathStrategy)?.CancelImpactHold();
             CompleteDeath();
         }
     }

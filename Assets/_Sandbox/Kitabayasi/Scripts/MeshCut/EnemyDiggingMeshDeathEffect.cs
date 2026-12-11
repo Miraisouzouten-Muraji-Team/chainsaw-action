@@ -255,7 +255,8 @@ public sealed class EnemyDiggingMeshDeathEffect : MonoBehaviour
     // Playモード中だけの物理検証用。通常の死亡フローやプレイヤー攻撃には介入しない。
     private void Update()
     {
-        if (activityStateMachine != null && activityStateMachine.IsActivitySuspended) return;
+        if (activityStateMachine != null &&
+            (activityStateMachine.IsActivitySuspended || activityStateMachine.IsWaitingForDeathImpact)) return;
 #if ENABLE_INPUT_SYSTEM
         bool isDebugSplitPressed =
             Keyboard.current != null &&

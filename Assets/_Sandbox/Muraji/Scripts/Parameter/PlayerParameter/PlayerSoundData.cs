@@ -59,6 +59,10 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField] private Cue collision = new(1f);
 
     [Header("食い込み")]
+    [Tooltip("アクセルが最低のときの食い込みループ音の高さです。1で素材そのままの高さです。")]
+    [SerializeField, Range(0.1f, 3f)] private float minDiggingPitch = 1f;
+    [Tooltip("アクセルが最大のときの食い込みループ音の高さです。最低ピッチより小さい値は、最低ピッチと同じ扱いになります。")]
+    [SerializeField, Range(0.1f, 3f)] private float maxDiggingPitch = 1.4f;
     [Tooltip("SE_Player_SurfaceBite_swingdown（登録素材は SE_Player_SurfaceBite_swingup.wav）。床・壁・天井へ刃を振り始めるイベントから、刃先の接触イベントまで流す音です。待機中は鳴りません。")]
     [SerializeField] private Cue terrainDiggingApproach = new(1f);
     [Tooltip("SE_Player_SurfaceBiteStart（登録素材は SE_Player_SurfaceBiteStart.xlsx.wav）。床・壁・天井への食い込みモーションで、既存の姿勢停止イベントと同時に鳴らす単発音です。")]
@@ -191,6 +195,12 @@ public sealed class PlayerSoundData : ScriptableObject
     public Cue RevEngine => revEngine;
     public float IdleEnginePitch => idleEnginePitch;
     public float MaxEnginePitch => maxEnginePitch;
+
+    // 正規化されたアクセル値から、接続中のループ音に共通するピッチを求める。
+    internal float EvaluateDiggingPitch(float power)
+    {
+        return Mathf.Lerp(minDiggingPitch, Mathf.Max(minDiggingPitch, maxDiggingPitch), power);
+    }
     public Cue WeakAttackDiggingHit => weakAttackDiggingHit;
     public Cue WeakAttackFinisher => weakAttackFinisher;
     public Cue ImpactFrameStart => impactFrameStart;

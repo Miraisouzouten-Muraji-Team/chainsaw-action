@@ -46,6 +46,8 @@ MonoBehaviour:
   collision:
     clip: {fileID: 0}
     volume: 1
+  minDiggingPitch: 1
+  maxDiggingPitch: 1.4
   terrainDiggingApproach:
     clip: {fileID: 8300000, guid: f5a0cefc8ab3d0a409d2a7d1f512c39c, type: 3}
     volume: 1

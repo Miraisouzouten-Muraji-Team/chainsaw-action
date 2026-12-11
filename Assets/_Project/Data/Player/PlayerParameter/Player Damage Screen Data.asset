@@ -16,23 +16,23 @@ MonoBehaviour:
     serializedVersion: 2
     m_Curve:
     - serializedVersion: 3
-      time: -0.00007671118
-      value: 0.9999798
-      inSlope: -0.012850237
-      outSlope: -0.012850237
-      tangentMode: 0
+      time: -0.00007289648
+      value: 1.000056
+      inSlope: -1.0076329
+      outSlope: -1.0076329
+      tangentMode: 34
       weightedMode: 0
-      inWeight: 0
-      outWeight: 0.14229524
+      inWeight: 0.33333334
+      outWeight: 0.33333334
     - serializedVersion: 3
-      time: 0.7991333
-      value: -0.50064546
-      inSlope: -0.020110989
-      outSlope: -0.020110989
-      tangentMode: 0
+      time: 0.9936906
+      value: -0.0012927055
+      inSlope: -1.0076329
+      outSlope: -1.0076329
+      tangentMode: 34
       weightedMode: 0
-      inWeight: 0.09876378
-      outWeight: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
     m_PreInfinity: 2
     m_PostInfinity: 2
     m_RotationOrder: 4

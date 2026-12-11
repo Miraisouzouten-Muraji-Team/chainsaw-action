@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: DiggingParameter
   m_EditorClassIdentifier: Assembly-CSharp::DiggingParameter
   inputMode: 1
-  preparationCooldownSeconds: 0.3
+  preparationCooldownSeconds: 0.15
   bonusThreshold: 0.8
   bonusActiveSeconds: 500
   weakAttackSeparationGap: 0.1
@@ -29,6 +29,7 @@ MonoBehaviour:
   ceilingSpeedDivisor: 5
   ceilingDashPower: 15
   ceilingEvadeTime: 0.35
+  ceilingTipContactTolerance: 0.05
   wallAndCeilingTipInset: 1
   movementEnemyDiggingBufferSeconds: 0.2
   movementEnemyDiggingBufferExtraReach: 0.5

@@ -13,6 +13,6 @@ MonoBehaviour:
   m_Name: PlayerHealthData
   m_EditorClassIdentifier: Assembly-CSharp::PlayerHealthData
   maxHealth: 100
-  recoveryDelay: 5
-  recoveryAmount: 0.075
+  recoveryDelay: 7
+  recoveryAmount: 0.12
   recoveryInterval: 0.01

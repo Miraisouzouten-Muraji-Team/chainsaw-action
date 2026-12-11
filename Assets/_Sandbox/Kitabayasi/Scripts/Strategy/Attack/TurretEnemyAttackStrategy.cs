@@ -137,29 +137,23 @@ public sealed class TurretEnemyAttackStrategy :
         float aimDistance = Mathf.Max(1f, planarOffset.magnitude);
         projectileShooter.ShowAim(firePosition + aimDirection * aimDistance);
 
-        if (preparationElapsedTime < enemyData.AttackPreparationDuration)
-        {
-            return false;
-        }
-
-        if (!isAligned)
-        {
-            // 速度0は回転停止の設定なので、永久に予備動作で待機せず今回の射撃を見送る。
-            if (rotationSpeedDegreesPerSecond <= 0f)
-            {
-                isPreparationActive = false;
-                return true;
-            }
-
-            return false;
-        }
-
-        // 許容角内に入った実際の砲身の正面を射撃方向として保存する。
-        // BeginAttackでPlayerの現在位置を再取得すると、固定する向きと弾道がずれる。
-        Vector3 barrelForward = turretRotationTarget.rotation *
-            Quaternion.Inverse(initialTurretWorldRotation) * Vector3.forward;
+        // 許容角内では実際の砲身の正面を予告線と射撃で共有する。
+        Vector3 barrelForward = isAligned
+            ? turretRotationTarget.rotation * Quaternion.Inverse(initialTurretWorldRotation) * Vector3.forward
+            : Vector3.zero;
         barrelForward.z = 0f;
-        if (barrelForward.sqrMagnitude > MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE)
+        bool hasBarrelDirection = barrelForward.sqrMagnitude > MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE;
+
+        // 準備時間後も砲身が旋回中なら予告を継続する。回転速度0で未整列なら射撃を見送る。
+        if (preparationElapsedTime < enemyData.AttackPreparationDuration ||
+            (!isAligned && rotationSpeedDegreesPerSecond > 0f))
+        {
+            Vector3 warningDirection = hasBarrelDirection ? barrelForward.normalized : aimDirection;
+            projectileShooter.ShowAttackWarningFromFirePoint(warningDirection * aimDistance);
+            return false;
+        }
+
+        if (hasBarrelDirection)
         {
             preparedShotDirection = barrelForward.normalized;
             hasPreparedShotDirection = true;
@@ -171,6 +165,8 @@ public sealed class TurretEnemyAttackStrategy :
 
     public void BeginAttack()
     {
+        projectileShooter.HideAttackWarning();
+
         // 1発だけのBurstや発射間隔0ではBeginBurst内で全弾を撃ち終わる。
         // IsBurstActiveではなく攻撃サイクル単位でロックし、再索敵前の追従を防ぐ。
         isAttackDirectionLocked = true;
@@ -223,6 +219,7 @@ public sealed class TurretEnemyAttackStrategy :
     {
         projectileShooter.CancelBurst();
         projectileShooter.HideAim();
+        projectileShooter.HideAttackWarning();
 
         ResetRuntimeState();
     }
@@ -408,18 +405,6 @@ public sealed class TurretEnemyAttackStrategy :
 
         targetWorldPosition = aimTargetTransform.position;
         return true;
-    }
-
-    internal void ResetAimForActivity()
-    {
-        projectileShooter.CancelBurst();
-        projectileShooter.HideAim();
-        ResetRuntimeState();
-        if (canRotateTurret && turretRotationTarget != null)
-        {
-            turretRotationTarget.rotation = initialTurretWorldRotation;
-            lastHorizontalFacingSign = 1f;
-        }
     }
 
     private void ResetRuntimeState()

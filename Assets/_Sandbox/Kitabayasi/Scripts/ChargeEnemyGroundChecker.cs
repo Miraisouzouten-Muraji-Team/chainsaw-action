@@ -176,7 +176,23 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
         float expectedMovementDistance,
         out Vector3 groundNormal)
     {
+        return TryGetTraversableGroundNormal(
+            moveDirectionSign, expectedMovementDistance, out groundNormal, out _,
+            collectImpactPoint: false);
+    }
+
+    /// <summary>
+    /// 突進中に壁が見つかった場合は、移動可否とあわせて衝突演出用の接触情報を返す。
+    /// </summary>
+    internal bool TryGetTraversableGroundNormal(
+        float moveDirectionSign,
+        float expectedMovementDistance,
+        out Vector3 groundNormal,
+        out EnemyContactInfo blockingWall,
+        bool collectImpactPoint = true)
+    {
         groundNormal = Vector3.zero;
+        blockingWall = default;
         ClearDebugRays();
         LastFailureReason = string.Empty;
         LastTraversableGroundCollider = null;
@@ -226,26 +242,31 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
         // Collider前端直後を最初に確認し、長い移動量が直近の穴を飛び越えないようにする。
         float immediateFrontX = bounds.center.x + sign *
             (bounds.extents.x + minimumForwardDistance);
-        if (!TryTraceGroundPath(currentGround, immediateFrontX, bounds.center.z,
-                out RaycastHit immediateGround, true))
+        bool hasFrontGround = TryTraceGroundPath(
+            currentGround, immediateFrontX, bounds.center.z, out RaycastHit frontGround, true);
+
+        if (hasFrontGround && projectedForwardDistance > minimumForwardDistance + DIRECTION_EPSILON)
+        {
+            float projectedFrontX = bounds.center.x + sign *
+                (bounds.extents.x + projectedForwardDistance);
+            hasFrontGround = TryTraceGroundPath(
+                frontGround, projectedFrontX, bounds.center.z, out RaycastHit projectedGround, true);
+            if (hasFrontGround)
+            {
+                frontGround = projectedGround;
+            }
+        }
+
+        if (!hasFrontGround && !collectImpactPoint)
         {
             return false;
         }
 
-        RaycastHit frontGround = immediateGround;
-        if (projectedForwardDistance > minimumForwardDistance + DIRECTION_EPSILON)
-        {
-            float projectedFrontX = bounds.center.x + sign *
-                (bounds.extents.x + projectedForwardDistance);
-            if (!TryTraceGroundPath(immediateGround, projectedFrontX, bounds.center.z,
-                    out frontGround, true))
-            {
-                return false;
-            }
-        }
-
         // 地面を前方まで辿れても、胴体の進行経路にある実際の壁は通過させない。
-        float moveDistance = Mathf.Max(0f, expectedMovementDistance);
+        // 突進中は前方の地面追跡に失敗しても、停止地点の先に壁面があるか確認する。
+        float moveDistance = hasFrontGround
+            ? Mathf.Max(0f, expectedMovementDistance)
+            : projectedForwardDistance;
         Vector3 startCenter = bounds.center;
         // 移動先の前端高さは胴体中心の次フレーム高さではないため、
         // 壁用の掃引は現在の胴体を水平方向に動かして行う。
@@ -255,9 +276,20 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
                 endCenter,
                 sign,
                 currentGround,
-                frontGround))
+                frontGround,
+                collectImpactPoint,
+                out blockingWall))
         {
-            LastFailureReason = $"進行方向のStage壁に阻まれています。 {lastBlockingWallHitDetails}";
+            if (hasFrontGround || blockingWall.IsValid)
+            {
+                LastFailureReason = $"進行方向のStage壁に阻まれています。 {lastBlockingWallHitDetails}";
+            }
+
+            return false;
+        }
+
+        if (!hasFrontGround)
+        {
             return false;
         }
 
@@ -478,7 +510,9 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
                     toCenter,
                     sign,
                     centerGround,
-                    nextFrontGround))
+                    nextFrontGround,
+                    collectImpactPoint: false,
+                    out _))
             {
                 LastPathScanFailureReason =
                     $"CapsuleCastが壁判定: sampleX={nextX:F3}, " + lastBlockingWallHitDetails;
@@ -773,8 +807,11 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
         Vector3 endCenter,
         float directionSign,
         RaycastHit currentGround,
-        RaycastHit traversableGroundAhead)
+        RaycastHit traversableGroundAhead,
+        bool collectImpactPoint,
+        out EnemyContactInfo blockingWall)
     {
+        blockingWall = default;
         lastBlockingWallHitDetails = string.Empty;
         Vector3 movement = endCenter - startCenter;
         float castDistance = movement.magnitude;
@@ -809,10 +846,13 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
             return true;
         }
 
+        RaycastHit closestHit = default;
+        float closestDistance = float.PositiveInfinity;
+        Vector3 closestNormal = Vector3.zero;
         for (int i = 0; i < hitCount; i++)
         {
             RaycastHit hit = wallCastHitBuffer[i];
-            if (hit.collider == null || IsEnemyOwnedCollider(hit.collider))
+            if (hit.collider == null || hit.distance >= closestDistance || IsEnemyOwnedCollider(hit.collider))
             {
                 continue;
             }
@@ -848,16 +888,98 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
             if (hitNormal.x * directionSign < -DIRECTION_EPSILON &&
                 !IsSlopeAllowed(hitNormal))
             {
-                lastBlockingWallHitDetails =
-                    $"collider={hit.collider.name}, normal={hitNormal}, " +
-                    $"angle={Vector3.Angle(hitNormal, Vector3.up):F2}, " +
-                    $"hitPoint={hit.point}, " +
-                    $"frontCollider={traversableGroundAhead.collider?.name}";
-                return true;
+                closestHit = hit;
+                closestDistance = hit.distance;
+                closestNormal = hitNormal;
             }
         }
 
-        return false;
+        if (closestHit.collider == null)
+        {
+            return false;
+        }
+
+        Vector3 point = closestHit.point;
+        lastBlockingWallHitDetails =
+            $"collider={closestHit.collider.name}, normal={closestNormal}, " +
+            $"angle={Vector3.Angle(closestNormal, Vector3.up):F2}, " +
+            $"hitPoint={point}, " +
+            $"frontCollider={traversableGroundAhead.collider?.name}";
+
+        if (collectImpactPoint)
+        {
+            // 壁の判定は従来の細く持ち上げたCapsuleで行い、演出点だけ実寸のCapsuleで取り直す。
+            bool hasSurfacePoint = closestDistance > PATH_DISTANCE_EPSILON || point != Vector3.zero;
+            if (TryGetCapsuleImpactPoint(closestHit.collider, poseOffset, movement / castDistance,
+                    castDistance, closestNormal, out Vector3 surfacePoint))
+            {
+                point = surfacePoint;
+                hasSurfacePoint = true;
+            }
+
+            blockingWall = new EnemyContactInfo(
+                closestHit.collider, point, closestNormal, enemyRigidbody.linearVelocity, hasSurfacePoint);
+        }
+
+        return true;
+    }
+
+    internal bool TryGetImpactPoint(EnemyContactInfo contact, float attackDirectionSign, out Vector3 point)
+    {
+        if (contact.HasSurfacePoint)
+        {
+            point = contact.Point;
+            return true;
+        }
+
+        Vector3 normal = contact.Normal.normalized;
+        Vector3 direction = normal == Vector3.zero ? Vector3.right * attackDirectionSign : -normal;
+        return TryGetCapsuleImpactPoint(contact.OtherCollider, Vector3.zero, direction,
+            enemyCollider.bounds.extents.magnitude, normal, out point);
+    }
+
+    private bool TryGetCapsuleImpactPoint(
+        Collider target, Vector3 poseOffset, Vector3 direction, float distance, Vector3 normal,
+        out Vector3 point)
+    {
+        point = default;
+        if (target == null)
+        {
+            return false;
+        }
+
+        // 重なりには表面上のヒット点がない。分離後の姿勢から同じColliderへ実寸で掃引する。
+        if (Physics.ComputePenetration(
+                enemyCollider, enemyCollider.transform.position + poseOffset, enemyCollider.transform.rotation,
+                target, target.transform.position, target.transform.rotation,
+                out Vector3 separation, out float depth))
+        {
+            distance = depth;
+            direction = -separation;
+            poseOffset += separation * depth;
+        }
+
+        // 接触した状態から始めると距離0の仮ヒットになるため、照会の始点だけ離す。
+        poseOffset -= direction * POSITION_CLEARANCE_SKIN;
+        distance += POSITION_CLEARANCE_SKIN;
+        GetWorldCapsuleGeometry(poseOffset, 0f, out Vector3 pointA, out Vector3 pointB, out float radius);
+        int hitCount = Physics.CapsuleCastNonAlloc(pointA, pointB, radius, direction, wallCastHitBuffer,
+            distance, 1 << target.gameObject.layer, QueryTriggerInteraction.Ignore);
+
+        float closestDistance = float.PositiveInfinity;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = wallCastHitBuffer[i];
+            // 床と壁が同一Colliderでも、選んだ接触法線と同じ側の面を使う。
+            if (hit.collider == target && hit.distance > 0f && hit.distance < closestDistance &&
+                (normal == Vector3.zero || Vector3.Dot(normal, hit.normal) > 0.5f))
+            {
+                closestDistance = hit.distance;
+                point = hit.point;
+            }
+        }
+
+        return closestDistance < float.PositiveInfinity;
     }
 
     /// <summary>

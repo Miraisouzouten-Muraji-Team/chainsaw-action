@@ -46,6 +46,23 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     [SerializeField]
     private Transform chargeEffectOrigin;
 
+    [Header("衝突エフェクト")]
+    [Tooltip("突進方向を塞ぐ壁に衝突したときの単発エフェクト。")]
+    [SerializeField]
+    private GameObject wallCollisionEffectPrefab;
+
+    [Tooltip("壁用エフェクトの生成から破棄までの秒数。")]
+    [SerializeField, Min(0.01f)]
+    private float wallCollisionEffectLifetime = 2f;
+
+    [Tooltip("突進中にPlayerへ最初に命中したときの単発エフェクト。")]
+    [SerializeField]
+    private GameObject playerCollisionEffectPrefab;
+
+    [Tooltip("Player用エフェクトの生成から破棄までの秒数。")]
+    [SerializeField, Min(0.01f)]
+    private float playerCollisionEffectLifetime = 2f;
+
     private GameObject chargeEffectInstance;
     private ParticleSystem[] chargeEffectParticleSystems;
     private ParticleSystemRenderer[] chargeEffectRenderers;
@@ -81,6 +98,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private float activeChargeDistance;
     private float traveledChargeDistance;
     private bool hasContactedPlayerDuringCharge;
+    private bool hasPlayedPlayerImpactDuringCharge;
     private float preparationElapsedTime;
     private float brakePauseElapsedTime;
     private float brakingSpeed;
@@ -486,6 +504,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         activeChargeDistance = Mathf.Max(0f, chargeDistance);
         traveledChargeDistance = 0f;
         hasContactedPlayerDuringCharge = false;
+        hasPlayedPlayerImpactDuringCharge = false;
 
         lastHomingPosition =
             currentPosition;
@@ -584,13 +603,13 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         }
 
         bool canApplyFullAttackMovement =
-            TrySetPlanarVelocity(currentAttackDirection * targetSpeed);
+            TrySetPlanarVelocity(currentAttackDirection * targetSpeed, out EnemyContactInfo blockingContact);
 
         if (!canApplyFullAttackMovement)
         {
             // Motorが突進先の障害物を事前検知した場合は、
             // Collision発生を待たず今回の突進を失敗として回復へ移る。
-            BeginFailedAttackRecovery();
+            BeginFailedAttackRecovery(blockingContact);
         }
     }
 
@@ -1007,6 +1026,12 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             if (isHomingActive)
             {
                 hasContactedPlayerDuringCharge = true;
+                if (!hasPlayedPlayerImpactDuringCharge && playerCollisionEffectPrefab != null &&
+                    planarMotor.TryGetImpactContact(collision, currentAttackDirection, out EnemyContactInfo impact))
+                {
+                    hasPlayedPlayerImpactDuringCharge = true;
+                    PlayCollisionEffect(playerCollisionEffectPrefab, playerCollisionEffectLifetime, impact);
+                }
             }
 
             if (sendPlayerDamage)
@@ -1047,14 +1072,14 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         if (!TryGetBlockingContact(
                 collision,
-                out _))
+                out EnemyContactInfo blockingContact))
         {
             return;
         }
 
         // Player以外のColliderが現在の突進方向を塞いだ場合も、
         // 現在の1攻撃を安全に終了する回復シーケンスへ移る。
-        BeginFailedAttackRecovery();
+        BeginFailedAttackRecovery(blockingContact);
     }
 
     /// <summary>
@@ -1121,10 +1146,31 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     /// 攻撃失敗時も通常の突進終了と同じブレーキ・停止・後退を経由し、
     /// 後退完了後は現在の1攻撃を完了してStateMachineの再索敵へ返す。
     /// </summary>
-    private void BeginFailedAttackRecovery()
+    private void BeginFailedAttackRecovery(EnemyContactInfo blockingContact = default)
     {
+        EnemyContactInfo impact = default;
+        if (wallCollisionEffectPrefab != null && blockingContact.IsValid)
+        {
+            planarMotor.TryGetImpactContact(blockingContact, currentAttackDirection, out impact);
+        }
+
         homingStallElapsedTime = 0f;
         BeginBraking();
+
+        // ブレーキ開始で突進を終了するため、同じ壁の接触通知からは再生しない。
+        if (impact.IsValid)
+        {
+            PlayCollisionEffect(wallCollisionEffectPrefab, wallCollisionEffectLifetime, impact);
+        }
+    }
+
+    private void PlayCollisionEffect(GameObject prefab, float lifetime, EnemyContactInfo contact)
+    {
+        bool facingRight = Mathf.Abs(currentAttackDirection.x) > DIRECTION_EPSILON
+            ? currentAttackDirection.x > 0f
+            : chargeEffectInstance != null ? isChargeEffectFlippedHorizontally : initialAttackDirectionSign > 0f;
+        EnemyChargeImpactEffect.Spawn(prefab, lifetime, contact.Point, contact.Normal,
+            currentAttackDirection, facingRight);
     }
 
     private void SendPlayerContactDamage()
@@ -1186,11 +1232,16 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private bool TrySetPlanarVelocity(
         Vector2 targetVelocity)
     {
+        return TrySetPlanarVelocity(targetVelocity, out _);
+    }
+
+    private bool TrySetPlanarVelocity(Vector2 targetVelocity, out EnemyContactInfo blockingContact)
+    {
         AlignVisualWithPlanarDirection(
             targetVelocity);
 
         return planarMotor.TrySetPlanarVelocity(
-            targetVelocity);
+            targetVelocity, out blockingContact);
     }
 
     private void AlignVisualWithPlanarDirection(
@@ -1539,6 +1590,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         activeChargeDistance = 0f;
         traveledChargeDistance = 0f;
         hasContactedPlayerDuringCharge = false;
+        hasPlayedPlayerImpactDuringCharge = false;
         preparationElapsedTime = 0f;
         brakePauseElapsedTime = 0f;
         brakingSpeed = 0f;

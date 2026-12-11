@@ -74,11 +74,22 @@ public sealed class ChargeEnemyAttackStrategy :
     [HideInInspector]
     private bool hasChargeDistanceBeenInitialized;
 
-    [Tooltip(
-        "PlayerまたはStage壁へ衝突した位置に生成するEffect。" +
-        "未設定の場合はEffectを生成しない。")]
+    [Header("衝突エフェクト")]
+    [Tooltip("Stage壁に衝突したときの単発エフェクト。ローカル-Xを壁の外向き法線に合わせる。")]
     [SerializeField]
-    private GameObject collisionEffectPrefab;
+    private GameObject wallCollisionEffectPrefab;
+
+    [Tooltip("壁用エフェクトの生成から破棄までの秒数。最後の粒子が消えるまでの時間を指定する。")]
+    [SerializeField, Min(0.01f)]
+    private float wallCollisionEffectLifetime = 2f;
+
+    [Tooltip("Playerへの初回命中時の単発エフェクト。ローカル-Xを接触面の外向き法線に合わせる。")]
+    [SerializeField]
+    private GameObject playerCollisionEffectPrefab;
+
+    [Tooltip("Player用エフェクトの生成から破棄までの秒数。最後の粒子が消えるまでの時間を指定する。")]
+    [SerializeField, Min(0.01f)]
+    private float playerCollisionEffectLifetime = 2f;
 
     [Header("突進中エフェクト")]
     [Tooltip("突進中だけ再生するEffect Prefab。ParticleSystemは実行時にループ再生する。")]
@@ -376,27 +387,18 @@ public sealed class ChargeEnemyAttackStrategy :
     public void HandleCollisionEnter(
         EnemyContactInfo collision)
     {
-        HandleCollision(
-            collision,
-            spawnBlockingCollisionEffect: true);
+        HandleCollision(collision);
     }
 
     public void HandleCollisionStay(
         EnemyContactInfo collision)
     {
-        HandleCollision(
-            collision,
-            spawnBlockingCollisionEffect: false);
+        HandleCollision(collision);
     }
 
-    private void HandleCollision(
-        EnemyContactInfo collision,
-        bool spawnBlockingCollisionEffect)
+    private void HandleCollision(EnemyContactInfo collision)
     {
-        if (!isAttackActive ||
-            isAttackComplete ||
-            !collision.IsValid ||
-            collision.OtherCollider == null)
+        if (!IsAttackMovementActive || !collision.IsValid)
         {
             return;
         }
@@ -422,13 +424,8 @@ public sealed class ChargeEnemyAttackStrategy :
         // Stage Layerへの接触だけでは床接触も含まれるため、
         // 現在の突進方向を実際に塞ぐContactがある場合だけ攻撃終了とする。
         CompleteAttack(
-            $"Stage壁で進行阻害: collider={collision.OtherCollider.name}, layer={collision.OtherCollider.gameObject.layer}");
-
-        if (spawnBlockingCollisionEffect)
-        {
-            SpawnCollisionEffect(
-                blockingContact.Point);
-        }
+            $"Stage壁で進行阻害: collider={collision.OtherCollider.name}, layer={collision.OtherCollider.gameObject.layer}",
+            blockingContact);
     }
 
     public void EndAttack()
@@ -537,12 +534,14 @@ public sealed class ChargeEnemyAttackStrategy :
         if (!groundChecker.TryGetTraversableGroundNormal(
                 attackDirectionSign,
                 expectedMovementDistance,
-                out Vector3 forwardGroundNormal))
+                out Vector3 forwardGroundNormal,
+                out EnemyContactInfo blockingWall))
         {
             // 崖・段差・許容外の坂など、既存GroundCheckerが進行不能とした時点で
             // 同一Attack内の方向再評価は行わず再索敵へ返す。
             CompleteAttack(
-                $"GroundChecker移動不可: {groundChecker.LastFailureReason}");
+                $"GroundChecker移動不可: {groundChecker.LastFailureReason}",
+                blockingWall);
             return;
         }
 
@@ -626,6 +625,11 @@ public sealed class ChargeEnemyAttackStrategy :
         }
 
         hasDamagedPlayerThisAttack = true;
+        // HP変更通知でPlayerが移動・無効化される前に、命中時点の表面座標を確定する。
+        Vector3 impactPoint = default;
+        bool hasImpactPoint = playerCollisionEffectPrefab != null &&
+            groundChecker.TryGetImpactPoint(collision, attackDirectionSign, out impactPoint);
+
         float damage = enemyData.AttackPower * (enemyData.AttackContactDamagePercent / 100f);
         if (damage > 0f)
         {
@@ -651,12 +655,19 @@ public sealed class ChargeEnemyAttackStrategy :
         }
 
         // 貫通中の接触継続でEffectが毎物理更新生成されないよう、最初の命中時だけ出す。
-        SpawnCollisionEffect(
-            GetCollisionEffectPosition(collision));
+        if (hasImpactPoint)
+        {
+            SpawnCollisionEffect(
+                playerCollisionEffectPrefab,
+                playerCollisionEffectLifetime,
+                impactPoint,
+                collision.Normal);
+        }
     }
 
     private void CompleteAttack(
-        string completionReason)
+        string completionReason,
+        EnemyContactInfo blockingWall = default)
     {
         if (isAttackComplete)
         {
@@ -679,6 +690,16 @@ public sealed class ChargeEnemyAttackStrategy :
         isAttackActive = false;
         isAttackComplete = true;
         StopChargeEffect();
+
+        if (wallCollisionEffectPrefab != null && blockingWall.IsValid &&
+            groundChecker.TryGetImpactPoint(blockingWall, attackDirectionSign, out Vector3 impactPoint))
+        {
+            SpawnCollisionEffect(
+                wallCollisionEffectPrefab,
+                wallCollisionEffectLifetime,
+                impactPoint,
+                blockingWall.Normal);
+        }
     }
 
     /// <summary>
@@ -1052,28 +1073,13 @@ public sealed class ChargeEnemyAttackStrategy :
     }
 
     private void SpawnCollisionEffect(
-        Vector3 position)
+        GameObject prefab,
+        float lifetime,
+        Vector3 point,
+        Vector3 contactNormal)
     {
-        if (collisionEffectPrefab == null)
-        {
-            return;
-        }
-
-        UnityEngine.Object.Instantiate(
-            collisionEffectPrefab,
-            position,
-            Quaternion.identity);
-    }
-
-    private Vector3 GetCollisionEffectPosition(
-        EnemyContactInfo collision)
-    {
-        if (collision.ContactCount > 0)
-        {
-            return collision.GetContact(0).Point;
-        }
-
-        return enemyCollider.bounds.center;
+        EnemyChargeImpactEffect.Spawn(prefab, lifetime, point, contactNormal,
+            Vector2.right * attackDirectionSign, attackDirectionSign > 0f);
     }
 
     /// <summary>

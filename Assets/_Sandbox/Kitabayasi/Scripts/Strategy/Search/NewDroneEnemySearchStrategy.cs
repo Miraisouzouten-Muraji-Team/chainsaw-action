@@ -153,14 +153,6 @@ public sealed class NewDroneEnemySearchStrategy :
         playerReference.TryGetPlayerTransform(out _);
     }
 
-    internal void ResetDetectionForActivity()
-    {
-        DetectedPlayerPlanarDirection = Vector2.zero;
-        playerReference.Clear();
-        isDetectionSuppressedAfterFailedShot = false;
-        hasPlayerLeftRangeAfterFailedShot = false;
-    }
-
     public void BeginSearch()
     {
         playerDetectionSensor.ClearDebugRay();

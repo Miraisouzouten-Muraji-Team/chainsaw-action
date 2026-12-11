@@ -97,9 +97,6 @@ public class EnemyStateMachine : MonoBehaviour
     private bool isAppearing;
     private bool isActivitySuspended;
     private bool needsActivitySearch;
-    private Vector3 activityInitialPosition;
-    private Quaternion activityInitialBodyRotation;
-    private Quaternion activityInitialVisualRotation;
     private bool activityOriginalKinematic;
     private RigidbodyInterpolation activityOriginalInterpolation;
     private CollisionDetectionMode activityOriginalCollisionMode;
@@ -123,22 +120,11 @@ public class EnemyStateMachine : MonoBehaviour
 
     internal bool CanSuspendActivity => isActiveAndEnabled && isInitialized && !isAppearing &&
         SupportsActivityGate && !isActivitySuspended && !enemyHealth.IsDead &&
-        (searchState != null ? ReferenceEquals(CurrentState, searchState) : CurrentState == null) &&
-        !needsActivitySearch &&
+        !needsActivitySearch && !ReferenceEquals(CurrentState, damageState) &&
         !enemyKnockbackMotor.IsKnockbackActive && !enemyDamageFlash.IsFlashing;
 
     internal bool IsActivityDead => !isInitialized || enemyHealth.IsDead;
     internal Vector3 ActivityPosition => enemyRigidbody.position;
-    internal Vector3 ActivityRestPosition => turretAttackStrategy != null
-        ? enemyRigidbody.position : activityInitialPosition;
-    internal float ActivityDetectionRadius => searchStrategy switch
-    {
-        ChargeEnemySearchStrategy charge => charge.DetectionRadius,
-        OldDroneEnemySearchStrategy oldDrone => oldDrone.DetectionRadius,
-        NewDroneEnemySearchStrategy newDrone => newDrone.DetectionRadius,
-        TurretEnemySearchStrategy turret => turret.DetectionRadius,
-        _ => 0f
-    };
 
     public IEnemyState CurrentState { get; private set; }
 
@@ -163,11 +149,6 @@ public class EnemyStateMachine : MonoBehaviour
         try
         {
             InitializeStates();
-            // Chargeの初期地面補正後の位置を保持し、可変の巡回原点とは分離する。
-            activityInitialPosition = enemyRigidbody.position;
-            activityInitialBodyRotation = enemyRigidbody.rotation;
-            activityInitialVisualRotation = visualRoot != null
-                ? visualRoot.localRotation : Quaternion.identity;
             isInitialized = true;
         }
         catch (Exception exception)
@@ -350,46 +331,27 @@ public class EnemyStateMachine : MonoBehaviour
             return false;
         }
 
-        bool isStationary = turretAttackStrategy != null;
-        Vector3 restPosition = ActivityRestPosition;
-        // 既存Motorの照会は現在の本体回転を使う。未対応の回転変更は休止しない。
-        if (!isStationary && Quaternion.Angle(enemyRigidbody.rotation,
-                activityInitialBodyRotation) > 0.1f)
-        {
-            return false;
-        }
-        if (!isStationary && !enemyTriggerMovementMotor.IsSafeActivityRestPosition(restPosition,
-                enemyRigidbody.useGravity))
+        // 物理更新の接地記録と現在の足元を確認し、崖を離れた直後や落下中は着地を待つ。
+        if (enemyRigidbody.useGravity &&
+            (!enemyKnockbackMotor.IsGrounded || !enemyTriggerMovementMotor.HasGroundSupport()))
         {
             return false;
         }
 
-        // Search.Exitで同期A*の経路、巡回・索敵、待機Animatorを終了する。
-        // Alert/Attack/Damage/Deathには入らず、既存の正常終了を待つ。
+        // 各Stateの既存の終了処理で索敵、経路探索、攻撃、演出を片付ける。
+        Vector3 positionBeforeExit = enemyRigidbody.position;
         ExitCurrentState();
+        // Droneの移動停止はめり込み補正を伴うことがあるため、休止時は元の位置に留める。
+        if (enemyRigidbody.position != positionBeforeExit)
+        {
+            enemyRigidbody.position = positionBeforeExit;
+        }
         enemyKnockbackMotor.StopKnockback();
         enemyKnockbackMotor.ClearGroundContactTracking();
         enemyTriggerMovementMotor.ResetMovementHistory();
         hasAlertFacingTarget = false;
         facingPlayerCollider = null;
         facingPlayerReference?.Clear();
-
-        if (searchStrategy is ChargeEnemySearchStrategy charge)
-        {
-            charge.ResetPatrolForActivity(activityInitialPosition);
-        }
-        else if (searchStrategy is OldDroneEnemySearchStrategy oldDrone)
-        {
-            oldDrone.ResetDetectionForActivity();
-        }
-        else if (searchStrategy is NewDroneEnemySearchStrategy newDrone)
-        {
-            newDrone.ResetDetectionForActivity();
-        }
-        else if (turretAttackStrategy != null)
-        {
-            turretAttackStrategy.ResetAimForActivity();
-        }
 
         activityOriginalKinematic = enemyRigidbody.isKinematic;
         activityOriginalInterpolation = enemyRigidbody.interpolation;
@@ -404,14 +366,6 @@ public class EnemyStateMachine : MonoBehaviour
         enemyRigidbody.collisionDetectionMode = CollisionDetectionMode.Discrete;
         enemyRigidbody.isKinematic = true;
         enemyRigidbody.interpolation = RigidbodyInterpolation.None;
-        if (!isStationary)
-        {
-            enemyRigidbody.position = restPosition;
-            if (visualRoot != null)
-            {
-                visualRoot.localRotation = activityInitialVisualRotation;
-            }
-        }
 
         for (int i = 0; i < activityAnimators.Length; i++)
         {

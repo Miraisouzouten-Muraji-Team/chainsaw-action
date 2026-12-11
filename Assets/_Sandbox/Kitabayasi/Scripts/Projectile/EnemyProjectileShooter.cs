@@ -99,9 +99,10 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     private bool isBurstActive;
     private bool isAttackWarningActive;
     private bool hasRuntimeAimTarget;
+    private bool attackWarningTargetIsFirePointOffset;
     private float attackWarningStartTime;
     private Vector3 runtimeAimTargetPosition;
-    private Vector3 attackWarningTargetPosition;
+    private Vector3 attackWarningTarget;
     private Transform attackWarningTargetTransform;
 
     public Vector3 FirePointPosition =>
@@ -289,9 +290,26 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         Vector3 targetWorldPosition,
         Transform targetTransform = null)
     {
+        ShowAttackWarning(targetWorldPosition, targetTransform, isFirePointOffset: false);
+    }
+
+    /// <summary>
+    /// 銃口からワールド座標系の相対ベクトルで予告線を表示する。
+    /// 描画時に銃口が移動しても予告線の方向を維持する。
+    /// </summary>
+    public void ShowAttackWarningFromFirePoint(Vector3 targetOffset)
+    {
+        ShowAttackWarning(targetOffset, null, isFirePointOffset: true);
+    }
+
+    private void ShowAttackWarning(
+        Vector3 target,
+        Transform targetTransform,
+        bool isFirePointOffset)
+    {
         EnsureInitialized();
 
-        if (attackWarningLine == null)
+        if (attackWarningLine == null || !isActiveAndEnabled)
         {
             return;
         }
@@ -302,8 +320,9 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
             attackWarningStartTime = Time.time;
         }
 
-        attackWarningTargetPosition = targetWorldPosition;
+        attackWarningTarget = target;
         attackWarningTargetTransform = targetTransform;
+        attackWarningTargetIsFirePointOffset = isFirePointOffset;
 
         attackWarningLine.useWorldSpace = true;
         attackWarningLine.positionCount = 2;
@@ -330,7 +349,9 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         }
 
         Vector3 origin = FirePointPosition;
-        Vector3 target = attackWarningTargetPosition;
+        Vector3 target = attackWarningTargetIsFirePointOffset
+            ? origin + attackWarningTarget
+            : attackWarningTarget;
 
         if (attackWarningTargetTransform != null)
         {

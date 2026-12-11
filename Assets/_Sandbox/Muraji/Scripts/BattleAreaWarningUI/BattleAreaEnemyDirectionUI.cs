@@ -28,6 +28,13 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     [Tooltip("ステージの追従・ズームの基準となるカメラです。未設定ならMainCameraタグのカメラを使います。")]
     [SerializeField] private Camera gameplayCamera;
 
+    [Header("画面内の表示範囲")]
+    [Tooltip("矢印を配置できる画面範囲です。ゲームカメラの左下を(0, 0)、右上を(1, 1)として指定します。矢印はこの範囲の縁に並びます。")]
+    [SerializeField] private Rect indicatorViewport = new(0f, 0f, 1f, 1f);
+
+    [Tooltip("敵のモデル中心がこの画面範囲に入ると矢印を隠します。左下を(0, 0)、右上を(1, 1)として指定します。")]
+    [SerializeField] private Rect hideWarningViewport = new(0.15f, 0.15f, 0.70f, 0.70f);
+
     [Header("矢印の表示")]
     [Tooltip("右向きの矢印を表示するUI Prefabを指定してください。ルート直下にPivotがあれば、その子の矢印だけを回します。Prefab内のAnimatorもそのまま動きます。")]
     [SerializeField] private RectTransform warningPrefab;
@@ -83,7 +90,6 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     private readonly Stack<WarningView> pooledWarnings = new();
     private readonly HashSet<int> placedEnemies = new();
     private readonly List<int> hiddenEnemies = new();
-    private readonly Plane[] viewPlanes = new Plane[6];
     private readonly Vector3[] rectCorners = new Vector3[4];
     private Canvas canvas;
     private RectTransform indicatorRoot;
@@ -170,9 +176,13 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         Rect cameraPixels = camera.targetTexture == null ? camera.pixelRect : rootCanvas.pixelRect;
         Rect safePixels = Intersect(cameraPixels, rootCanvas.pixelRect);
         if (rootCanvas.targetDisplay == 0) safePixels = Intersect(safePixels, Screen.safeArea);
-        if (safePixels.width <= 0f || safePixels.height <= 0f ||
-            !TryToLocal(safePixels.min, uiCamera, out Vector2 lowerLeft) ||
-            !TryToLocal(safePixels.max, uiCamera, out Vector2 upperRight))
+        Rect placement = ClampViewport(indicatorViewport);
+        Rect placementPixels = Intersect(safePixels,
+            new Rect(cameraPixels.min + Vector2.Scale(placement.min, cameraPixels.size),
+                Vector2.Scale(placement.size, cameraPixels.size)));
+        if (placementPixels.width <= 0f || placementPixels.height <= 0f ||
+            !TryToLocal(placementPixels.min, uiCamera, out Vector2 lowerLeft) ||
+            !TryToLocal(placementPixels.max, uiCamera, out Vector2 upperRight))
         {
             HideUnused();
             return;
@@ -186,15 +196,11 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         }
 
         Vector3 shakeOffset = GetCameraShakeOffset(camera.transform);
-        GeometryUtility.CalculateFrustumPlanes(camera, viewPlanes);
-        // 投影と同じ補正を画面外判定にも適用する。
-        for (int i = 0; i < viewPlanes.Length; i++)
-            viewPlanes[i].distance += Vector3.Dot(viewPlanes[i].normal, shakeOffset);
-
         Vector3 playerPosition = resolvedPlayer != null ? resolvedPlayer.position : activationTarget.position;
         bool hasPlayerBounds = TryGetPlayerRect(camera, uiCamera, cameraPixels, shakeOffset, out Rect playerRect);
-        Vector2 origin = hasPlayerBounds && display.Contains(playerRect.center) ? playerRect.center : display.center;
-        CollectWarnings(camera, uiCamera, cameraPixels, display, origin, playerPosition, shakeOffset);
+        Vector2 origin = hasPlayerBounds ? playerRect.center : display.center;
+        Rect hideViewport = ClampViewport(hideWarningViewport);
+        CollectWarnings(camera, uiCamera, cameraPixels, hideViewport, playerPosition, shakeOffset);
         if (warnings.Count == 0)
         {
             HideUnused();
@@ -296,19 +302,20 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         return offset;
     }
 
-    // エリア内にいる生存敵のうち、描画範囲が画面外の敵の座標を集める。
-    private void CollectWarnings(Camera camera, Camera uiCamera, Rect cameraPixels, Rect display,
-        Vector2 origin, Vector3 playerPosition, Vector3 shakeOffset)
+    // エリア内にいる生存敵のうち、非表示用の画面範囲に到達していない敵を集める。
+    private void CollectWarnings(Camera camera, Camera uiCamera, Rect cameraPixels, Rect hideViewport,
+        Vector3 playerPosition, Vector3 shakeOffset)
     {
         warnings.Clear();
         foreach (EnemyTarget enemy in enemies)
         {
             if (enemy.Root == null || !enemy.Root.gameObject.activeInHierarchy || enemy.Root.gameObject.layer != enemyLayer ||
-                (enemy.Health != null && enemy.Health.IsDead) || !IsInActiveArea(enemy.Root.position) ||
-                IsEnemyOnScreen(enemy, camera, shakeOffset, out Vector3 target)) continue;
+                (enemy.Health != null && enemy.Health.IsDead) || !IsInActiveArea(enemy.Root.position)) continue;
 
-            // ワールド側にも同じ差分を足し、実際のカメラを揺らしたまま揺れる前の投影を得る。
-            Vector3 viewPoint = camera.WorldToViewportPoint(target + shakeOffset);
+            // カメラの揺れを打ち消した投影を、非表示判定と矢印の向きに共通で使う。
+            Vector3 viewPoint = camera.WorldToViewportPoint(GetEnemyModelCenter(enemy) + shakeOffset);
+            if (IsInsideHideViewport(viewPoint, hideViewport, camera)) continue;
+
             if (viewPoint.z < 0f)
             {
                 viewPoint.x = 1f - viewPoint.x;
@@ -316,14 +323,6 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             }
 
             if (!TryToLocal(ViewportToPixels(viewPoint, cameraPixels), uiCamera, out Vector2 targetPoint)) continue;
-            if (display.Contains(targetPoint))
-            {
-                // カメラの背後などで投影先が画面内に来る場合も、同じ方向の外側へ向ける。
-                Vector2 direction = (targetPoint - origin).normalized;
-                if (direction == Vector2.zero) direction = Vector2.right;
-                targetPoint += direction * display.size.magnitude;
-            }
-
             warnings.Add(new Warning
             {
                 Target = targetPoint,
@@ -336,32 +335,32 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         warnings.Sort(CompareWarnings);
     }
 
-    // モデルが少しでも映る場合は矢印を省き、モデルがなければ敵の原点で確認する。
-    private bool IsEnemyOnScreen(EnemyTarget enemy, Camera camera, Vector3 shakeOffset, out Vector3 target)
+    // 有効なモデルの描画範囲をまとめ、その中心を敵の位置として使う。
+    private static Vector3 GetEnemyModelCenter(EnemyTarget enemy)
     {
         Bounds combined = default;
         bool hasModel = false;
-        target = enemy.Root.position;
         foreach (Renderer renderer in enemy.Renderers)
         {
             if (!IsModelRenderer(renderer)) continue;
-            Bounds bounds = renderer.bounds;
-            if (GeometryUtility.TestPlanesAABB(viewPlanes, bounds)) return true;
-            if (hasModel) combined.Encapsulate(bounds);
-            else combined = bounds;
+            if (hasModel) combined.Encapsulate(renderer.bounds);
+            else combined = renderer.bounds;
             hasModel = true;
         }
 
-        if (hasModel)
-        {
-            target = combined.center;
-            return false;
-        }
-
-        Vector3 point = camera.WorldToViewportPoint(target + shakeOffset);
-        return point.z >= camera.nearClipPlane && point.z <= camera.farClipPlane &&
-            point.x >= 0f && point.x <= 1f && point.y >= 0f && point.y <= 1f;
+        return hasModel ? combined.center : enemy.Root.position;
     }
+
+    // 敵の中心が描画可能な奥行きにあり、設定した画面範囲に入った場合だけ矢印を隠す。
+    private static bool IsInsideHideViewport(Vector3 point, Rect area, Camera camera) =>
+        point.z >= camera.nearClipPlane && point.z <= camera.farClipPlane &&
+        area.width > 0f && area.height > 0f &&
+        point.x >= area.xMin && point.x <= area.xMax && point.y >= area.yMin && point.y <= area.yMax;
+
+    // Inspectorの矩形を0〜1に収め、負の幅や高さでも両端の間を使う。
+    private static Rect ClampViewport(Rect area) => Rect.MinMaxRect(
+        Mathf.Clamp01(Mathf.Min(area.xMin, area.xMax)), Mathf.Clamp01(Mathf.Min(area.yMin, area.yMax)),
+        Mathf.Clamp01(Mathf.Max(area.xMin, area.xMax)), Mathf.Clamp01(Mathf.Max(area.yMin, area.yMax)));
 
     // プレイヤーのモデルを投影し、矢印と重なる範囲をCanvas座標で求める。
     private bool TryGetPlayerRect(Camera camera, Camera uiCamera, Rect cameraPixels, Vector3 shakeOffset, out Rect rectangle)

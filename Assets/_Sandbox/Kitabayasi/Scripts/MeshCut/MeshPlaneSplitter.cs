@@ -749,17 +749,17 @@ public sealed class MeshPlaneSplitter
         PLANE_TOUCHING_EDGE_NEGATIVE_SIDE_MASK;
 
     private const float SOURCE_SPLIT_VERTEX_MATCH_EPSILON_SCALE = 0.1f;
-    // 現在のProfiler結果と既知のSource Vertex数（約30,002）を収容する。
+    // 新型ドローンのモデル変更に伴う死亡時の容量拡張を抑えるため、事前確保容量を暫定的に増やす。
     // 通常のEnemy死亡ではこの専用Bufferを直接再利用し、ArrayPoolへ所有権を渡さない。
-    private const int SOURCE_VERTEX_DATA_BUFFER_LENGTH = 32768;
+    private const int SOURCE_VERTEX_DATA_BUFFER_LENGTH = 65536;
 
     // MeshのVertex属性を配列Propertyで取得せず、Capacityを保持したListへ直接読み込むための調整値。
     // 通常攻撃はVertex位置をChainsawMeshCutProcessorから受け取るため、主にNormal / UV / Tangentで使用する。
-    private const int SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY = 32768;
+    private const int SOURCE_MESH_ATTRIBUTE_LIST_WARMUP_CAPACITY = 65536;
 
     private const int NORMAL_SPLIT_OUTPUT_COUNT = 2;
-    private const int NORMAL_SPLIT_INPUT_INDEX_WARMUP_CAPACITY = 124482;
-    private const int CUT_SEGMENT_WARMUP_CAPACITY = 2048;
+    private const int NORMAL_SPLIT_INPUT_INDEX_WARMUP_CAPACITY = 248964;
+    private const int CUT_SEGMENT_WARMUP_CAPACITY = 4096;
 
     private static VertexData[] sourceVertexDataBuffer;
     private static int sourceVertexDataBufferLeaseState;

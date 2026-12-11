@@ -1,14 +1,18 @@
 using UnityEngine;
+using UnityEngine.UI;
 
 public class InteractiveMeterEffect : MonoBehaviour
 {
 
     [SerializeField]Animator m_bonusMaterAnimator = null;
-    [SerializeField]Animator m_bonusLightningAnimator = null;
+    [SerializeField]private Image fillImage;
 
     private ChainsawAccelerator accelerator;
 
     [SerializeField] private float bonusValue = 40;
+
+    // Fill Amountの変化にかける時間
+    [SerializeField] private float fillDuration = 0.2f;
 
     void Start()
     {
@@ -16,31 +20,27 @@ public class InteractiveMeterEffect : MonoBehaviour
         if (!accelerator) { this.enabled = false; return; }
     }
 
-    
+
     void Update()
     {
-        //Debug.Log(accelerator.CurrentSpeed);
-        if(accelerator.CurrentSpeed >= bonusValue)
+        bool isBonus = accelerator.CurrentSpeed >= bonusValue;
+
+        if (m_bonusMaterAnimator)
         {
-            if (m_bonusMaterAnimator)
-            {
-                m_bonusMaterAnimator.SetBool("IsBonus", true);
-            }
-            if (m_bonusLightningAnimator)
-            {
-                m_bonusLightningAnimator.SetBool("IsBonus", true);
-            }
+            m_bonusMaterAnimator.SetBool("IsBonus", isBonus);
         }
-        else
+
+        if (fillImage)
         {
-            if (m_bonusMaterAnimator)
-            {
-                m_bonusMaterAnimator.SetBool("IsBonus", false);
-            }
-            if (m_bonusLightningAnimator)
-            {
-                m_bonusLightningAnimator.SetBool("IsBonus", false);
-            }
+            // 条件に応じて目標値を変更
+            float targetValue = isBonus ? 1f : 0f;
+
+            // 0.2秒かけて目標値まで変化
+            fillImage.fillAmount = Mathf.MoveTowards(
+                fillImage.fillAmount,
+                targetValue,
+                Time.deltaTime / fillDuration
+            ) ;
         }
     }
 }

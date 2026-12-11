@@ -47,7 +47,7 @@ public class PlayerCamera : MonoBehaviour
     private Camera targetCamera;
     private Rigidbody playerBody;
     private float normalOrthographicSize;
-    private enum DiggingZoomMode { Normal, Accelerator, Enemy }
+    private enum DiggingZoomMode { Normal, Accelerator, Enemy, WeakHit }
 
     private float diggingZoomVelocity;
     private DiggingZoomMode diggingZoomMode;
@@ -55,6 +55,8 @@ public class PlayerCamera : MonoBehaviour
     private float diggingZoomProgress = 1f;
     private float diggingZoomTransitionTime;
     private AnimationCurve diggingZoomTransitionCurve;
+    private bool weakHitZoomActive;
+    private float weakHitZoomHoldRemaining;
     private Collider currentArea;
     private float smoothedFacingDirection;
     // 登録されているエリア数を公開する。
@@ -162,14 +164,12 @@ public class PlayerCamera : MonoBehaviour
         }
 
         DiggingZoomMode nextMode = GetDiggingZoomMode();
+        if (nextMode != DiggingZoomMode.WeakHit)
+            weakHitZoomActive = false;
+
         if (nextMode != diggingZoomMode)
         {
-            bool enteringEnemy = nextMode == DiggingZoomMode.Enemy;
-            bool leavingEnemy = diggingZoomMode == DiggingZoomMode.Enemy;
-            diggingZoomTransitionTime = enteringEnemy
-                ? cameraData.enemyDiggingZoomInTime
-                : leavingEnemy ? cameraData.enemyDiggingZoomOutTime : cameraData.diggingZoomSmoothTime;
-            diggingZoomTransitionCurve = enteringEnemy || leavingEnemy ? cameraData.enemyDiggingZoomCurve : null;
+            ConfigureZoomTransition(nextMode);
 
             // 解除の途中で再び食い込んだ場合も、今映っている画角から補間を始める。
             diggingZoomMode = nextMode;
@@ -201,8 +201,20 @@ public class PlayerCamera : MonoBehaviour
             return;
         }
 
-        float smoothTime = diggingZoomMode == DiggingZoomMode.Enemy
-            ? cameraData.enemyDiggingZoomInTime : cameraData.diggingZoomSmoothTime;
+        // 寄り切った後から保持時間を数え、短い保持時間でも目標画角を描画する。
+        if (diggingZoomMode == DiggingZoomMode.WeakHit)
+        {
+            weakHitZoomHoldRemaining -= deltaTime;
+            if (weakHitZoomHoldRemaining <= 0f)
+                weakHitZoomActive = false;
+        }
+
+        float smoothTime = diggingZoomMode switch
+        {
+            DiggingZoomMode.Enemy => cameraData.enemyDiggingZoomInTime,
+            DiggingZoomMode.WeakHit => cameraData.weakAttackHitZoomInTime,
+            _ => cameraData.diggingZoomSmoothTime
+        };
         if (smoothTime <= 0f || Mathf.Abs(targetCamera.orthographicSize - targetSize) < 0.0001f)
         {
             targetCamera.orthographicSize = targetSize;
@@ -216,14 +228,40 @@ public class PlayerCamera : MonoBehaviour
             smoothTime, Mathf.Infinity, deltaTime);
     }
 
-    // 食い込み先とSOの設定から、敵用・アクセル連動・通常のいずれかのズームを選ぶ。
+    // 寄る状態の開始時間を優先し、戻るときは直前の状態の解除時間と補間カーブを使う。
+    private void ConfigureZoomTransition(DiggingZoomMode nextMode)
+    {
+        diggingZoomTransitionCurve = cameraData.enemyDiggingZoomCurve;
+        if (nextMode == DiggingZoomMode.Enemy)
+            diggingZoomTransitionTime = cameraData.enemyDiggingZoomInTime;
+        else if (nextMode == DiggingZoomMode.WeakHit)
+            diggingZoomTransitionTime = cameraData.weakAttackHitZoomInTime;
+        else if (diggingZoomMode == DiggingZoomMode.Enemy)
+            diggingZoomTransitionTime = cameraData.enemyDiggingZoomOutTime;
+        else if (diggingZoomMode == DiggingZoomMode.WeakHit)
+            diggingZoomTransitionTime = cameraData.weakAttackHitZoomOutTime;
+        else
+        {
+            diggingZoomTransitionTime = cameraData.diggingZoomSmoothTime;
+            diggingZoomTransitionCurve = null;
+        }
+    }
+
+    // 通常の敵食い込みを優先し、弱攻撃が当たった後は専用のズームを選ぶ。
     private DiggingZoomMode GetDiggingZoomMode()
     {
-        if (chainsawDigging == null || !chainsawDigging.isActiveAndEnabled || !chainsawDigging.IsDigging)
+        bool isDigging = chainsawDigging != null && chainsawDigging.isActiveAndEnabled && chainsawDigging.IsDigging;
+        bool isEnemyDigging = isDigging && chainsawDigging.Surface == ChainsawSurface.Enemy;
+        if (isEnemyDigging && !chainsawDigging.IsWeakEnemyAttack)
+            return DiggingZoomMode.Enemy;
+
+        if (weakHitZoomActive && cameraData.weakAttackHitZoomMagnification > 1f)
+            return DiggingZoomMode.WeakHit;
+
+        if (!isDigging)
             return DiggingZoomMode.Normal;
 
-        if (chainsawDigging.Surface == ChainsawSurface.Enemy &&
-            (!chainsawDigging.IsWeakEnemyAttack || cameraData.useEnemyDiggingZoomForWeakAttack))
+        if (isEnemyDigging && cameraData.useEnemyDiggingZoomForWeakAttack)
             return DiggingZoomMode.Enemy;
 
         return chainsawAccelerator != null && chainsawAccelerator.isActiveAndEnabled
@@ -235,6 +273,9 @@ public class PlayerCamera : MonoBehaviour
     {
         if (diggingZoomMode == DiggingZoomMode.Enemy)
             return normalOrthographicSize / Mathf.Max(1f, cameraData.enemyDiggingZoomMagnification);
+
+        if (diggingZoomMode == DiggingZoomMode.WeakHit)
+            return normalOrthographicSize / Mathf.Max(1f, cameraData.weakAttackHitZoomMagnification);
 
         if (diggingZoomMode != DiggingZoomMode.Accelerator)
             return normalOrthographicSize;
@@ -257,11 +298,31 @@ public class PlayerCamera : MonoBehaviour
         diggingZoomTransitionTime = 0f;
         diggingZoomTransitionCurve = null;
         diggingZoomVelocity = 0f;
+        weakHitZoomActive = false;
+        weakHitZoomHoldRemaining = 0f;
+    }
+
+    // カメラが有効な間だけ、弱攻撃の命中通知を受け取る。
+    private void OnEnable()
+    {
+        ChainsawAttack.WeakAttackHit += OnWeakAttackHit;
+    }
+
+    // 追従先の弱攻撃が当たったときに寄り始め、連続ヒットなら今の寄りを保つ。
+    private void OnWeakAttackHit(SensorPlayerController controller)
+    {
+        if (controller == null || !UsesPlayer(controller) || cameraData == null ||
+            cameraData.weakAttackHitZoomMagnification <= 1f)
+            return;
+
+        weakHitZoomActive = true;
+        weakHitZoomHoldRemaining = Mathf.Max(0f, cameraData.weakAttackHitZoomHoldTime);
     }
 
     // カメラを無効にするときに、現在のズームを初期値へ戻す。
     private void OnDisable()
     {
+        ChainsawAttack.WeakAttackHit -= OnWeakAttackHit;
         ResetDiggingZoom();
     }
 

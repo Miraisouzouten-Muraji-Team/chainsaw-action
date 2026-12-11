@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: PlayerSoundData
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundData
   walk:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 61c35793538f28a4f89b01f81a5f7e2a, type: 3}
     volume: 1
-  walkInterval: 0.3
+  walkInterval: 0.25
   jump:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: d7b2e96d3645fc440914ae943636edee, type: 3}
     volume: 1
   doubleJump:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 90a36cb83cbd31440a3eff0fa01a2405, type: 3}
     volume: 1
   idleEngine:
     clip: {fileID: 8300000, guid: 4d621770a659304489d5845a8424e2d4, type: 3}
@@ -65,10 +65,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 075c4aa83f06eb64d9e941aac551a658, type: 3}
     volume: 1
   land:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 6603f2c9068438241a2f24c52da3bdbe, type: 3}
     volume: 1
   wallKick:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: fc5c163c3aa9bc74fb5d874546ddf46e, type: 3}
     volume: 1
   floorBiteWallCrash:
     clip: {fileID: 0}

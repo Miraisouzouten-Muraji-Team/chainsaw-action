@@ -666,7 +666,10 @@ public class SensorPlayerController : MonoBehaviour
     private const float WALL_RECOVERY_CLEARANCE = 0.005f;
     private const float WALL_RECOVERY_DEEP_OVERLAP = 0.02f;
     private const int WALL_RECOVERY_MAX_PUSHES = 4;
+    private const int STAGE_RECOVERY_MAX_PUSHES = 8;
+    private const float STAGE_RECOVERY_CLEARANCE = 0.001f;
 
+    private int strictStageLayers;
     private Collider[] wallRecoveryOverlaps = new Collider[32];
     private Vector3? wallRecoverySafePosition;
     private float wallRecoveryStepDistance;
@@ -749,6 +752,8 @@ public class SensorPlayerController : MonoBehaviour
         }
 
         wallTopBodyColliders = GetComponentsInChildren<Collider>(true);
+        // 旧シーンのStageColliderと、StageObjectを使用するシーンで同じ補正を行う。
+        strictStageLayers = LayerMask.GetMask("StageObject", "StageCollider");
         EnableContinuousStageCollision();
         groundProbe = new PlayerGroundProbe(
             playerRigidbody, groundCheckTransform, playerParameter);
@@ -3394,7 +3399,7 @@ public class SensorPlayerController : MonoBehaviour
 
     // 本体の重なりを直接照会し、壁の外か直前に通れた位置へ戻す。
     private bool TryRecoverFromWallPenetration(
-        out (float normalX, Vector3 offset, bool wedged) recovery)
+        out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
     {
         recovery = default;
         if (!isActiveAndEnabled || IsImpactFrameFrozen || playerRigidbody.isKinematic)
@@ -3402,19 +3407,29 @@ public class SensorPlayerController : MonoBehaviour
 
         // 強衝突の硬直で一時固定している場合も、座標の復帰だけは許可する。
         RigidbodyConstraints constraints = impactConstraintsHeld ? constraintsBeforeImpact : playerRigidbody.constraints;
-        if ((constraints & RigidbodyConstraints.FreezePositionX) != 0 ||
-            !TryGetPlayerBodyBounds(out Bounds bodyBounds))
+        if (!TryGetPlayerBodyBounds(out Bounds bodyBounds))
             return false;
 
-        int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
-            chainsawDigging.TerrainLayerMask;
-        if (terrainLayers == 0)
+        bool allowX = (constraints & RigidbodyConstraints.FreezePositionX) == 0;
+        bool allowY = (constraints & RigidbodyConstraints.FreezePositionY) == 0;
+        if (!allowX && !allowY)
             return false;
 
         Vector3 position = playerRigidbody.position;
-        if (!TryFindWallPush(position, bodyBounds, terrainLayers, out float pushX, out bool wedged))
+        if (TryFindStageSeparation(position, bodyBounds, allowX, allowY, out Vector3 separation))
+            return TryResolveStagePenetration(position, bodyBounds, allowX, allowY, separation, out recovery);
+
+        int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
+            chainsawDigging.TerrainLayerMask;
+        if (!allowX || terrainLayers == 0)
+            return false;
+
+        if (!TryFindWallPush(position, bodyBounds, terrainLayers, out float pushX, out bool wedged,
+                out bool hasOverlap))
         {
-            wallRecoverySafePosition = position;
+            // 押し出す横方向が見つからないだけなら、侵入前の退避位置を保持する。
+            if (!hasOverlap)
+                wallRecoverySafePosition = position;
             return false;
         }
 
@@ -3431,7 +3446,7 @@ public class SensorPlayerController : MonoBehaviour
             if (TryApplyWallRecovery(position, candidate, normalX, false, out recovery))
                 return true;
 
-            if (!TryFindWallPush(candidate, bodyBounds, terrainLayers, out pushX, out wedged) ||
+            if (!TryFindWallPush(candidate, bodyBounds, terrainLayers, out pushX, out wedged, out _) ||
                 pushX * normalX <= 0f)
                 break;
         }
@@ -3454,22 +3469,126 @@ public class SensorPlayerController : MonoBehaviour
             TryApplyWallRecovery(position, previous, normalX, wedged, out recovery);
     }
 
+    // Stageへの重なりを一つずつ解消し、全てのColliderが外に出た候補だけを採用する。
+    private bool TryResolveStagePenetration(Vector3 position, Bounds bounds, bool allowX, bool allowY,
+        Vector3 separation, out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
+    {
+        recovery = default;
+        float reach = bounds.size.magnitude + STAGE_RECOVERY_CLEARANCE;
+        Vector3 candidate = position;
+        for (int attempt = 0; attempt < STAGE_RECOVERY_MAX_PUSHES && separation.sqrMagnitude > 0f; attempt++)
+        {
+            candidate += separation;
+            Vector3 offset = candidate - position;
+            if (offset.sqrMagnitude > reach * reach)
+                break;
+
+            if (!TryFindStageSeparation(candidate, bounds, allowX, allowY, out separation))
+            {
+                if (TryApplyStageRecovery(position, candidate, out recovery))
+                    return true;
+                break;
+            }
+        }
+
+        // 複数の面に挟まれた場合は、記録した位置が今も空いていることを確認して戻す。
+        if (!wallRecoverySafePosition.HasValue)
+            return false;
+
+        Vector3 previous = wallRecoverySafePosition.Value;
+        previous.z = position.z;
+        if (!allowX) previous.x = position.x;
+        if (!allowY) previous.y = position.y;
+        reach += wallRecoveryStepDistance;
+        return (previous - position).sqrMagnitude <= reach * reach &&
+            TryApplyStageRecovery(position, previous, out recovery);
+    }
+
+    // 本体とStageの実形状を照会し、正の重なりなら深さにかかわらず補正量を求める。
+    private bool TryFindStageSeparation(Vector3 position, Bounds bounds, bool allowX, bool allowY,
+        out Vector3 separation)
+    {
+        separation = Vector3.zero;
+        if (strictStageLayers == 0)
+            return false;
+
+        Vector3 offset = position - playerRigidbody.transform.position;
+        int count = FindWallRecoveryOverlaps(bounds, offset, strictStageLayers);
+        bool hasOverlap = false;
+        foreach (Collider body in wallTopBodyColliders)
+        {
+            if (!IsWallRecoveryBody(body))
+                continue;
+
+            Transform bodyTransform = body.transform;
+            for (int i = 0; i < count; i++)
+            {
+                Collider terrain = wallRecoveryOverlaps[i];
+                if (!IsWallRecoveryPair(body, terrain) ||
+                    !Physics.ComputePenetration(body, bodyTransform.position + offset, bodyTransform.rotation,
+                        terrain, terrain.transform.position, terrain.transform.rotation,
+                        out Vector3 direction, out float depth) || depth <= 0f)
+                    continue;
+
+                hasOverlap = true;
+                Vector3 planar = new Vector3(allowX ? direction.x : 0f, allowY ? direction.y : 0f, 0f);
+                Vector3 push = planar.sqrMagnitude >= 0.25f
+                    ? planar * ((depth + STAGE_RECOVERY_CLEARANCE) / planar.sqrMagnitude)
+                    : FindStagePlanarEscape(body.bounds, terrain.bounds, offset, allowX, allowY);
+                if (push.sqrMagnitude > separation.sqrMagnitude)
+                    separation = push;
+            }
+        }
+
+        return hasOverlap;
+    }
+
+    // 奥行き側の法線しか得られないときは、XY平面内で最短の外側候補を求める。
+    private static Vector3 FindStagePlanarEscape(Bounds body, Bounds terrain, Vector3 offset, bool allowX, bool allowY)
+    {
+        body.center += offset;
+        float left = terrain.min.x - body.max.x - STAGE_RECOVERY_CLEARANCE;
+        float right = terrain.max.x - body.min.x + STAGE_RECOVERY_CLEARANCE;
+        float down = terrain.min.y - body.max.y - STAGE_RECOVERY_CLEARANCE;
+        float up = terrain.max.y - body.min.y + STAGE_RECOVERY_CLEARANCE;
+        float x = Mathf.Abs(left) <= Mathf.Abs(right) ? left : right;
+        float y = Mathf.Abs(down) <= Mathf.Abs(up) ? down : up;
+        if (allowX && (!allowY || Mathf.Abs(x) <= Mathf.Abs(y)))
+            return Vector3.right * x;
+        return Vector3.up * y;
+    }
+
+    // 斜面は法線に向かう速度だけを止め、横壁のときは既存の横移動制限も使う。
+    private bool TryApplyStageRecovery(Vector3 position, Vector3 candidate,
+        out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
+    {
+        Vector3 offset = candidate - position;
+        Vector3 normal = offset.sqrMagnitude > 0f ? offset / offset.magnitude : Vector3.zero;
+        float normalX = Mathf.Abs(normal.x) >= 0.5f && Mathf.Abs(normal.y) < GroundNormalThreshold
+            ? Mathf.Sign(normal.x) : 0f;
+        return TryApplyWallRecovery(position, candidate, normalX, false, out recovery, normal);
+    }
+
     // 押し出しを打ち消す速度だけを取り除き、離れる向きや壁に沿う移動は残す。
     private bool LimitMovementAfterWallRecovery(ref Vector3 velocity,
-        (float normalX, Vector3 offset, bool wedged) recovery)
+        (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
     {
+        float intoStage = Vector3.Dot(velocity, recovery.stageNormal);
+        if (intoStage < 0f) velocity -= recovery.stageNormal * intoStage;
+
         bool blockedX = velocity.x != 0f && (recovery.wedged || recovery.normalX * velocity.x < 0f);
-        bool blockedY = recovery.offset.y * velocity.y < 0f;
+        bool blockedY = recovery.stageNormal.sqrMagnitude == 0f && recovery.offset.y * velocity.y < 0f;
         if (blockedX) velocity.x = 0f;
         if (blockedY) velocity.y = 0f;
         if (recovery.wedged || recovery.normalX * currentSpeed < 0f) currentSpeed = 0f;
-        return blockedX || blockedY;
+        return blockedX || blockedY || intoStage < 0f;
     }
 
     // 本体Colliderと周辺地形の実形状を確認し、左右それぞれに必要な押し出し量を集める。
     private bool TryFindWallPush(Vector3 position, Bounds bodyBounds, int terrainLayers,
-        out float pushX, out bool wedged)
+        out float pushX, out bool wedged, out bool hasOverlap)
     {
+        hasOverlap = false;
         Vector3 offset = position - playerRigidbody.transform.position;
         int count = FindWallRecoveryOverlaps(bodyBounds, offset, terrainLayers);
         float pushLeft = 0f;
@@ -3492,6 +3611,7 @@ public class SensorPlayerController : MonoBehaviour
                     depth <= WALL_RECOVERY_CLEARANCE)
                     continue;
 
+                hasOverlap = true;
                 // 先端との浅い接触は速度調整に任せ、深いめり込みは従来どおり復帰させる。
                 if (terrain == stageTipSlideTerrain && body == stageTipSlideBody &&
                     depth <= WALL_RECOVERY_DEEP_OVERLAP &&
@@ -3535,17 +3655,18 @@ public class SensorPlayerController : MonoBehaviour
 
     // 候補位置に本体が入ることを確認し、壁へ戻る成分だけを止めて復帰する。
     private bool TryApplyWallRecovery(Vector3 position, Vector3 destination, float normalX, bool wedged,
-        out (float normalX, Vector3 offset, bool wedged) recovery)
+        out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery, Vector3 stageNormal = default)
     {
         recovery = default;
         Vector3 offset = destination - position;
-        if (offset.sqrMagnitude < WALL_RECOVERY_CLEARANCE * WALL_RECOVERY_CLEARANCE ||
+        float minimumOffset = stageNormal.sqrMagnitude > 0f ? 0f : WALL_RECOVERY_CLEARANCE;
+        if (offset.sqrMagnitude == 0f || offset.sqrMagnitude < minimumOffset * minimumOffset ||
             !IsPlayerBodyDestinationClear(destination))
             return false;
 
         playerRigidbody.position = destination;
         wallRecoverySafePosition = destination;
-        recovery = (normalX, offset, wedged);
+        recovery = (normalX, offset, wedged, stageNormal);
         pendingCornerCorrection = Vector3.zero;
         ceilingCornerJumpPending = false;
         Vector3 velocity = playerRigidbody.linearVelocity;
@@ -3591,7 +3712,8 @@ public class SensorPlayerController : MonoBehaviour
                 if (IsWallRecoveryPair(body, other) &&
                     Physics.ComputePenetration(body, bodyTransform.position + offset, bodyTransform.rotation,
                         other, other.transform.position, other.transform.rotation,
-                        out _, out float depth) && depth > WALL_RECOVERY_CLEARANCE)
+                        out _, out float depth) &&
+                    depth > ((strictStageLayers & (1 << other.gameObject.layer)) != 0 ? 0f : WALL_RECOVERY_CLEARANCE))
                     return false;
             }
         }

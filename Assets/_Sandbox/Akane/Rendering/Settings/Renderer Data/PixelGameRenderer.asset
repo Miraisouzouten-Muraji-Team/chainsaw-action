@@ -137,7 +137,8 @@ MonoBehaviour:
   - {fileID: -5791863826025335512}
   - {fileID: 8704333894310543206}
   - {fileID: -41158547223072018}
-  m_RendererFeatureMap: 4d7664bbef0e72228079d856ed240b26d230a563d476beff641ff860406e3cc52cd91f1f70f43dd72835536e892a9faf66bfc5308f01cc78ee324cf584c66dff
+  - {fileID: 2678891273996141924}
+  m_RendererFeatureMap: 8079d856ed240b26641ff860406e3cc54d7664bbef0e72222cd91f1f70f43dd72835536e892a9faf66bfc5308f01cc78ee324cf584c66dff64056f9a6b552d25
   m_UseNativeRenderPass: 0
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -186,6 +187,20 @@ MonoBehaviour:
   passIndex: 0
   bindDepthStencilAttachment: 1
   m_Version: 1
+--- !u!114 &2678891273996141924
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 75df650c1fdc89440a8cffe3457f2720, type: 3}
+  m_Name: PlayerAutoRecoveryScreenFeature
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerAutoRecoveryScreenFeature
+  m_Active: 1
+  effectMaterial: {fileID: 2100000, guid: 49a284c3e92e4fd4bc58f1756c7474a6, type: 2}
 --- !u!114 &2741325399967955328
 MonoBehaviour:
   m_ObjectHideFlags: 0

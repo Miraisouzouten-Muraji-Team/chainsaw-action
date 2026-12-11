@@ -87,6 +87,24 @@ public class CameraData : ScriptableObject
     [Tooltip("オンにすると、弱攻撃からの食い込みにも敵食い込み用のズームを適用します。")]
     public bool useEnemyDiggingZoomForWeakAttack;
 
+    [Header("弱攻撃ヒット時のズーム")]
+
+    [Tooltip("弱攻撃でダメージが入ったときの拡大率です。1.25なら通常の1.25倍に見え、1ならヒット時のズームを使いません。")]
+    [Min(1f)]
+    public float weakAttackHitZoomMagnification = 1.25f;
+
+    [Tooltip("弱攻撃が当たってから、指定した拡大率まで寄る秒数です。0なら即座に寄ります。")]
+    [Min(0f)]
+    public float weakAttackHitZoomInTime = 0.12f;
+
+    [Tooltip("寄り切った画角を保つ秒数です。連続ヒットすると保持時間を延長します。")]
+    [Min(0f)]
+    public float weakAttackHitZoomHoldTime = 0.2f;
+
+    [Tooltip("保持が終わってから、次の状態の画角に戻るまでの秒数です。0なら即座に戻ります。")]
+    [Min(0f)]
+    public float weakAttackHitZoomOutTime = 0.22f;
+
     [Header("食い込み時のカメラシェイク")]
     [Tooltip("食い込み中のカメラシェイク")]
     [Min(0f)]

@@ -1080,6 +1080,7 @@ MonoBehaviour:
   accelerator: {fileID: 0}
   minAngle: 0
   maxAngle: -201
+  vibration: 3
 --- !u!1 &5123286013149120314
 GameObject:
   m_ObjectHideFlags: 0

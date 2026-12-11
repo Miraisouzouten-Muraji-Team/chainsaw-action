@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 022d928f497ec8c40ac2e45c51fda60f, type: 3}
   m_Name: DamageFloorData
   m_EditorClassIdentifier: Assembly-CSharp::DamageFloorData
-  secondsToZero: 4.5
+  secondsToZero: 3
   damageCurve:
     serializedVersion: 2
     m_Curve:
@@ -208,7 +208,7 @@ MonoBehaviour:
     m_PreInfinity: 2
     m_PostInfinity: 2
     m_RotationOrder: 4
-  secondsToZeroDigging: 3.25
+  secondsToZeroDigging: 2.5
   bonusAcceleratorLossBySeconds:
     serializedVersion: 2
     m_Curve:

@@ -28,15 +28,17 @@ public sealed class PlayerHealth : MonoBehaviour
     private Rigidbody playerBody;
     private SensorChainsawDigging chainsawDigging;
     private ChainsawAccelerator chainsawAccelerator;
-    private DamageFloorData bonusFloorData;
-    private double lastBonusFloorFixedTime = double.NegativeInfinity;
-    private float bonusFloorElapsed;
-    private float bonusFloorAppliedLoss;
+    private DamageFloorData floorAccelerationData;
+    private double lastFloorAccelerationContactTime = double.NegativeInfinity;
+    private double lastFloorAccelerationFixedTime = double.NegativeInfinity;
+    private double lastProtectedFloorFixedTime = double.NegativeInfinity;
+    private float floorAccelerationElapsed;
+    private float floorAccelerationAppliedLoss;
     private PlayerSoundPlayer playerSound;
 
-    // 敵・床・その他のダメージ経路で、現在のボーナス食い込みによる無敵を共有する。
-    private bool IsBonusInvulnerable =>
-        chainsawDigging != null && chainsawDigging.HasBonus;
+    // 敵・床・その他のダメージ経路で、ボーナス食い込み中と終了直後の無敵を共有する。
+    internal bool IsBonusDamageProtected =>
+        chainsawDigging != null && chainsawDigging.IsBonusDamageProtected;
     private Collider[] bodyColliders;
     private float maxHealth;
     private bool initialized;
@@ -127,7 +129,7 @@ public sealed class PlayerHealth : MonoBehaviour
 
         // Mid_Colliderではなく、移動ControllerがあるPlayerのRigidbodyを使う。
         playerBody = controller.GetComponent<Rigidbody>();
-        // 食い込み側の80%条件をそのまま使い、HP側に別の閾値や無敵時間を作らない。
+        // ボーナスの閾値と無敵猶予は食い込み側の判定を参照する。
         chainsawDigging = controller.GetComponent<SensorChainsawDigging>();
         chainsawAccelerator = controller.GetComponentInChildren<ChainsawAccelerator>(true);
         playerSound = controller.GetComponent<PlayerSoundPlayer>();
@@ -206,7 +208,7 @@ public sealed class PlayerHealth : MonoBehaviour
     {
         activePlayers.Remove(this);
         ClearRecoveryScreen();
-        ResetBonusFloorContact();
+        ResetFloorAccelerationContact();
     }
 
     // イベントで登録状態が変わっても安全に処理できるよう、対象一覧をコピーする。
@@ -247,18 +249,22 @@ public sealed class PlayerHealth : MonoBehaviour
         return false;
     }
 
-    // 床との接触から、ボーナス中はアクセル減速を、それ以外は既存のHPダメージを進める。
+    // 床との接触からダメージを計算し、ボーナス中と猶予中はアクセルだけを減らす。
     public void ApplyFloorContact(DamageFloorData data)
     {
         if (!initialized || !isActiveAndEnabled || IsDead || data == null) return;
 
         double fixedTime = Time.fixedTimeAsDouble;
-        // 減速で閾値を割った場合も、同じ物理更新の別の床からHPダメージを受けない。
-        if (lastBonusFloorFixedTime == fixedTime) return;
+        // HPダメージのカーブが平坦な区間でも、同じ床に触れ続けている間は減速の進捗を保つ。
+        if (floorAccelerationData == data &&
+            fixedTime - lastFloorAccelerationContactTime <= Time.fixedDeltaTime * 1.5d)
+            lastFloorAccelerationContactTime = fixedTime;
 
-        if (IsBonusInvulnerable)
+        // 先に処理した床の減速で閾値を割ったときも、その物理更新はHPを保護する。
+        if (IsBonusDamageProtected || lastProtectedFloorFixedTime == fixedTime)
         {
-            ApplyBonusFloorContact(data, fixedTime);
+            lastProtectedFloorFixedTime = fixedTime;
+            ApplyFloorAccelerationLoss(data, fixedTime);
             return;
         }
 
@@ -307,50 +313,63 @@ public sealed class PlayerHealth : MonoBehaviour
         if (damage > 0f && currentHealth <= damage + maxHealth * 0.00001f)
             damage = currentHealth;
 
-        TakeDamage(damage);
+        ApplyDamage(damage, data);
     }
 
-    // ボーナス中の連続接触から今回分の減少量を計算し、アクセルに渡す。
-    private void ApplyBonusFloorContact(DamageFloorData data, double fixedTime)
+    // 通常時もボーナス中も、同じ減速カーブから今回の接触分だけをアクセルに渡す。
+    private void ApplyFloorAccelerationLoss(DamageFloorData data, double fixedTime)
     {
-        if (chainsawAccelerator == null || !chainsawAccelerator.isActiveAndEnabled ||
-            !data.HasBonusAcceleratorLossCurve) return;
+        if (lastFloorAccelerationFixedTime == fixedTime || chainsawAccelerator == null ||
+            !chainsawAccelerator.isActiveAndEnabled || !data.HasAcceleratorLossCurve) return;
 
         float deltaTime = Time.fixedDeltaTime;
-        if (bonusFloorData != data || fixedTime - lastBonusFloorFixedTime > deltaTime * 1.5d)
+        if (floorAccelerationData != data || fixedTime - lastFloorAccelerationContactTime > deltaTime * 1.5d)
         {
-            bonusFloorData = data;
-            bonusFloorElapsed = 0f;
-            bonusFloorAppliedLoss = 0f;
+            floorAccelerationData = data;
+            floorAccelerationElapsed = 0f;
+            floorAccelerationAppliedLoss = 0f;
         }
 
-        // 異なる床が重なっても、最初に処理した床についてだけ1物理更新分を減速する。
-        lastBonusFloorFixedTime = fixedTime;
-        bonusFloorElapsed += deltaTime;
-        float loss = Mathf.Max(bonusFloorAppliedLoss, data.EvaluateBonusAcceleratorLoss(bonusFloorElapsed));
-        chainsawAccelerator.ApplyBonusFloorDeceleration(loss - bonusFloorAppliedLoss);
-        bonusFloorAppliedLoss = loss;
+        // 異なる床が重なっても、アクセルの減少は1物理更新に1回だけ適用する。
+        lastFloorAccelerationContactTime = fixedTime;
+        lastFloorAccelerationFixedTime = fixedTime;
+        floorAccelerationElapsed += deltaTime;
+        float loss = Mathf.Max(floorAccelerationAppliedLoss, data.EvaluateAcceleratorLoss(floorAccelerationElapsed));
+        chainsawAccelerator.ApplyFloorDeceleration(loss - floorAccelerationAppliedLoss);
+        floorAccelerationAppliedLoss = loss;
+        // ダメ床の減速でボーナス閾値を割った瞬間に、無敵猶予の時間を記録する。
+        chainsawDigging?.RefreshBonusDamageGrace();
     }
 
     // 復活や無効化に備えて、アクセル減速の連続接触履歴を消す。
-    private void ResetBonusFloorContact()
+    private void ResetFloorAccelerationContact()
     {
-        bonusFloorData = null;
-        lastBonusFloorFixedTime = double.NegativeInfinity;
-        bonusFloorElapsed = 0f;
-        bonusFloorAppliedLoss = 0f;
+        floorAccelerationData = null;
+        lastFloorAccelerationContactTime = double.NegativeInfinity;
+        lastFloorAccelerationFixedTime = double.NegativeInfinity;
+        lastProtectedFloorFixedTime = double.NegativeInfinity;
+        floorAccelerationElapsed = 0f;
+        floorAccelerationAppliedLoss = 0f;
     }
 
-    // ボーナス無敵中はダメージを拒否し、通常時だけHP減少と変更・死亡通知を行う。
+    // 敵などから受けたHPダメージを適用する。
     public void TakeDamage(float amount)
     {
-        if (!initialized || IsDead || IsBonusInvulnerable || amount <= 0f ||
-            float.IsNaN(amount) || float.IsInfinity(amount)) return;
+        ApplyDamage(amount);
+    }
+
+    // 無敵中はHPを保護し、床でHPが減った場合だけ通知前にアクセルも減らす。
+    private void ApplyDamage(float amount, DamageFloorData floorData = null)
+    {
+        if (!initialized || IsDead || amount <= 0f || float.IsNaN(amount) ||
+            float.IsInfinity(amount) || IsBonusDamageProtected) return;
 
         float previousHealth = currentHealth;
         currentHealth = Mathf.Max(0f, currentHealth - amount);
         if (currentHealth < previousHealth)
         {
+            if (floorData != null)
+                ApplyFloorAccelerationLoss(floorData, Time.fixedTimeAsDouble);
             playerSound?.PlayDamage();
             playerSound?.CheckLowHealth(previousHealth, currentHealth, maxHealth);
             if (IsDead) playerSound?.PlayDeath();
@@ -370,7 +389,8 @@ public sealed class PlayerHealth : MonoBehaviour
         if (!initialized) return;
 
         exposures.Clear();
-        ResetBonusFloorContact();
+        ResetFloorAccelerationContact();
+        chainsawDigging?.ResetBonusDamageGrace();
         currentHealth = maxHealth;
         ResetRecoveryTimer();
         ClearRecoveryScreen();

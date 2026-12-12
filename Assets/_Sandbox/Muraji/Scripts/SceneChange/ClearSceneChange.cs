@@ -32,6 +32,7 @@ public class ClearSceneChange : MonoBehaviour
         ls = GetComponent<LoadScene>();
     }
 
+    // プレイヤーがゴールに入った時点でSEを止め、フェードへ進む。
     private void OnTriggerEnter(Collider other)
     {
         if (isChangingScene)
@@ -40,6 +41,9 @@ public class ClearSceneChange : MonoBehaviour
         if (other.CompareTag("Player"))
         {
             isChangingScene = true;
+            PlayerSoundPlayer playerSound = other.GetComponentInParent<PlayerSoundPlayer>();
+            if (playerSound != null)
+                playerSound.StopForGoal();
 
             // 登録されたBehaviourを無効化
             DisableBehaviours();

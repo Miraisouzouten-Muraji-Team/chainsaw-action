@@ -33,6 +33,9 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private double nextDamageTime;
     private uint? lastPlayedTerrainContactEntry;
     private uint? lastEnemyDiggingEntry;
+    private bool goalReached;
+
+    private bool IsGameplaySoundSuppressed => goalReached || GameplaySequenceLock.IsSequenceLocked;
 
     private struct LoopFade
     {
@@ -62,6 +65,12 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // アクセル値と食い込み面に合わせて各ループ音を更新する。
     private void LateUpdate()
     {
+        if (IsGameplaySoundSuppressed)
+        {
+            StopGameplaySounds();
+            return;
+        }
+
         if (soundData == null || controller == null || !controller.isActiveAndEnabled || (health != null && health.IsDead))
         {
             StopContinuousSounds();
@@ -154,7 +163,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // アニメーションイベントで指定した位置で、移動食い込み一回につき一度だけ鳴らす。
     internal void PlayTerrainTipContact()
     {
-        if (!isActiveAndEnabled || soundData == null || digging == null || !digging.IsMovementDigging) return;
+        if (IsGameplaySoundSuppressed || !isActiveAndEnabled || soundData == null ||
+            digging == null || !digging.IsMovementDigging) return;
 
         // Animatorが姿勢を止めたので、単発音と同じフレームで接触後のループに切り替える。
         if (controller != null && controller.isActiveAndEnabled) UpdateDiggingSound();
@@ -291,7 +301,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // 無効な素材は無視し、他のループ音を止めずに単発音を重ねる。
     private bool TryPlayOneShot(PlayerSoundData.Cue cue)
     {
-        if (!isActiveAndEnabled || oneShotSource == null || cue.Clip == null || cue.Volume <= 0f) return false;
+        if (IsGameplaySoundSuppressed || !isActiveAndEnabled || oneShotSource == null ||
+            cue.Clip == null || cue.Volume <= 0f) return false;
         oneShotSource.PlayOneShot(cue.Clip, cue.Volume);
         return true;
     }
@@ -376,12 +387,25 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         SetPlayback(enemyDiggingStartSource, default, 0f, 1f);
     }
 
-    // コンポーネントを無効にしたとき、音と間隔の状態を初期化する。
-    private void OnDisable()
+    // ゴール後にフェードやシーン遷移を待つ間、プレイヤーSEを止めた状態にする。
+    internal void StopForGoal()
+    {
+        goalReached = true;
+        StopGameplaySounds();
+    }
+
+    // 操作停止・ゴール・無効化で、再生中の単発音とループ音をすべて停止する。
+    private void StopGameplaySounds()
     {
         StopContinuousSounds();
-        if (oneShotSource != null) oneShotSource.Stop();
+        if (oneShotSource != null && oneShotSource.isPlaying) oneShotSource.Stop();
         nextFootstepTime = 0d;
         nextDamageTime = 0d;
+    }
+
+    // コンポーネントを無効にしたとき、音と再生間隔を初期化する。
+    private void OnDisable()
+    {
+        StopGameplaySounds();
     }
 }

@@ -13,7 +13,7 @@ public sealed class DamageFloorData : ScriptableObject
     [Tooltip("食い込み中のダメ床被ダメの合計接触秒数")]
     [SerializeField] public float secondsToZeroDigging = 1f;
 
-    [Tooltip("ボーナス食い込み中の床によるアクセル減速です。横軸は連続接触秒数、縦軸は累計で減らすアクセル値です。最初の点は(0,0)にしてください。")]
+    [Tooltip("ダメージ床のアクセル減速です。通常の床被弾とボーナス食い込み中で共用します。横軸は接触秒数、縦軸は累計で減らすアクセル値です。最初の点は(0,0)にしてください。")]
     [SerializeField]
     private AnimationCurve bonusAcceleratorLossBySeconds =
         AnimationCurve.Linear(0f, 0f, 1f, 12f);
@@ -21,14 +21,14 @@ public sealed class DamageFloorData : ScriptableObject
     public float SecondsToZero => Mathf.Max(0.01f, secondsToZero);
     public float SecondsToZeroDigging => Mathf.Max(0.01f, secondsToZeroDigging);
 
-    internal bool HasBonusAcceleratorLossCurve =>
+    internal bool HasAcceleratorLossCurve =>
         bonusAcceleratorLossBySeconds != null && bonusAcceleratorLossBySeconds.length > 1 &&
         bonusAcceleratorLossBySeconds[bonusAcceleratorLossBySeconds.length - 1].time > 0f;
 
     // 連続接触時間を累計のアクセル減少量へ換算し、最後のキー以降は値を保つ。
-    internal float EvaluateBonusAcceleratorLoss(float elapsedSeconds)
+    internal float EvaluateAcceleratorLoss(float elapsedSeconds)
     {
-        if (!HasBonusAcceleratorLossCurve || elapsedSeconds <= 0f) return 0f;
+        if (!HasAcceleratorLossCurve || elapsedSeconds <= 0f) return 0f;
 
         AnimationCurve curve = bonusAcceleratorLossBySeconds;
         float endTime = curve[curve.length - 1].time;

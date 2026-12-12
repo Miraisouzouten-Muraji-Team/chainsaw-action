@@ -1,11 +1,12 @@
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 選択された攻撃Strategyを実行する状態。
+    /// 選択された攻撃Strategyを実行する。
     /// </summary>
     public sealed class BossAttackState : IBossState
     {
         private readonly BossContext context;
+
         private IBossAttackStrategy currentAttack;
 
         public BossStateType Type => BossStateType.Attack;
@@ -17,45 +18,55 @@ namespace Project.InGame.Boss
 
         public void Enter()
         {
-            currentAttack = context.Boss.SelectedAttack;
+            var boss = context.Boss;
 
-            if (currentAttack?.Definition.RequiresShield == true &&
-                !context.Shield.IsActive)
+            if (!boss.IsSelectedAttackInRange())
             {
-                context.Boss.ClearSelectedAttack();
-                context.Boss.StateMachine.ChangeState(BossStateType.Idle);
+                boss.ClearSelectedAttack();
+
+                boss.StateMachine.ChangeState(
+                    BossStateType.Idle);
+
                 return;
             }
 
-            if (currentAttack == null)
-            {
-                context.Boss.StateMachine.ChangeState(BossStateType.Idle);
-                return;
-            }
+            currentAttack = boss.SelectedAttack;
 
-            context.Boss.FacePlayerImmediately();
+            boss.PhysicsMotor?.StopHorizontal();
+
+            // AttackReadyで確定した方向を維持する。
+            boss.LockAttackFacing();
+
             currentAttack.Enter(context);
         }
 
         public void Tick(float deltaTime)
         {
             if (currentAttack == null)
+            {
                 return;
+            }
 
             currentAttack.Tick(context, deltaTime);
 
             if (context.Health.IsDead)
+            {
                 return;
+            }
 
-            // 攻撃処理が完了したら待機状態へ戻る。
             if (currentAttack.IsFinished)
-                context.Boss.StateMachine.ChangeState(BossStateType.Idle);
+            {
+                context.Boss.StateMachine.ChangeState(
+                    BossStateType.Idle);
+            }
         }
 
         public void Exit()
         {
             currentAttack?.Exit(context);
+
             currentAttack = null;
+
             context.Boss.ClearSelectedAttack();
         }
     }

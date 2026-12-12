@@ -1,12 +1,14 @@
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 行動の区切りと盾の再生成を管理する待機状態。
+    /// 待機、盾の再生成、攻撃抽選を管理する。
     /// </summary>
     public sealed class BossIdleState : IBossState
     {
         private readonly BossContext context;
+
         private float elapsedTime;
+        private bool hasShield;
 
         public BossStateType Type => BossStateType.Idle;
 
@@ -17,15 +19,39 @@ namespace Project.InGame.Boss
 
         public void Enter()
         {
-            elapsedTime = 0f;
-            context.Shield.TryRestore();
+            var boss = context.Boss;
+
+            bool resumed =
+                boss.Facing.ConsumeResume(BossStateType.Idle);
+
+            if (!resumed)
+            {
+                elapsedTime = 0f;
+
+                boss.Facing.BeginAttackCycle();
+            }
+
+            hasShield = context.Shield.IsActive;
+
+            context.Animation?.PlayIdle(hasShield);
+
+            if (!resumed)
+            {
+                context.Shield.TryRestore();
+            }
         }
 
         public void Tick(float deltaTime)
         {
-            context.Boss.FacePlayer(deltaTime);
+            var boss = context.Boss;
 
-            // 盾の再生成が完了するまで新しい行動を開始しない。
+            if (hasShield != context.Shield.IsActive)
+            {
+                hasShield = context.Shield.IsActive;
+
+                context.Animation?.PlayIdle(hasShield);
+            }
+
             if (context.Shield.IsRestoring)
             {
                 return;
@@ -33,30 +59,36 @@ namespace Project.InGame.Boss
 
             elapsedTime += deltaTime;
 
-            if (elapsedTime < context.Boss.IdleDuration)
+            if (boss.TryStartFacingTurn())
             {
                 return;
             }
 
-            context.Boss.SelectNextAttack();
-
-            IBossAttackStrategy attack =
-                context.Boss.SelectedAttack;
-
-            if (attack == null)
+            if (elapsedTime < boss.IdleDuration)
             {
+                return;
+            }
+
+            boss.SelectNextAttack();
+
+            if (!boss.HasValidSelectedAttack())
+            {
+                boss.ClearSelectedAttack();
+
                 elapsedTime = 0f;
                 return;
             }
 
             BossStateType nextState =
-                context.Boss.DistanceToPlayer <= attack.Definition.Range
-                    ? BossStateType.Attack
+                boss.DistanceAdjustmentFinished
+                    ? BossStateType.AttackReady
                     : BossStateType.Move;
 
-            context.Boss.StateMachine.ChangeState(nextState);
+            boss.StateMachine.ChangeState(nextState);
         }
 
-        public void Exit() { }
+        public void Exit()
+        {
+        }
     }
 }

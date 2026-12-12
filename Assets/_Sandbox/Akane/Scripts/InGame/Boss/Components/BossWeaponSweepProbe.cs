@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Project.InGame.Boss
@@ -15,6 +16,7 @@ namespace Project.InGame.Boss
 
         [Header("判定対象")]
         [SerializeField] private LayerMask playerLayers;
+        [SerializeField] private Camera projectionCamera;
 
         [Header("補間精度")]
         [SerializeField, Range(2, 12)]
@@ -22,14 +24,22 @@ namespace Project.InGame.Boss
 
         private readonly Collider[] hitBuffer =
             new Collider[HIT_BUFFER_SIZE];
+        private readonly List<Collider> playerColliders = new();
+        private readonly EnemyPlayerReference playerReference = new();
+        private readonly BossScreenSpaceOverlap screenOverlap = new();
 
         private BossAttackHitbox hitbox;
         private BoxCollider bladeCollider;
 
-        private Vector3 previousCenter;
-        private Vector3 previousHalfExtents;
-        private Quaternion previousRotation;
+        private BossAttackBox previousBox;
         private bool hasPreviousPose;
+
+#if UNITY_EDITOR
+        internal readonly BossWeaponSweepSnapshot DebugSweep = new();
+        internal readonly BossWeaponSweepSnapshot DebugOpeningSweep = new();
+        internal readonly BossWeaponSweepSnapshot DebugHitSweep = new();
+        internal float DebugSweepHitAt { get; private set; } = -1f;
+#endif
 
         private void Awake()
         {
@@ -45,15 +55,36 @@ namespace Project.InGame.Boss
             if (bladeCollider == null)
                 return;
 
-            ReadCurrentPose(
-                out previousCenter,
-                out previousHalfExtents,
-                out previousRotation);
-
+            previousBox = new BossAttackBox(bladeCollider);
             hasPreviousPose = true;
         }
 
         private void FixedUpdate()
+        {
+            if (hitbox != null && !hitbox.UsesScreenSpace)
+                Sweep(null);
+        }
+
+        private void LateUpdate()
+        {
+            if (hitbox == null || !hitbox.UsesScreenSpace)
+                return;
+
+            // Animatorが手と刃を更新した後の姿勢を、描画カメラと同じ方向から判定する。
+            Camera camera = projectionCamera != null ? projectionCamera : Camera.main;
+            if (camera == null || !playerReference.TryGetPlayerColliders(playerColliders))
+            {
+                hasPreviousPose = false;
+#if UNITY_EDITOR
+                DebugSweep.Begin(null, -1f);
+#endif
+                return;
+            }
+
+            Sweep(camera);
+        }
+
+        private void Sweep(Camera camera)
         {
             if (hitbox == null || bladeCollider == null ||
                 !hitbox.IsWindowOpen || playerLayers.value == 0)
@@ -62,86 +93,82 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            ReadCurrentPose(
-                out Vector3 currentCenter,
-                out Vector3 currentHalfExtents,
-                out Quaternion currentRotation);
+            var current = new BossAttackBox(bladeCollider);
 
             if (!hasPreviousPose)
             {
-                previousCenter = currentCenter;
-                previousHalfExtents = currentHalfExtents;
-                previousRotation = currentRotation;
+                previousBox = current;
                 hasPreviousPose = true;
             }
 
+#if UNITY_EDITOR
+            float hitBeforeSweep = hitbox.LastHitAt;
+            DebugSweep.Begin(camera, hitbox.LastOpenedAt);
+#endif
             // 直前の姿勢から現在の姿勢までの中間形状を調べる。
             for (int i = 0; i <= sampleCount; i++)
             {
                 float t = (float)i / sampleCount;
 
-                Vector3 center = Vector3.Lerp(
-                    previousCenter, currentCenter, t);
+                var sample = new BossAttackBox(
+                    Vector3.Lerp(previousBox.Center, current.Center, t),
+                    Vector3.Lerp(previousBox.HalfExtents, current.HalfExtents, t),
+                    Quaternion.Slerp(previousBox.Rotation, current.Rotation, t));
 
-                Vector3 halfExtents = Vector3.Lerp(
-                    previousHalfExtents, currentHalfExtents, t);
-
-                Quaternion rotation = Quaternion.Slerp(
-                    previousRotation, currentRotation, t);
-
-                int hitCount = Physics.OverlapBoxNonAlloc(
-                    center,
-                    halfExtents,
-                    hitBuffer,
-                    rotation,
-                    playerLayers,
-                    QueryTriggerInteraction.Ignore);
-
-                for (int j = 0; j < hitCount; j++)
-                {
-                    Collider other = hitBuffer[j];
-
-                    if (other != null)
-                        hitbox.TryHitCollider(other);
-
-                    hitBuffer[j] = null;
-                }
-
-                if (hitCount == HIT_BUFFER_SIZE)
-                {
-                    Debug.LogWarning(
-                        "BossWeaponSweepProbe: 判定配列が満杯です。",
-                        this);
-                }
+                if (camera != null)
+                    HitInScreenSpace(camera, sample);
+                else
+                    HitInWorldSpace(sample);
             }
 
-            previousCenter = currentCenter;
-            previousHalfExtents = currentHalfExtents;
-            previousRotation = currentRotation;
+            previousBox = current;
+#if UNITY_EDITOR
+            if (DebugOpeningSweep.OpenedAt != DebugSweep.OpenedAt)
+                DebugOpeningSweep.CopyFrom(DebugSweep);
+            if (hitbox.LastHitAt != hitBeforeSweep)
+            {
+                DebugSweepHitAt = hitbox.LastHitAt;
+                DebugHitSweep.CopyFrom(DebugSweep);
+            }
+#endif
         }
 
-        /// <summary>
-        /// 刃の現在のワールド位置・寸法・回転を返す。
-        /// </summary>
-        private void ReadCurrentPose(
-            out Vector3 center,
-            out Vector3 halfExtents,
-            out Quaternion rotation)
+        private void HitInScreenSpace(Camera camera, BossAttackBox sample)
         {
-            Transform bladeTransform = bladeCollider.transform;
-            Vector3 scale = bladeTransform.lossyScale;
+            if (!screenOverlap.SetBlade(camera, sample.Center, sample.HalfExtents, sample.Rotation))
+                return;
 
-            center = bladeTransform.TransformPoint(
-                bladeCollider.center);
+#if UNITY_EDITOR
+            DebugSweep.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(sample.Center).z);
+#endif
+            foreach (Collider target in playerColliders)
+            {
+                if (target == null || target.isTrigger || !target.enabled || !target.gameObject.activeInHierarchy ||
+                    (playerLayers.value & (1 << target.gameObject.layer)) == 0)
+                    continue;
 
-            halfExtents = Vector3.Scale(
-                bladeCollider.size * 0.5f,
-                new Vector3(
-                    Mathf.Abs(scale.x),
-                    Mathf.Abs(scale.y),
-                    Mathf.Abs(scale.z)));
+                if (screenOverlap.Overlaps(camera, target))
+                    hitbox.TryHitCollider(target);
+            }
+        }
 
-            rotation = bladeTransform.rotation;
+        private void HitInWorldSpace(BossAttackBox sample)
+        {
+#if UNITY_EDITOR
+            DebugSweep.Boxes.Add(sample);
+#endif
+            int hitCount = Physics.OverlapBoxNonAlloc(
+                sample.Center, sample.HalfExtents, hitBuffer, sample.Rotation, playerLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hitCount; i++)
+            {
+                Collider other = hitBuffer[i];
+                if (other != null)
+                    hitbox.TryHitCollider(other);
+                hitBuffer[i] = null;
+            }
+
+            if (hitCount == HIT_BUFFER_SIZE)
+                Debug.LogWarning("BossWeaponSweepProbe: 判定配列が満杯です。", this);
         }
 
         private void OnDisable()
@@ -149,4 +176,39 @@ namespace Project.InGame.Boss
             hasPreviousPose = false;
         }
     }
+
+#if UNITY_EDITOR
+    internal sealed class BossWeaponSweepSnapshot
+    {
+        public readonly List<BossAttackBox> Boxes = new();
+        public readonly List<(Vector3 From, Vector3 To)> ViewportEdges = new();
+        public Camera Camera { get; private set; }
+        public float OpenedAt { get; private set; } = -1f;
+
+        public void Begin(Camera camera, float openedAt)
+        {
+            Camera = camera;
+            OpenedAt = openedAt;
+            Boxes.Clear();
+            ViewportEdges.Clear();
+        }
+
+        public void AddOutline(IReadOnlyList<Vector2> outline, float depth)
+        {
+            for (int i = 0; i < outline.Count; i++)
+            {
+                Vector2 a = outline[i];
+                Vector2 b = outline[(i + 1) % outline.Count];
+                ViewportEdges.Add((new Vector3(a.x, a.y, depth), new Vector3(b.x, b.y, depth)));
+            }
+        }
+
+        public void CopyFrom(BossWeaponSweepSnapshot source)
+        {
+            Begin(source.Camera, source.OpenedAt);
+            Boxes.AddRange(source.Boxes);
+            ViewportEdges.AddRange(source.ViewportEdges);
+        }
+    }
+#endif
 }

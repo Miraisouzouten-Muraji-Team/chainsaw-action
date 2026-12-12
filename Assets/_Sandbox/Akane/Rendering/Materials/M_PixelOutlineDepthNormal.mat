@@ -152,7 +152,7 @@ Material:
     - _OutlineColor: {r: 0, g: 0, b: 0, a: 1}
     - _PixelOutlineFarResolution: {r: 160, g: 90, b: 0, a: 0}
     - _PixelOutlineMiddleResolution: {r: 320, g: 180, b: 0, a: 0}
-    - _PixelOutlineNearResolution: {r: 640, g: 360, b: 0, a: 0}
+    - _PixelOutlineNearResolution: {r: 426, g: 240, b: 0, a: 0}
     - _SpecColor: {r: 0.2, g: 0.2, b: 0.2, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

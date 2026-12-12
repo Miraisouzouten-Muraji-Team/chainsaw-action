@@ -20,11 +20,19 @@ namespace Project.InGame.Boss
         private float activeDamage;
 
         public bool IsWindowOpen { get; private set; }
+        internal bool UsesScreenSpace { get; private set; }
         public float LastOpenedAt { get; private set; } = -1f;
         public float LastHitAt { get; private set; } = -1f;
         public BoxCollider HitCollider => hitCollider != null
             ? hitCollider
             : GetComponent<BoxCollider>();
+
+#if UNITY_EDITOR
+        internal bool LastWindowUsedScreenSpace { get; private set; }
+        internal float LastInstantCheckAt { get; private set; } = -1f;
+        internal BossAttackBox OpenedBox { get; private set; }
+        internal BossAttackBox HitBoxAtContact { get; private set; }
+#endif
 
         private void Awake()
         {
@@ -57,7 +65,8 @@ namespace Project.InGame.Boss
         /// </summary>
         public void OpenHitWindow(
             BossAttackDefinition definition,
-            float damage)
+            float damage,
+            bool useScreenSpace = false)
         {
             if (!isActiveAndEnabled || hitCollider == null ||
                 definition == null)
@@ -69,9 +78,17 @@ namespace Project.InGame.Boss
             activeDefinition = definition;
             activeDamage = Mathf.Max(0f, damage);
             IsWindowOpen = true;
+            UsesScreenSpace = useScreenSpace;
             LastOpenedAt = Time.realtimeSinceStartup;
-            hitCollider.enabled = true;
+#if UNITY_EDITOR
+            LastWindowUsedScreenSpace = useScreenSpace;
+            OpenedBox = new BossAttackBox(hitCollider);
+            LastInstantCheckAt = -1f;
+#endif
+            if (UsesScreenSpace)
+                return;
 
+            hitCollider.enabled = true;
             Physics.SyncTransforms();
             CheckCurrentOverlaps();
         }
@@ -82,6 +99,7 @@ namespace Project.InGame.Boss
         public void CloseHitWindow()
         {
             IsWindowOpen = false;
+            UsesScreenSpace = false;
             activeDefinition = null;
             activeDamage = 0f;
             hitPlayers.Clear();
@@ -115,12 +133,14 @@ namespace Project.InGame.Boss
 
         private void OnTriggerEnter(Collider other)
         {
-            TryHitPlayer(other);
+            if (!UsesScreenSpace)
+                TryHitPlayer(other);
         }
 
         private void OnTriggerStay(Collider other)
         {
-            TryHitPlayer(other);
+            if (!UsesScreenSpace)
+                TryHitPlayer(other);
         }
 
         private void TryHitPlayer(Collider other)
@@ -153,6 +173,9 @@ namespace Project.InGame.Boss
             hitPlayers.Add(player);
             sharedHitPlayers?.Add(player);
             LastHitAt = Time.realtimeSinceStartup;
+#if UNITY_EDITOR
+            HitBoxAtContact = new BossAttackBox(hitCollider);
+#endif
 
             receiver.ReceiveAttackHit(
                 new EnemyAttackHitData(activeDefinition, activeDamage));
@@ -175,21 +198,11 @@ namespace Project.InGame.Boss
             if (boxCollider == null)
                 return;
 
-            Vector3 scale = boxCollider.transform.lossyScale;
-            Vector3 size = Vector3.Scale(
-                boxCollider.size,
-                new Vector3(
-                    Mathf.Abs(scale.x),
-                    Mathf.Abs(scale.y),
-                    Mathf.Abs(scale.z)));
-
-            Vector3 center =
-                boxCollider.transform.TransformPoint(boxCollider.center);
-
+            var box = new BossAttackBox(boxCollider);
             Collider[] overlaps = Physics.OverlapBox(
-                center,
-                size * 0.5f,
-                boxCollider.transform.rotation,
+                box.Center,
+                box.HalfExtents,
+                box.Rotation,
                 Physics.AllLayers,
                 QueryTriggerInteraction.Collide);
 
@@ -206,12 +219,40 @@ namespace Project.InGame.Boss
                 return;
 
             OpenHitWindow(definition, damage);
+#if UNITY_EDITOR
+            if (IsWindowOpen)
+                LastInstantCheckAt = LastOpenedAt;
+#endif
             CloseHitWindow();
         }
 
         private void OnDisable()
         {
             CloseHitWindow();
+        }
+    }
+
+    internal readonly struct BossAttackBox
+    {
+        public readonly Vector3 Center;
+        public readonly Vector3 HalfExtents;
+        public readonly Quaternion Rotation;
+
+        public BossAttackBox(BoxCollider collider)
+        {
+            Transform target = collider.transform;
+            Vector3 scale = target.lossyScale;
+            Center = target.TransformPoint(collider.center);
+            HalfExtents = Vector3.Scale(collider.size * 0.5f,
+                new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            Rotation = target.rotation;
+        }
+
+        public BossAttackBox(Vector3 center, Vector3 halfExtents, Quaternion rotation)
+        {
+            Center = center;
+            HalfExtents = halfExtents;
+            Rotation = rotation;
         }
     }
 }

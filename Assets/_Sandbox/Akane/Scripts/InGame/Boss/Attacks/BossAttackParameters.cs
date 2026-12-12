@@ -93,7 +93,7 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0.01f)] private float outboundDuration = 3f;
         [SerializeField, Min(0f)] private float returnDelay = 4f;
         [SerializeField, Min(0.01f)] private float returnMaxSpeed = 10f;
-        [SerializeField, Min(0f)] private float returnDistance = 3f;
+        [SerializeField, Min(0f)] private float returnDistance = 0.12f;
         [SerializeField, Min(0f)] private float arcHeight = 4f;
         [SerializeField, Min(0.01f)] private float accelerationDuration = 2f;
         [SerializeField]

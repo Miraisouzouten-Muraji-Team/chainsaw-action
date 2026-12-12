@@ -79,7 +79,7 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            hitbox.OpenHitWindow(definition, damage);
+            hitbox.OpenHitWindow(definition, damage, useScreenSpace: attackType == BossAttackType.VerticalSlash);
 
             if (attackType == BossAttackType.Thrust || attackType == BossAttackType.VerticalSlash)
             {

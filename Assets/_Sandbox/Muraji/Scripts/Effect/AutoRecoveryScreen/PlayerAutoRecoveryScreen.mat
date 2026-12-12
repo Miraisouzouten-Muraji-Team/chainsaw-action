@@ -19,16 +19,18 @@ Material:
   m_CustomRenderQueue: -1
   stringTagMap: {}
   disabledShaderPasses: []
+  m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
     - _GlowStrength: 0.52
-    - _ParticleStrength: 0.85
     - _ParticleSpeed: 0.34
+    - _ParticleStrength: 0.85
+    - _RecoveryOpacity: 1
     m_Colors:
-    - _MintColor: {r: 0.16, g: 0.82, b: 0.5, a: 1}
-    - _AquaColor: {r: 0.32, g: 0.94, b: 0.92, a: 1}
+    - _AquaColor: {r: 0.32156867, g: 0.9411765, b: 0.763784, a: 1}
+    - _MintColor: {r: 0.6, g: 0.90196085, b: 0.28235295, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

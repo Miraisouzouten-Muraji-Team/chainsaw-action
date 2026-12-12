@@ -49,8 +49,8 @@ MonoBehaviour:
   slopeGroundSnapDistance: 0.1
   slopeGroundStickSpeed: 1
   slopeGroundProbeDistance: 0.2
-  wallKnockbackSpeed: 0
-  wallKnockbackDeceleration: 20
+  wallKnockbackSpeed: 10
+  wallKnockbackDeceleration: 30
   wallKnockbackUpwardForce: 7
   diggingImpactStunDuration: 0.15
   impactShakeDuration: 0.15

@@ -42,17 +42,25 @@ public class HealthBarController : MonoBehaviour
     private float damageDelayElapsed = 0f;
     private bool isDamageDelayWaiting = false;
 
+    // DiagonalClipImageの参照
+    private DiagonalClipImage currentHPClipImage;
+    private DiagonalClipImage damageClipImage;
+
     private void Awake()
     {
         // 初期スケールを保存
         if (currentHPBar != null)
         {
             currentHPBarInitialScale = currentHPBar.rectTransform.localScale;
+            // コンポーネントをキャッシュ
+            currentHPClipImage = currentHPBar.GetComponent<DiagonalClipImage>();
         }
 
         if (damageBar != null)
         {
             damageBarInitialScale = damageBar.rectTransform.localScale;
+            // コンポーネントをキャッシュ
+            damageClipImage = damageBar.GetComponent<DiagonalClipImage>();
         }
     }
 
@@ -186,20 +194,14 @@ public class HealthBarController : MonoBehaviour
 
     private void UpdateBars()
     {
-        if (currentHPBar != null)
+        if (currentHPClipImage != null)
         {
-            DiagonalClipImage image = currentHPBar.GetComponent<DiagonalClipImage>();
-
-            if (image != null)
-                image.SetVisibleRatio(currentRatio);
+            currentHPClipImage.SetVisibleRatio(currentRatio);
         }
 
-        if (damageBar != null)
+        if (damageClipImage != null)
         {
-            DiagonalClipImage image = damageBar.GetComponent<DiagonalClipImage>();
-
-            if (image != null)
-                image.SetVisibleRatio(damageEndRatio);
+            damageClipImage.SetVisibleRatio(damageEndRatio);
         }
     }
 }

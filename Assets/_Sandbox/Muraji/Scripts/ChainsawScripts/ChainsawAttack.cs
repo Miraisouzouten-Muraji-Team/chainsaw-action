@@ -197,13 +197,21 @@ public partial class ChainsawAttack : MonoBehaviour
     // AttackDataのチェック・発動基準・上乗せ割合から、今回のダメージ倍率を求める。
     private float GetAttackDamageMultiplier(AttackData data)
     {
-        if (data == null || !data.useAcceleratorDamageMultiplier || damageBonusAccelerator == null)
+        if (data == null || !data.useAcceleratorDamageMultiplier || !MeetsAcceleratorBonusThreshold(data))
             return 1f;
+
+        return 1f + Mathf.Max(0f, data.acceleratorDamageBonusPercent) / 100f;
+    }
+
+    // ダメージ計算と文字色で、同じ攻撃設定の発動しきい値を使う。
+    private bool MeetsAcceleratorBonusThreshold(AttackData data)
+    {
+        if (damageBonusAccelerator == null)
+            return false;
 
         float ratio = Mathf.Clamp01(damageBonusAccelerator.SpeedRatio);
         float threshold = Mathf.Clamp01(data.acceleratorDamageBonusThresholdPercent / 100f);
-        if (ratio < threshold) return 1f;
-        return 1f + Mathf.Max(0f, data.acceleratorDamageBonusPercent) / 100f;
+        return ratio >= threshold;
     }
 
     // 武器の判定と演出の参照、およびダメージボーナス用アクセル参照を初期化する。
@@ -1087,6 +1095,8 @@ public partial class ChainsawAttack : MonoBehaviour
 
         // 撃破時も攻撃のダメージを表示するため、倍率反映済みの値を送信前に保存する。
         int popupDamage = attackData.damage;
+        // 受信側の命中処理や撃破通知で状態が変わる前に、今回の表示色を確定する。
+        bool useBonusColor = MeetsAcceleratorBonusThreshold(attackData);
         // HP変更通知を受信中だけ読み、無効な命中や0ダメージでは数字を出さない。
         int actualDamage = 0;
         // 敵HPの減少だけを集計し、回復通知をダメージへ加算しない。
@@ -1113,7 +1123,7 @@ public partial class ChainsawAttack : MonoBehaviour
         lastHitDealtDamage = actualDamage > 0;
         // 表示の有無で攻撃の成功や消費量を変えない。
         if (actualDamage > 0 && damagePopupPresenter != null)
-            damagePopupPresenter.Show(point, popupDamage, attackData);
+            damagePopupPresenter.Show(point, popupDamage, attackData, useBonusColor);
         return true;
     }
     // 武器が無効になった場合は攻撃と震えを終了し、一時的な接触無視を解除する。

@@ -69,7 +69,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
             return;
         }
 
-        float power = accelerator != null && accelerator.isActiveAndEnabled ? accelerator.PowerRatio : 0f;
+        float power = ReadAcceleratorPower();
         float pitch = Mathf.Lerp(soundData.IdleEnginePitch, soundData.MaxEnginePitch, power);
         PlayerSoundData.Cue idle = soundData.IdleEngine;
         PlayerSoundData.Cue rev = soundData.RevEngine;
@@ -77,6 +77,12 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         SetPlayback(revEngineSource, rev, idle.Clip != null ? power : 1f, pitch);
 
         UpdateDiggingSound();
+    }
+
+    // エンジン音と食い込み音で、現在のアクセルの割合を共通にする。
+    private float ReadAcceleratorPower()
+    {
+        return accelerator != null && accelerator.isActiveAndEnabled ? accelerator.PowerRatio : 0f;
     }
 
     // 地形への振り始めから接触までは振り音、接触後は食い込みの継続音を鳴らす。
@@ -318,7 +324,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (!source.isPlaying) source.Play();
     }
 
-    // 再生中のループの再生位置を保ち、解除時の音量から減衰させる。
+    // 接続中は再生位置を保ってピッチを更新し、解除後は最後のピッチのまま音量を下げる。
     private void SetDiggingLoop(AudioSource source, PlayerSoundData.Cue cue, ref LoopFade fade)
     {
         if (source == null) return;
@@ -326,7 +332,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         {
             // フェード中に食い込み直したときは、その場で通常の再生に戻す。
             fade = default;
-            SetPlayback(source, cue, 1f, 1f);
+            float pitch = soundData.EvaluateDiggingPitch(ReadAcceleratorPower());
+            SetPlayback(source, cue, 1f, pitch);
             return;
         }
 

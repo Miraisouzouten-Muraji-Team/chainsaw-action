@@ -82,11 +82,11 @@ public class PlayerParameter : ScriptableObject
     [SerializeField, Min(0f)]
     public float jumpApexGravityMultiplierFall = 0.9f;
 
-    [Header("通常ジャンプの天井接触：落下までの猶予")]
+    [Header("ジャンプの天井接触：落下までの猶予")]
     // 猶予の設定だけを管理する。残り時間や接触状態はController側で管理する。
-    [Tooltip("通常ジャンプ・二段ジャンプで天井に当たったとき、残っている上昇の勢いがなくなるまで落下を待ちます。食い込み・壁ジャンプ・被弾には適用しません。")]
+    [Tooltip("通常ジャンプ・二段ジャンプ・壁ジャンプで天井に当たったとき、残っている上昇の勢いがなくなるまで落下を待ちます。")]
     [SerializeField] public bool enableCeilingFallGrace = true;
-    [Tooltip("天井に当たってから落下を待つ最大秒数です。0なら無効です。実際の猶予は衝突直前の上昇速度と既存のジャンプ重力・長押し設定で短くなります。")]
+    [Tooltip("天井に当たってから落下を待つ最大秒数です。0なら無効です。実際の猶予は衝突直前の上昇速度とジャンプ重力で短くなります。通常・二段ジャンプでは衝突前までの長押し設定が上昇速度に反映されます。")]
     [SerializeField, Min(0f)] public float ceilingFallGraceMaxSeconds = 0.25f;
 
     [Header("ジャンプ：3本Ray接地判定")]

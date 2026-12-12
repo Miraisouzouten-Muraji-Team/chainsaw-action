@@ -50,7 +50,8 @@ public class AttackData : ScriptableObject
     [Tooltip("この攻撃の数字の大きさです。1920×1080の画面を基準にした文字サイズです。")]
     [Min(1f)] public float damagePopupFontSize = 56f;
 
-    [Tooltip("数字本体の色です。グラデーションを使う場合は上側の色になります。")]
+    [InspectorName("ダメージ数字の色（通常）")]
+    [Tooltip("アクセルがボーナス発動基準未満のときの文字色です。グラデーションを使う場合は上側の色になります。")]
     public Color damagePopupColor = new Color(0.9f, 1f, 1f, 1f);
 
     [Header("数字の黒フチ・グラデーション")]
@@ -63,7 +64,7 @@ public class AttackData : ScriptableObject
     [Tooltip("くっきりしたフチの太さです。最初は0.15〜0.25を試してください。")]
     [Range(0f, 0.5f)] public float damagePopupOutlineWidth = 0.18f;
 
-    [Tooltip("オンなら数字の上側から下側へ色を変化させます。上側にはDamage Popup Colorを使います。")]
+    [Tooltip("オンなら数字の上側から下側へ色を変化させます。上側と下側の色は命中時のアクセル値で切り替わります。")]
     public bool damagePopupUseGradient;
 
     [Tooltip("グラデーションを使う場合の、数字の下側の色です。")]
@@ -78,4 +79,29 @@ public class AttackData : ScriptableObject
 
     [Tooltip("ネオンの光の濃さです。0なら光だけを消します。くっきりしたフチは別の設定で維持できます。")]
     [Range(0f, 1f)] public float damagePopupNeonStrength = 0.85f;
+
+    [Header("ダメージ数字（ボーナス時）")]
+    [InspectorName("ダメージ数字の色（ボーナス）")]
+    [Tooltip("アクセルがこの攻撃のボーナス発動基準以上になったときの文字色です。グラデーションを使う場合は上側の色になります。")]
+    public Color damagePopupBonusColor = new Color(1f, 0.82f, 0.24f, 1f);
+
+    [InspectorName("アウトラインを使う（ボーナス）")]
+    [Tooltip("ボーナス時の数字に、ネオンの光と別にくっきりしたフチを付けます。")]
+    public bool damagePopupBonusUseOutline = true;
+
+    [InspectorName("アウトラインの色（ボーナス）")]
+    [Tooltip("ボーナス時に表示するフチの色です。アウトラインを使う場合に反映します。")]
+    public Color damagePopupBonusOutlineColor = Color.black;
+
+    [InspectorName("アウトラインの太さ（ボーナス）")]
+    [Tooltip("ボーナス時に表示するフチの太さです。アウトラインを使う場合に反映します。")]
+    [Range(0f, 0.5f)] public float damagePopupBonusOutlineWidth = 0.18f;
+
+    [InspectorName("ボトムカラー（ボーナス）")]
+    [Tooltip("グラデーションを使う場合の、ボーナス時の数字の下側の色です。")]
+    public Color damagePopupBonusBottomColor = new Color(1f, 0.36f, 0.08f, 1f);
+
+    [InspectorName("ネオンカラー（ボーナス）")]
+    [Tooltip("ボーナス時に数字の縁と外側へ重ねる光の色です。光の濃さは通常時と共通です。")]
+    public Color damagePopupBonusNeonColor = new Color(1f, 0.65f, 0.14f, 1f);
 }

@@ -171,8 +171,14 @@ public sealed class DamagePopupPresenter : MonoBehaviour
         return text;
     }
 
-    // 実ダメージを表示し、同じ敵の直前の数字を弾く。敵の識別値を省略した呼び出しは共通グループとして扱う。
+    // アクセルの状態を渡さない呼び出しでは、通常色でダメージを表示する。
     public void Show(Vector3 worldPosition, int damage, AttackData attackData, int targetKey = 0)
+    {
+        Show(worldPosition, damage, attackData, false, targetKey);
+    }
+
+    // 命中時に確定した色で数字を表示し、同じ敵の直前の数字を弾く。
+    internal void Show(Vector3 worldPosition, int damage, AttackData attackData, bool useBonusColor, int targetKey = 0)
     {
         if (!isActiveAndEnabled || frames == null || canvasRect == null ||
             damage <= 0 || attackData == null ||
@@ -214,24 +220,25 @@ public sealed class DamagePopupPresenter : MonoBehaviour
         frame.Core.fontSize = frame.Halo.fontSize = fontSize;
         frame.Core.SetText(value);
         frame.Halo.SetText(value);
-        Color neon = attackData.damagePopupNeonColor;
+        Color neon = useBonusColor ? attackData.damagePopupBonusNeonColor : attackData.damagePopupNeonColor;
         float strength = Mathf.Clamp01(attackData.damagePopupNeonStrength);
         // 同じ文字の上と下で色を変え、必要なら表示ごとに少しだけ色合いを散らす。
         float variation = Mathf.Clamp(attackData.damagePopupHueVariation, 0f, 0.1f);
         float hueOffset = variation > 0f ? Random.Range(-variation, variation) : 0f;
-        Color topColor = ShiftHue(attackData.damagePopupColor, hueOffset);
-        Color bottomColor = ShiftHue(attackData.damagePopupBottomColor, hueOffset);
+        Color baseColor = useBonusColor ? attackData.damagePopupBonusColor : attackData.damagePopupColor;
+        Color topColor = ShiftHue(baseColor, hueOffset);
+        Color baseBottomColor = useBonusColor ? attackData.damagePopupBonusBottomColor : attackData.damagePopupBottomColor;
+        Color bottomColor = ShiftHue(baseBottomColor, hueOffset);
         frame.Core.enableVertexGradient = attackData.damagePopupUseGradient;
         frame.Core.colorGradient = new VertexGradient(topColor, topColor, bottomColor, bottomColor);
         Color faceColor = attackData.damagePopupUseGradient ? Color.white : topColor;
-        Color outlineColor = attackData.damagePopupUseOutline
-            ? attackData.damagePopupOutlineColor
-            : new Color(neon.r, neon.g, neon.b, neon.a * strength);
-        float outlineWidth = attackData.damagePopupUseOutline
-            ? Mathf.Clamp(attackData.damagePopupOutlineWidth, 0f, 0.5f)
-            : 0.08f * strength;
+        bool useOutline = useBonusColor ? attackData.damagePopupBonusUseOutline : attackData.damagePopupUseOutline;
+        Color selectedOutlineColor = useBonusColor ? attackData.damagePopupBonusOutlineColor : attackData.damagePopupOutlineColor;
+        float selectedOutlineWidth = useBonusColor ? attackData.damagePopupBonusOutlineWidth : attackData.damagePopupOutlineWidth;
+        Color outlineColor = useOutline ? selectedOutlineColor : new Color(neon.r, neon.g, neon.b, neon.a * strength);
+        float outlineWidth = useOutline ? Mathf.Clamp(selectedOutlineWidth, 0f, 0.5f) : 0.08f * strength;
         ConfigureMaterial(frame.CoreMaterial, faceColor, outlineColor,
-            outlineWidth, attackData.damagePopupUseOutline ? 0f : 0.02f, 0f);
+            outlineWidth, useOutline ? 0f : 0.02f, 0f);
         ConfigureMaterial(frame.HaloMaterial,
             new Color(neon.r, neon.g, neon.b, neon.a * 0.35f * strength),
             new Color(neon.r, neon.g, neon.b, neon.a * 0.65f * strength),

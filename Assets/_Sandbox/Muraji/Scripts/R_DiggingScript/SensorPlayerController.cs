@@ -142,9 +142,15 @@ public class SensorPlayerController : MonoBehaviour
     // 天井猶予の設定はPlayerParameterから読み、接触状態や経過時間は本体ごとに管理する。
     private bool ceilingFallGraceActive;
     private bool ceilingFallGraceConsumed;
+    private bool jumpCeilingGraceEligible;
+    private float ceilingGraceApproachSpeed;
     private float ceilingFallGraceUpwardSpeed;
     private float ceilingFallGraceElapsed;
     private float ceilingFallGraceContactTime = float.NegativeInfinity;
+    private Collider ceilingGraceTerrain;
+    private Collider ceilingGraceBody;
+    private Vector3 ceilingGraceContactOffset;
+    private float ceilingGraceRecoveryOffsetY;
 
     [Header("ジャンプの原因調査")]
     [Tooltip("ジャンプ入力時の接地・支持・回数と、実行時の上下速度をConsoleへ出力します。調査後はオフにしてください。")]
@@ -1005,6 +1011,9 @@ public class SensorPlayerController : MonoBehaviour
             return;
         }
 
+        // コールバックを受け取れなかった接触は、押し出し前の頭上と速度から確認する。
+        TryRecoverMissedCeilingContact();
+
         // 本体を壁から戻したステップでも、アクセルと各硬直の更新は続ける。
         bool recoveredFromWall = TryRecoverFromWallPenetration(out var wallRecovery);
 
@@ -1324,6 +1333,7 @@ public class SensorPlayerController : MonoBehaviour
                 ? playerParameter.airJumpLaunchImpulse : playerParameter.jumpLaunchImpulse;
             pendingJumpPower += Mathf.Max(0f, impulse) / Mathf.Max(0.0001f, playerRigidbody.mass);
             velocity.y = pendingJumpPower;
+            jumpCeilingGraceEligible = velocity.y > 0f;
             playerSound?.PlayJump(inAir: pendingJumpCount > 1);
             variableJumpActive = true;
             jumpReleased = false;
@@ -1379,7 +1389,9 @@ public class SensorPlayerController : MonoBehaviour
         // 壁ジャンプの初速は通常移動・食い込み速度の計算後に上書きする。
         if (wallJumpLaunchPending)
         {
-            ResetCeilingFallGrace(false);
+            ResetCeilingFallGrace(true);
+            // 壁ジャンプも天井猶予の対象とし、通常ジャンプの長押し調整は有効にしない。
+            jumpCeilingGraceEligible = pendingWallJumpVelocity.y > 0f;
             wallJumpLaunchPending = false;
             variableJumpActive = false;
             jumpPending = false;
@@ -1429,7 +1441,7 @@ public class SensorPlayerController : MonoBehaviour
             // 先読みの接地だけでは、空中に残っている坂の慣性を通常の斜面歩行で上書きしない。
             bool carryingSlopeMomentumInAir = diggingReleaseSlopeGradient != 0f &&
                 diggingReleaseVelocity.y != 0f && !HasJumpGroundSupport();
-            if (!carryingSlopeMomentumInAir)
+            if (!carryingSlopeMomentumInAir && !ceilingFallGraceActive)
                 ApplyGroundSlopeMovement(ref velocity, isKnockbackActive);
         }
 
@@ -1490,6 +1502,8 @@ public class SensorPlayerController : MonoBehaviour
             Debug.Log($"[JumpTrace] 物理反映 frame={Time.frameCount} fixed={Time.fixedTime:F3} " +
                 $"回数={jumpsUsed} 設定初速={pendingJumpPower:F3} 最終速度={velocity}", this);
         }
+        // 物理ソルバーが衝突で上昇速度を止める前に、今回の最終速度を保存する。
+        ceilingGraceApproachSpeed = jumpCeilingGraceEligible ? Mathf.Max(0f, velocity.y) : 0f;
         playerRigidbody.linearVelocity = velocity;
         // 高速で移動した次の物理更新でも、直前の位置を復帰候補として使えるようにする。
         wallRecoveryStepDistance = velocity.magnitude * deltaTime;
@@ -2473,6 +2487,11 @@ public class SensorPlayerController : MonoBehaviour
         if (wallJump && Mathf.Abs(wallNormal.x) > 0.01f)
         {
             ResetCeilingFallGrace(false);
+            // 壁から飛び出した後に、壁登りの天井硬直でジャンプの上昇を消さない。
+            wallAscentImpactArmed = false;
+            pendingCornerCorrection = Vector3.zero;
+            ceilingCornerJumpPending = false;
+            ceilingCornerGraceUntil = 0f;
             float horizontalDirection = Mathf.Sign(wallNormal.x);
             float angleRadians = playerParameter.surfaceStickJumpAngle * Mathf.Deg2Rad;
             pendingWallJumpVelocity = new Vector3(
@@ -2751,7 +2770,14 @@ public class SensorPlayerController : MonoBehaviour
             Time.time >= ignoreGroundUntil;
         // 接触を保っている間だけ、衝突前に残った上昇速度で従来の重力を計算する。
         // Rigidbodyへはこの仮の上昇速度を渡さず、天井へ押し込み続けることを防ぐ。
-        bool delayingCeilingFall = PrepareCeilingFallGrace(ref velocity, isGrounded);
+        bool delayingCeilingFall = PrepareCeilingFallGrace(ref velocity, isGrounded && HasJumpGroundSupport());
+        if (delayingCeilingFall)
+            isGrounded = false;
+
+        // 猶予で上下を止めている間を除き、上昇が終わったら新規接触を受け付けない。
+        if (isGrounded || (!delayingCeilingFall && velocity.y <= 0f))
+            jumpCeilingGraceEligible = false;
+
         // 食い込みや着地へ、通常ジャンプの長押し状態を持ち越さない。
         if (isGrounded || chainsawDigging.IsDigging)
             variableJumpActive = false;
@@ -2803,7 +2829,8 @@ public class SensorPlayerController : MonoBehaviour
             fallElapsedTime += deltaTime;
         }
 
-        float variableGravityScale = ApplyVariableJump(ref velocity, deltaTime);
+        // 天井に当たった後の入力で、保存済みの上昇速度を再び早離し短縮しない。
+        float variableGravityScale = delayingCeilingFall ? 1f : ApplyVariableJump(ref velocity, deltaTime);
 
         // 通常時・接地中・攻撃データ未設定時は、既存の重力を使う。
         float attackGravityMultiplier = 1f;
@@ -2846,56 +2873,122 @@ public class SensorPlayerController : MonoBehaviour
         }
     }
 
-    // 地形の下面への実接触を記録し、自分で開始したジャンプの上昇中に一度だけ猶予を開始する。
-    private void RecordCeilingFallGraceContact(Collision collision)
+    // 上向きに飛んだジャンプだけを対象にし、食い込み・被弾・離脱時の上下移動と区別する。
+    private bool CanTrackCeilingJump()
     {
-        if (!playerParameter.enableCeilingFallGrace || playerParameter.ceilingFallGraceMaxSeconds <= 0f ||
-            IsDamageStunned || IsImpactStunned || wallJumpStunRemaining > 0f ||
-            wallJumpLaunchPending || jumpPending || ceilingCornerJumpPending ||
-            ceilingJumpLaunchPending || ceilingJumpReleaseRemaining > 0f ||
-            Time.time < ceilingCornerGraceUntil || !variableJumpActive ||
-            chainsawDigging == null || chainsawDigging.IsDigging ||
-            lastDiggingPhysicsSurface != ChainsawSurface.None)
-            return;
+        return playerParameter.enableCeilingFallGrace && playerParameter.ceilingFallGraceMaxSeconds > 0f &&
+            jumpCeilingGraceEligible && !IsDamageStunned && !IsImpactStunned &&
+            wallJumpStunRemaining <= 0f && !wallJumpLaunchPending && !jumpPending &&
+            !ceilingCornerJumpPending && !ceilingJumpLaunchPending && ceilingJumpReleaseRemaining <= 0f &&
+            !knockbackHopPending && chainsawDigging != null && !chainsawDigging.IsDigging &&
+            lastDiggingPhysicsSurface == ChainsawSurface.None;
+    }
 
-        int terrainLayers = playerParameter.groundRayLayers.value != 0
-            ? playerParameter.groundRayLayers.value : ResolvedImpactTerrainLayers;
+    // ジャンプ中の地形の下面を判定する。地面Ray・食い込み・強衝突で使う地形を対象にする。
+    private bool IsJumpCeilingFace(Collider body, Collider terrain, Vector3 normal)
+    {
+        int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
+            chainsawDigging.TerrainLayerMask;
+        return IsWallRecoveryBody(body) && IsWallRecoveryPair(body, terrain) &&
+            (terrainLayers & (1 << terrain.gameObject.layer)) != 0 &&
+            Mathf.Abs(normal.z) <= 0.5f &&
+            normal.y <= -Mathf.Clamp(playerParameter.impactSurfaceNormalThreshold, 0.1f, 1f);
+    }
+
+    // 物理衝突で確認した天井を、角補正で速度や姿勢を変える前に記録する。
+    private bool RecordCeilingFallGraceContact(Collision collision)
+    {
+        if (!CanTrackCeilingJump() || (!ceilingFallGraceActive &&
+            (ceilingFallGraceConsumed || ceilingGraceApproachSpeed <= playerParameter.ceilingGraceMinimumUpwardSpeed)))
+            return false;
+
         for (int i = 0; i < collision.contactCount; i++)
         {
             ContactPoint contact = collision.GetContact(i);
-            Collider terrain = contact.otherCollider;
-            if (terrain == null || terrain.isTrigger ||
-                terrain.transform == transform || terrain.transform.IsChildOf(transform) ||
-                (terrainLayers & (1 << terrain.gameObject.layer)) == 0 ||
-                Mathf.Abs(contact.normal.z) > 0.5f ||
-                contact.normal.y > -Mathf.Clamp(playerParameter.impactSurfaceNormalThreshold, 0.1f, 1f))
+            if (!IsJumpCeilingFace(contact.thisCollider, contact.otherCollider, contact.normal))
                 continue;
 
-            ceilingFallGraceContactTime = Time.fixedTime;
-            if (ceilingFallGraceActive || ceilingFallGraceConsumed ||
-                lastDiggingPhysicsVelocity.y <= playerParameter.ceilingGraceMinimumUpwardSpeed)
-                return;
+            KeepCeilingFallGraceContact(contact.thisCollider, contact.otherCollider, contact.point);
+            if (stageTipSlideTerrain == contact.otherCollider)
+                stageTipSlideTerrain = null;
+            return true;
+        }
+        return false;
+    }
 
-            ceilingFallGraceActive = true;
-            ceilingFallGraceConsumed = true;
-            ceilingFallGraceUpwardSpeed = lastDiggingPhysicsVelocity.y;
-            ceilingFallGraceElapsed = 0f;
-            fallElapsedTime = 0f;
+    // 天井接触のたびに接点を更新し、最初の1回だけ衝突前の上昇速度を保存する。
+    private void KeepCeilingFallGraceContact(Collider body, Collider terrain, Vector3 point)
+    {
+        ceilingFallGraceContactTime = Time.fixedTime;
+        ceilingGraceTerrain = terrain;
+        ceilingGraceBody = body;
+        ceilingGraceContactOffset = point - playerRigidbody.position;
+        ceilingGraceRecoveryOffsetY = 0f;
+
+        if (ceilingFallGraceActive)
+            return;
+
+        ceilingFallGraceActive = true;
+        ceilingFallGraceConsumed = true;
+        ceilingFallGraceUpwardSpeed = ceilingGraceApproachSpeed;
+        ceilingFallGraceElapsed = 0f;
+        fallElapsedTime = 0f;
+        if (logJumpDiagnostics)
+            Debug.Log($"[JumpTrace] 天井猶予開始 上昇速度={ceilingFallGraceUpwardSpeed:F3} 上限={playerParameter.ceilingFallGraceMaxSeconds:F3}s", this);
+    }
+
+    // Rigidbodyへ渡した上昇速度が衝突で止まった場合だけ、見失った天井接触を短いRayで補う。
+    private void TryRecoverMissedCeilingContact()
+    {
+        if (ceilingFallGraceActive || ceilingFallGraceConsumed || !CanTrackCeilingJump() ||
+            ceilingGraceApproachSpeed <= playerParameter.ceilingGraceMinimumUpwardSpeed ||
+            playerRigidbody.linearVelocity.y > playerParameter.ceilingGraceMinimumUpwardSpeed)
+            return;
+
+        Collider body = headCollider;
+        if (!IsWallRecoveryBody(body))
+            return;
+
+        Bounds head = body.bounds;
+        head.center += playerRigidbody.position - playerRigidbody.transform.position;
+        float reach = body.contactOffset + Physics.defaultContactOffset + WALL_RECOVERY_CLEARANCE;
+        Vector3 start = new Vector3(head.center.x, head.max.y - reach, head.center.z);
+        int layers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers | chainsawDigging.TerrainLayerMask;
+        for (int i = -1; i <= 1; i++)
+        {
+            Vector3 origin = start + Vector3.right * (head.extents.x * 0.8f * i);
+            if (!Physics.Raycast(origin, Vector3.up, out RaycastHit hit, reach * 2f, layers, QueryTriggerInteraction.Ignore) ||
+                !IsJumpCeilingFace(body, hit.collider, hit.normal))
+                continue;
+
+            KeepCeilingFallGraceContact(body, hit.collider, hit.point);
             return;
         }
+    }
+
+    // 上下速度を止めて接触通知が途切れた場合も、直前の接点の近くに同じ天井があれば猶予を保つ。
+    private bool HasNearbyJumpCeiling()
+    {
+        if (ceilingGraceTerrain == null || !ceilingGraceTerrain.enabled ||
+            !ceilingGraceTerrain.gameObject.activeInHierarchy || ceilingGraceTerrain.isTrigger ||
+            !IsWallRecoveryBody(ceilingGraceBody))
+            return false;
+
+        float reach = ceilingGraceBody.contactOffset + ceilingGraceTerrain.contactOffset + WALL_RECOVERY_CLEARANCE;
+        Vector3 contactPoint = playerRigidbody.position + ceilingGraceContactOffset +
+            Vector3.up * ceilingGraceRecoveryOffsetY;
+        Ray ray = new Ray(contactPoint - Vector3.up * reach, Vector3.up);
+        return ceilingGraceTerrain.Raycast(ray, out RaycastHit hit, reach * 2f) &&
+            IsJumpCeilingFace(ceilingGraceBody, ceilingGraceTerrain, hit.normal);
     }
 
     // 接触・ジャンプ状態と時間上限を確認し、有効な場合だけ重力計算用の上昇速度へ置き換える。
     private bool PrepareCeilingFallGrace(ref Vector3 velocity, bool isGrounded)
     {
         if (!ceilingFallGraceActive) return false;
-        bool contactIsRecent = Time.fixedTime - ceilingFallGraceContactTime <=
-            Time.fixedDeltaTime * 1.5f + 0.001f;
-        if (!playerParameter.enableCeilingFallGrace || playerParameter.ceilingFallGraceMaxSeconds <= 0f ||
-            !contactIsRecent || isGrounded || !variableJumpActive ||
-            chainsawDigging.IsDigging || IsDamageStunned || IsImpactStunned ||
-            wallJumpStunRemaining > 0f || wallJumpLaunchPending ||
-            ceilingCornerJumpPending || knockbackHopPending ||
+        if (!CanTrackCeilingJump() || isGrounded ||
+            (Time.fixedTime - ceilingFallGraceContactTime > Time.fixedDeltaTime * 1.5f + 0.001f &&
+                !HasNearbyJumpCeiling()) ||
             ceilingFallGraceElapsed >= playerParameter.ceilingFallGraceMaxSeconds)
         {
             ResetCeilingFallGrace(false);
@@ -2905,10 +2998,19 @@ public class SensorPlayerController : MonoBehaviour
         return true;
     }
 
-    // 天井猶予を解除する。新しい通常ジャンプ・無効化時だけ、次の接触で開始できる状態へ戻す。
+    // 天井猶予とジャンプの上昇状態を解除する。新しいジャンプでは接触を再度受け付ける。
     private void ResetCeilingFallGrace(bool allowNewGrace)
     {
+        if (ceilingFallGraceActive && logJumpDiagnostics)
+            Debug.Log($"[JumpTrace] 天井猶予終了 経過={ceilingFallGraceElapsed:F3}s 残り上昇速度={ceilingFallGraceUpwardSpeed:F3}", this);
+
         ceilingFallGraceActive = false;
+        jumpCeilingGraceEligible = false;
+        ceilingGraceApproachSpeed = 0f;
+        ceilingGraceTerrain = null;
+        ceilingGraceBody = null;
+        ceilingGraceContactOffset = Vector3.zero;
+        ceilingGraceRecoveryOffsetY = 0f;
         ceilingFallGraceUpwardSpeed = 0f;
         ceilingFallGraceElapsed = 0f;
         ceilingFallGraceContactTime = float.NegativeInfinity;
@@ -2963,18 +3065,17 @@ public class SensorPlayerController : MonoBehaviour
         bool wasEnemyReleaseFlying = enemyReleaseFlightActive;
         SlideEnemyReleaseFlightOnContact(collision);
         if (IsDamageStunned) return;
-        if (!wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
+        bool hasCeilingGraceContact = RecordCeilingFallGraceContact(collision);
+        if (!hasCeilingGraceContact && !wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
 
         // 頭部が天井の端に軽く当たったときだけ、横移動を予約する。
         // 天井移動中の実際の壁衝突は、頭部の小さな角補正より先に判定する。
         bool ceilingTravel = lastDiggingPhysicsSurface == ChainsawSurface.Ceiling || HasRecentCeilingTravelImpact;
         if (ceilingTravel) TryBeginDiggingImpact(collision);
-        bool correctingCeilingCorner = !wasEnemyReleaseFlying && !IsImpactStunned &&
+        bool correctingCeilingCorner = !hasCeilingGraceContact && !wasEnemyReleaseFlying && !IsImpactStunned &&
             TryQueueCeilingCornerCorrection(collision);
         if (!ceilingTravel && !correctingCeilingCorner)
             TryBeginDiggingImpact(collision);
-
-        RecordCeilingFallGraceContact(collision);
 
         UpdateWallContact(collision);
     }
@@ -2994,18 +3095,17 @@ public class SensorPlayerController : MonoBehaviour
         bool wasEnemyReleaseFlying = enemyReleaseFlightActive;
         SlideEnemyReleaseFlightOnContact(collision);
         if (IsDamageStunned) return;
-        if (!wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
+        bool hasCeilingGraceContact = RecordCeilingFallGraceContact(collision);
+        if (!hasCeilingGraceContact && !wasEnemyReleaseFlying && TryRecordStageTipSlide(collision)) return;
 
         // 同じ地形への接触中も、角の状態を判定し直す。
         // 天井移動中の実際の壁衝突は、頭部の小さな角補正より先に判定する。
         bool ceilingTravel = lastDiggingPhysicsSurface == ChainsawSurface.Ceiling || HasRecentCeilingTravelImpact;
         if (ceilingTravel) TryBeginDiggingImpact(collision);
-        bool correctingCeilingCorner = !wasEnemyReleaseFlying && !IsImpactStunned &&
+        bool correctingCeilingCorner = !hasCeilingGraceContact && !wasEnemyReleaseFlying && !IsImpactStunned &&
             TryQueueCeilingCornerCorrection(collision);
         if (!ceilingTravel && !correctingCeilingCorner)
             TryBeginDiggingImpact(collision);
-
-        RecordCeilingFallGraceContact(collision);
 
         UpdateWallContact(collision);
     }
@@ -3195,7 +3295,7 @@ public class SensorPlayerController : MonoBehaviour
     {
         if (enemyReboundActive || wallTopTimeRemaining > 0f || !enableCornerCorrection || headCollider == null ||
             !headCollider.enabled || headCollider.isTrigger ||
-            playerRigidbody == null || IsImpactStunned ||
+            playerRigidbody == null || IsImpactStunned || wallJumpLaunchPending || wallJumpStunRemaining > 0f ||
             (chainsawDigging != null && chainsawDigging.Surface == ChainsawSurface.Ceiling) ||
             ceilingJumpLaunchPending || ceilingJumpReleaseRemaining > 0f ||
             Time.time < ceilingCornerGraceUntil)
@@ -3416,7 +3516,8 @@ public class SensorPlayerController : MonoBehaviour
             return false;
 
         Vector3 position = playerRigidbody.position;
-        if (TryFindStageSeparation(position, bodyBounds, allowX, allowY, out Vector3 separation))
+        if (TryFindStageSeparation(position, bodyBounds, allowX, allowY, out Vector3 separation,
+                recordCeilingContact: true))
             return TryResolveStagePenetration(position, bodyBounds, allowX, allowY, separation, out recovery);
 
         int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
@@ -3506,7 +3607,7 @@ public class SensorPlayerController : MonoBehaviour
 
     // 本体とStageの実形状を照会し、正の重なりなら深さにかかわらず補正量を求める。
     private bool TryFindStageSeparation(Vector3 position, Bounds bounds, bool allowX, bool allowY,
-        out Vector3 separation)
+        out Vector3 separation, bool recordCeilingContact = false)
     {
         separation = Vector3.zero;
         if (strictStageLayers == 0)
@@ -3531,6 +3632,9 @@ public class SensorPlayerController : MonoBehaviour
                     continue;
 
                 hasOverlap = true;
+                if (recordCeilingContact)
+                    TryRecordStageCeilingPenetration(body, terrain, offset, direction, depth);
+
                 Vector3 planar = new Vector3(allowX ? direction.x : 0f, allowY ? direction.y : 0f, 0f);
                 Vector3 push = planar.sqrMagnitude >= 0.25f
                     ? planar * ((depth + STAGE_RECOVERY_CLEARANCE) / planar.sqrMagnitude)
@@ -3541,6 +3645,42 @@ public class SensorPlayerController : MonoBehaviour
         }
 
         return hasOverlap;
+    }
+
+    // 押し出す前の実際の重なりを使い、物理通知がなくてもジャンプの天井接触を確定する。
+    private void TryRecordStageCeilingPenetration(Collider body, Collider terrain, Vector3 positionOffset,
+        Vector3 direction, float depth)
+    {
+        if (ceilingFallGraceActive || ceilingFallGraceConsumed || direction.y >= 0f ||
+            ceilingGraceApproachSpeed <= playerParameter.ceilingGraceMinimumUpwardSpeed ||
+            !CanTrackCeilingJump())
+            return;
+
+        Bounds bodyBounds = body.bounds;
+        bodyBounds.center += positionOffset;
+        float reach = body.contactOffset + terrain.contactOffset + WALL_RECOVERY_CLEARANCE;
+        // めり込んだぶんだけ始点を下げ、対象のColliderを直接調べる。
+        float depthAlongY = depth / Mathf.Max(0.25f, -direction.y);
+        float bottom = Mathf.Min(bodyBounds.center.y, bodyBounds.max.y - depthAlongY) - reach;
+        float distance = bodyBounds.max.y + reach - bottom;
+        for (int sample = -1; sample <= 1; sample++)
+        {
+            Vector3 origin = new Vector3(bodyBounds.center.x + bodyBounds.extents.x * 0.8f * sample,
+                bottom, bodyBounds.center.z);
+            if (!terrain.Raycast(new Ray(origin, Vector3.up), out RaycastHit hit, distance) ||
+                !IsJumpCeilingFace(body, terrain, hit.normal))
+                continue;
+
+            KeepCeilingFallGraceContact(body, terrain, hit.point);
+            return;
+        }
+    }
+
+    // 天井への押し出しと、落下猶予の処理が同じ物理ステップで重なっているかを返す。
+    private bool IsStageCeilingRecoveryDuringGrace(Vector3 normal)
+    {
+        return ceilingFallGraceActive &&
+            normal.y <= -Mathf.Clamp(playerParameter.impactSurfaceNormalThreshold, 0.1f, 1f);
     }
 
     // 奥行き側の法線しか得られないときは、XY平面内で最短の外側候補を求める。
@@ -3573,6 +3713,16 @@ public class SensorPlayerController : MonoBehaviour
     private bool LimitMovementAfterWallRecovery(ref Vector3 velocity,
         (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
     {
+        if (IsStageCeilingRecoveryDuringGrace(recovery.stageNormal))
+        {
+            // 斜め天井に横から入る成分だけ止める。壁補正から下向き速度を作らない。
+            bool blockedSideways = velocity.x * recovery.stageNormal.x < 0f;
+            bool blockedVertical = velocity.y != 0f;
+            if (blockedSideways) velocity.x = 0f;
+            velocity.y = 0f;
+            return blockedSideways || blockedVertical;
+        }
+
         float intoStage = Vector3.Dot(velocity, recovery.stageNormal);
         if (intoStage < 0f) velocity -= recovery.stageNormal * intoStage;
 
@@ -3664,6 +3814,16 @@ public class SensorPlayerController : MonoBehaviour
             !IsPlayerBodyDestinationClear(destination))
             return false;
 
+        bool preserveCeilingGrace = IsStageCeilingRecoveryDuringGrace(stageNormal);
+        if (preserveCeilingGrace && offset.y < 0f && ceilingGraceBody != null && ceilingGraceTerrain != null)
+        {
+            // 微小な位置補正を接点へ反映する。横移動や大きな離脱は再照会で検出する。
+            float contactRange = ceilingGraceBody.contactOffset + ceilingGraceTerrain.contactOffset +
+                WALL_RECOVERY_CLEARANCE;
+            if (-offset.y <= contactRange)
+                ceilingGraceRecoveryOffsetY = Mathf.Min(contactRange, ceilingGraceRecoveryOffsetY - offset.y);
+        }
+
         playerRigidbody.position = destination;
         wallRecoverySafePosition = destination;
         recovery = (normalX, offset, wedged, stageNormal);
@@ -3678,7 +3838,7 @@ public class SensorPlayerController : MonoBehaviour
         if (wedged || normalX * wallJumpHorizontalVelocity < 0f) wallJumpDirectionHoldRemaining = 0f;
         if (wedged || normalX * diggingReleaseVelocity.x < 0f) ClearDiggingReleaseMomentum();
 
-        if (cancelVerticalMotion)
+        if (cancelVerticalMotion && !preserveCeilingGrace)
         {
             ascentStartSpeed = 0f;
             fallElapsedTime = 0f;

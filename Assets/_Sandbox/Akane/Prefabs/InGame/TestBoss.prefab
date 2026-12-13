@@ -1529,7 +1529,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a0ae3476952a8c54a86e1970033a8b2a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossHealth
-  maxHealth: 500
+  maxHealth: 5000
 --- !u!114 &7681428011657913341
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1550,15 +1550,21 @@ MonoBehaviour:
   physicsMotor: {fileID: 7567599330849388132}
   shieldMotion: {fileID: 5746588551824421067}
   laserController: {fileID: 5837329782636173046}
-  idleDuration: 2
-  moveSpeed: 4
-  noShieldIdleDuration: 1.5
-  noShieldMoveSpeed: 6
+  idleDuration: 1
+  moveSpeed: 15
+  noShieldIdleDuration: 0.5
+  noShieldMoveSpeed: 12
   blockedMoveTime: 0.5
   maxDistanceAdjustmentTime: 12
   rightFacingAngle: 180
   leftFacingAngle: 0
   rotationSpeed: 360
+  facing:
+    deadZone: 0.5
+    oppositeHoldTime: 0.25
+    turnCooldown: 0.8
+    maxTurnsPerCycle: 1
+    finalCorrectionTime: 0.2
   attackDefinitions:
   - {fileID: 11400000, guid: c7c01f88813ca16439bd2bc55736164d, type: 2}
   - {fileID: 11400000, guid: 58e241d83c85ea54598e93c0a47fa56a, type: 2}
@@ -1580,7 +1586,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f4ab641ae4ba02c41ade215b1ec321d6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossShieldController
-  maxHealth: 50
+  maxHealth: 750
   respawnTime: 120
   shieldVisual: {fileID: 2906110890653885105}
   shieldColliders:
@@ -1734,7 +1740,7 @@ MonoBehaviour:
   stageMask:
     serializedVersion: 2
     m_Bits: 128
-  groundRayHeight: 20
+  groundRayHeight: 1
   groundRayDistance: 50
 --- !u!114 &5837329782636173046
 MonoBehaviour:

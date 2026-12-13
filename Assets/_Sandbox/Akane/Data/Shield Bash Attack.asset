@@ -18,7 +18,7 @@ MonoBehaviour:
   minPreferredDistance: 2
   maxPreferredDistance: 3
   distanceTolerance: 0.15
-  recoveryTime: 1
+  recoveryTime: 0.1
   animatorState: ShieldBash
   noShieldAnimatorState: 
   parameters:
@@ -31,7 +31,7 @@ MonoBehaviour:
       data:
         preparationTime: 0.5
         damageMultiplier: 1
-        ascentDuration: 1
-        airHoldDuration: 0.5
+        ascentDuration: 0.5
+        airHoldDuration: 0.25
         fallSpeed: 20
-        shockwaveWidth: 8
+        shockwaveWidth: 6

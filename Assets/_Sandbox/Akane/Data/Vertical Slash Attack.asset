@@ -18,7 +18,7 @@ MonoBehaviour:
   minPreferredDistance: 2
   maxPreferredDistance: 4
   distanceTolerance: 0.15
-  recoveryTime: 1
+  recoveryTime: 0.1
   animatorState: VerticalSlash
   noShieldAnimatorState: VerticalSlash_NoShield
   parameters:
@@ -33,11 +33,11 @@ MonoBehaviour:
           preparationTime: 0.75
           activeTime: 1
           damageMultiplier: 0.8
-          animationSpeed: 1
+          animationSpeed: 3
         unshielded:
-          preparationTime: 1
+          preparationTime: 0.8
           activeTime: 1
           damageMultiplier: 0.85
-          animationSpeed: 0.95
+          animationSpeed: 2.85
         raiseAngle: -180
         finishAngle: 0

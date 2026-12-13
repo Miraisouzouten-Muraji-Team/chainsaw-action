@@ -18,7 +18,7 @@ MonoBehaviour:
   minPreferredDistance: 2
   maxPreferredDistance: 3
   distanceTolerance: 0.15
-  recoveryTime: 1
+  recoveryTime: 0.1
   animatorState: Thrust
   noShieldAnimatorState: Thrust_NoShield
   parameters:
@@ -30,12 +30,12 @@ MonoBehaviour:
       type: {class: BossThrustParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
         shielded:
-          preparationTime: 1
+          preparationTime: 0.5
           activeTime: 2
           damageMultiplier: 0.5
-          animationSpeed: 1
+          animationSpeed: 3
         unshielded:
-          preparationTime: 0.9
-          activeTime: 1
+          preparationTime: 0.25
+          activeTime: 3
           damageMultiplier: 0.6
           animationSpeed: 1.2

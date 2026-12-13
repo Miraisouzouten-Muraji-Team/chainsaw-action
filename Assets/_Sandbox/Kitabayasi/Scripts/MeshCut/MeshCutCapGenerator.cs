@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using Unity.Jobs;
+using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Pool;
 using CutSegment = MeshPlaneSplitter.CutSegment;
 using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
@@ -9,25 +12,72 @@ using CapRegionSource = CutSurfaceEmissionData.CapRegionSource;
 /// <summary>切断境界の制約グラフ、CDT、境界整合性検証とCap追加を統括する。</summary>
 internal sealed class MeshCutCapGenerator
 {
+    private static readonly ProfilerMarker CapMarker = new("Enemy Mesh Cut.Cap");
+
+    internal sealed class Workspace : IDisposable
+    {
+        private static readonly Stack<Workspace> Pool = new();
+        internal readonly List<BoundaryEdge> Edges = new();
+        internal readonly Dictionary<int, List<BoundaryEdge>> Groups = new();
+        internal readonly List<CutBoundaryPlanarGraph> OwnedGraphs = new();
+        internal readonly List<CutBoundaryPlanarGraph> SimpleGraphs = new();
+        internal readonly List<CutBoundaryPlanarGraph> ValidatedGraphs = new();
+        internal readonly List<ConstrainedDelaunayTriangulator.Workspace> Jobs = new();
+        private readonly List<List<int>> indexLists = new();
+
+        internal static Workspace Rent() => Pool.Count > 0 ? Pool.Pop() : new Workspace();
+
+        internal List<int> GetIndices(int capacity)
+        {
+            var list = ListPool<int>.Get();
+            if (list.Capacity < capacity) list.Capacity = capacity;
+            indexLists.Add(list);
+            return list;
+        }
+
+        internal void Reset()
+        {
+            foreach (var job in Jobs) job?.Dispose();
+            Jobs.Clear();
+            foreach (var graph in OwnedGraphs) graph.ReturnToPool();
+            OwnedGraphs.Clear();
+            SimpleGraphs.Clear();
+            ValidatedGraphs.Clear();
+            foreach (var group in Groups.Values) ListPool<BoundaryEdge>.Release(group);
+            Groups.Clear();
+            CutPieceBoundaryUpdater.ReturnBoundaryEdges(Edges);
+            foreach (var indices in indexLists) ListPool<int>.Release(indices);
+            indexLists.Clear();
+        }
+
+        public void Dispose()
+        {
+            Reset();
+            if (Pool.Count < 4) Pool.Push(this);
+        }
+    }
 
     internal static bool TryGenerate(IReadOnlyList<CutSegment> segments, int[][] sourceComponents, int sourceVertexCount,
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, int nextId,
         ChainsawMeshCutProcessor.CutBoundaryRange? boundaryRange,
         bool useFastPath, bool hasDeferredSourceTriangles, out bool fastPathSucceeded, out string reason,
-        out List<CutBoundaryPlanarGraph> validatedGraphs, List<CapRegionSource> emissionSources)
+        out List<CutBoundaryPlanarGraph> validatedGraphs, List<CapRegionSource> emissionSources, Workspace workspace)
     {
+        using var profile = CapMarker.Auto();
         fastPathSucceeded = false;
         validatedGraphs = null;
+        var edges = workspace.Edges;
         if (!CutPieceBoundaryUpdater.TryCollect(segments, sourceComponents, sourceVertexCount, positive, negative, capSubMesh, plane, epsilon, firstCutId,
-                out var edges, out reason)) return Fail(reason ?? "切断境界が空です。", out reason);
-        var groups = GroupEdges(edges);
+                edges, out reason)) return Fail(reason ?? "切断境界が空です。", out reason);
+        var groups = workspace.Groups;
+        GroupEdges(edges, groups);
         List<CutBoundaryPlanarGraph> simpleGraphs = null;
         List<int>[] simpleTriangles = null;
         if (useFastPath)
         {
             int firstEmissionSource = emissionSources?.Count ?? 0;
-            if (TryGenerateSimple(groups, positive, negative, plane, axisU, axisV, uvScale, epsilon,
+            if (TryGenerateSimple(workspace, positive, negative, plane, axisU, axisV, uvScale, epsilon,
                     capSubMesh, firstCutId, hasDeferredSourceTriangles, ref nextId,
                     out simpleGraphs, out simpleTriangles, emissionSources))
             {
@@ -44,7 +94,7 @@ internal sealed class MeshCutCapGenerator
                 return Fail(reason, out reason);
         }
         if (hasDeferredSourceTriangles)
-            validatedGraphs = new List<CutBoundaryPlanarGraph>(groups.Count);
+            validatedGraphs = workspace.ValidatedGraphs;
         int triangleCount = 0;
         int groupIndex = 0;
         bool reuseSimpleGraphs = simpleGraphs != null && nextId == idBeforeFans;
@@ -69,16 +119,16 @@ internal sealed class MeshCutCapGenerator
             }
             else
             {
-                if (!CutBoundaryPlanarGraph.TryBuild(group, axisU, axisV, epsilon, ref nextId, out graph, out reason))
+                if (!CutBoundaryPlanarGraph.TryBuild(group, axisU, axisV, epsilon, ref nextId, out graph, out reason, workspace.OwnedGraphs))
                     return Fail(reason, out reason);
             }
             groupIndex++;
             if (all == null)
             {
-                all = new List<int>(graph.Nodes.Count * 6);
+                all = workspace.GetIndices(graph.Nodes.Count * 6);
                 if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out reason)) return Fail(reason, out reason);
             }
-            var selected = new List<int>(all.Count);
+            var selected = workspace.GetIndices(all.Count);
             int repairedId = -1;
             HashSet<int> interiorNodes = null;
             if (!graph.TryClassify(all, selected, out var winding, out reason))
@@ -89,7 +139,7 @@ internal sealed class MeshCutCapGenerator
                         firstCutId, boundaryRange, out repairedId, out interiorNodes, out repairFailure) &&
                      !TryResolveOverlappingContact(ref graph, all, winding, selected, positive, negative, plane,
                          axisU, axisV, epsilon, firstCutId, boundaryRange, ref nextId,
-                         out repairedId, ref repairFailure)))
+                         out repairedId, ref repairFailure, workspace.OwnedGraphs)))
                 {
                     if (winding != null && !string.IsNullOrEmpty(repairFailure)) reason += " " + repairFailure;
                     return Fail($"SourceSurface={group[0].Component}, Segments={group.Count}, {reason}", out reason);
@@ -133,24 +183,23 @@ internal sealed class MeshCutCapGenerator
         reason = null; return true;
     }
 
-    private static Dictionary<int, List<BoundaryEdge>> GroupEdges(List<BoundaryEdge> edges)
+    private static void GroupEdges(List<BoundaryEdge> edges, Dictionary<int, List<BoundaryEdge>> groups)
     {
-        var groups = new Dictionary<int, List<BoundaryEdge>>();
         foreach (var edge in edges)
         {
-            if (!groups.TryGetValue(edge.Component, out var group)) groups.Add(edge.Component, group = new List<BoundaryEdge>());
+            if (!groups.TryGetValue(edge.Component, out var group)) groups.Add(edge.Component, group = ListPool<BoundaryEdge>.Get());
             group.Add(edge);
         }
-        return groups;
     }
 
-    private static bool TryGenerateSimple(Dictionary<int, List<BoundaryEdge>> groups,
+    private static bool TryGenerateSimple(Workspace workspace,
         PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane, Vector3 axisU, Vector3 axisV,
         float uvScale, float epsilon, int capSubMesh, int firstCutId, bool hasDeferredSourceTriangles,
         ref int nextId,
         out List<CutBoundaryPlanarGraph> graphs, out List<int>[] triangulations,
         List<CapRegionSource> emissionSources)
     {
+        var groups = workspace.Groups;
         graphs = null;
         triangulations = null;
         // 保留面は元頂点IDだけを使う。各制約辺に切断交点IDがあれば、面を追加後も
@@ -165,24 +214,40 @@ internal sealed class MeshCutCapGenerator
                 return false;
         }
 
-        graphs = new List<CutBoundaryPlanarGraph>(groups.Count);
+        graphs = workspace.SimpleGraphs;
         foreach (var group in groups.Values)
         {
-            if (!CutBoundaryPlanarGraph.TryBuildSimple(group, axisU, axisV, epsilon, out var graph, out _)) return false;
+            if (!CutBoundaryPlanarGraph.TryBuildSimple(group, axisU, axisV, epsilon, out var graph, out _, workspace.OwnedGraphs)) return false;
             graphs.Add(graph);
+        }
+        const int minimumJobNodes = 128;
+        int jobCount = 0;
+        foreach (var graph in graphs)
+            if (graph.Nodes.Count >= minimumJobNodes) jobCount++;
+        if (jobCount >= 2)
+        {
+            // 独立した断面を先に全て投入する。1断面や小さな断面は同期で処理する。
+            foreach (var graph in graphs)
+            {
+                var job = graph.Nodes.Count >= minimumJobNodes ? ConstrainedDelaunayTriangulator.Rent(graph) : null;
+                workspace.Jobs.Add(job);
+                job?.Start(graph, true);
+            }
+            JobHandle.ScheduleBatchedJobs();
         }
         // 保留面を使う通常切断の1回の断面生成内に限って、成功したCDT出力を保持する。
         if (hasDeferredSourceTriangles)
             triangulations = new List<int>[graphs.Count];
-        var plans = new List<(CutBoundaryPlanarGraph Graph, List<int> Selected, int[] Ids, int[] EmissionRegions)>(groups.Count);
+        using var plansLease = EnemyCutListPool<(CutBoundaryPlanarGraph Graph, List<int> Selected, int[] Ids, int[] EmissionRegions)>.Get(out var plans);
         for (int i = 0; i < graphs.Count; i++)
         {
             var graph = graphs[i];
-            var all = new List<int>(graph.Nodes.Count * 6);
-            if (!ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out _)) return false;
+            var all = workspace.GetIndices(graph.Nodes.Count * 6);
+            var job = workspace.Jobs.Count > 0 ? workspace.Jobs[i] : null;
+            if (!(job?.TryRead(all, out _) ?? ConstrainedDelaunayTriangulator.TryTriangulate(graph, all, out _))) return false;
             if (triangulations != null)
                 triangulations[i] = all;
-            var selected = new List<int>(all.Count);
+            var selected = workspace.GetIndices(all.Count);
             if (!graph.TryClassify(all, selected, out _, out _) ||
                 !TryValidateCap(graph, selected, plane.normal, null, ref nextId,
                     out int[] ids, out int[] emissionRegions, out _, emissionSources))
@@ -251,7 +316,7 @@ internal sealed class MeshCutCapGenerator
     private static bool TryResolveOverlappingContact(ref CutBoundaryPlanarGraph graph, List<int> triangles,
         int[] winding, List<int> selected, PieceMeshBuilder positive, PieceMeshBuilder negative, Plane plane,
         Vector3 axisU, Vector3 axisV, float epsilon, int firstCutId, ChainsawMeshCutProcessor.CutBoundaryRange? boundaryRange,
-        ref int nextId, out int repairedId, ref string reason)
+        ref int nextId, out int repairedId, ref string reason, List<CutBoundaryPlanarGraph> ownedGraphs)
     {
         repairedId = -1;
         if (!graph.TryFindOverlappingContact(triangles, winding, out var first, out var second)) return false;
@@ -282,7 +347,7 @@ internal sealed class MeshCutCapGenerator
 
         // 両側のSurfaceを変更する前に、動かした境界から当該Surfaceだけを再三角形分割する。
         first.Before.Second = first.After.First = firstTarget;
-        if (!CutBoundaryPlanarGraph.TryBuild(graph.SourceEdges, axisU, axisV, epsilon, ref nextId, out var updated, out reason))
+        if (!CutBoundaryPlanarGraph.TryBuild(graph.SourceEdges, axisU, axisV, epsilon, ref nextId, out var updated, out reason, ownedGraphs))
             return false;
         if (updated.IntersectionCount != 0)
         {

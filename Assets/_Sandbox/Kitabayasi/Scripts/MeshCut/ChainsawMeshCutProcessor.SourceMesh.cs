@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -12,6 +13,54 @@ public sealed partial class ChainsawMeshCutProcessor
     private static readonly Dictionary<Mesh, PreparedSourceData> preparedSources =
         new Dictionary<Mesh, PreparedSourceData>();
     private static readonly List<Mesh> expiredPreparedSources = new List<Mesh>();
+    private static readonly Stack<Mesh> bakeMeshes = new();
+    private static readonly ProfilerMarker BakeMarker = new("Enemy Mesh Cut.BakeMesh");
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+#if UNITY_EDITOR
+    [UnityEditor.InitializeOnLoadMethod]
+#endif
+    private static void RegisterBakePoolCleanup()
+    {
+        ClearBakePool();
+        Application.quitting -= ClearBakePool;
+        Application.quitting += ClearBakePool;
+#if UNITY_EDITOR
+        UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ClearBakePool;
+        UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ClearBakePool;
+#endif
+    }
+
+    private static void ClearBakePool()
+    {
+        while (bakeMeshes.Count > 0) DestroyBakeMesh(bakeMeshes.Pop());
+    }
+
+    internal static Mesh RentBakeMesh() => bakeMeshes.Count > 0 ? bakeMeshes.Pop() : new Mesh
+    {
+        name = "Enemy Death Bake",
+        hideFlags = HideFlags.HideAndDontSave
+    };
+
+    internal static void BakeSourceMesh(SkinnedMeshRenderer renderer, Mesh destination, bool recalculateBounds)
+    {
+        using var profile = BakeMarker.Auto();
+        renderer.BakeMesh(destination, false);
+        if (recalculateBounds) destination.RecalculateBounds();
+    }
+
+    internal static void ReturnBakeMesh(Mesh mesh)
+    {
+        if (mesh == null) return;
+        if (bakeMeshes.Count < 4) bakeMeshes.Push(mesh);
+        else DestroyBakeMesh(mesh);
+    }
+
+    private static void DestroyBakeMesh(Mesh mesh)
+    {
+        if (Application.isPlaying) UnityEngine.Object.Destroy(mesh);
+        else UnityEngine.Object.DestroyImmediate(mesh);
+    }
 
     private struct PreparedSourceData
     {
@@ -35,6 +84,9 @@ public sealed partial class ChainsawMeshCutProcessor
         public bool[] ReferencedVertices;
         public TriangleBvh Bvh;
         public bool BvhUnavailable;
+        public bool HasCutRangeBounds;
+        public Matrix4x4 CutRangeMatrix;
+        public Bounds CutRangeBounds;
     }
 
     // UnityのMeshには内容の変更番号がない。同じMeshを書き換える呼び出し元は
@@ -48,15 +100,20 @@ public sealed partial class ChainsawMeshCutProcessor
     internal static void PrepareSourceMesh(
         Mesh sourceMesh, SkinnedMeshRenderer skinnedRenderer, Scene scene,
         bool prebuildConnectivity, bool useTriangleBvh,
-        TextAsset skinnedConnectivityAsset = null)
+        TextAsset preparedSourceAsset = null, Mesh bakedMesh = null)
     {
-        if (sourceMesh == null || (!prebuildConnectivity && !useTriangleBvh) ||
-            sourceMesh.vertexCount == 0 || sourceMesh.subMeshCount == 0)
+        if (sourceMesh == null || sourceMesh.vertexCount == 0 || sourceMesh.subMeshCount == 0)
             return;
 
         bool fixedGeometry = skinnedRenderer == null;
         if (fixedGeometry && !sourceMesh.isReadable)
             return;
+
+        if (!prebuildConnectivity && !useTriangleBvh)
+        {
+            ReserveNormalSourceScratch(sourceMesh, !fixedGeometry);
+            return;
+        }
 
         bool found = TryGetPreparedSource(sourceMesh, out PreparedSourceData prepared);
         if (found)
@@ -64,8 +121,8 @@ public sealed partial class ChainsawMeshCutProcessor
         bool buildFixedConnectivity = prebuildConnectivity && fixedGeometry && prepared.Connectivity == null;
         bool buildSkinnedConnectivity = prebuildConnectivity && !fixedGeometry && prepared.SkinnedConnectivity == null &&
             (!prepared.SkinnedConnectivityUnavailable ||
-             !sourceMesh.isReadable && skinnedConnectivityAsset != null &&
-             prepared.SkinnedConnectivityAsset != skinnedConnectivityAsset);
+             !sourceMesh.isReadable && preparedSourceAsset != null &&
+             prepared.SkinnedConnectivityAsset != preparedSourceAsset);
         bool buildBvh = useTriangleBvh && prepared.Bvh.Nodes == null && !prepared.BvhUnavailable;
         bool retainGeometry = fixedGeometry && prepared.Vertices == null;
         if (!buildFixedConnectivity && !buildSkinnedConnectivity && !buildBvh && !retainGeometry)
@@ -75,12 +132,15 @@ public sealed partial class ChainsawMeshCutProcessor
         Mesh temporaryBake = null;
         try
         {
-            if (!sourceMesh.isReadable && (buildBvh || buildSkinnedConnectivity && skinnedConnectivityAsset != null))
+            if (!sourceMesh.isReadable && (buildBvh || buildSkinnedConnectivity && preparedSourceAsset != null))
             {
-                // Bakeの座標はBVHの初期分割にだけ使う。接続にはEditorで抽出した元MeshのIDを使う。
-                temporaryBake = new Mesh();
-                skinnedRenderer.BakeMesh(temporaryBake, false);
-                sampleMesh = temporaryBake;
+                // 元Meshが非ReadableならBakeでIndexを照合する。姿勢で変わる位置は接続データの照合には使わない。
+                if (bakedMesh == null)
+                {
+                    temporaryBake = RentBakeMesh();
+                    BakeSourceMesh(skinnedRenderer, temporaryBake, recalculateBounds: false);
+                }
+                sampleMesh = bakedMesh != null ? bakedMesh : temporaryBake;
             }
 
             if (!found)
@@ -114,43 +174,65 @@ public sealed partial class ChainsawMeshCutProcessor
                 prepared.Triangles = triangles;
             }
 
+            int[] bakedConnectivity = null;
+            int[][] bakedComponents = null;
+            TriangleBvh bakedBvh = default;
+            bool hasBakedSource = preparedSourceAsset != null &&
+                (buildFixedConnectivity || buildSkinnedConnectivity || buildBvh) &&
+                TryReadBakedSource(sourceMesh, !fixedGeometry,
+                    preparedSourceAsset.GetData<byte>().AsReadOnlySpan(), vertices, triangles,
+                    out bakedConnectivity, out bakedComponents, out bakedBvh);
+
             if (buildFixedConnectivity)
             {
-                prepared.Connectivity = MeshConnectedComponentSplitter.BuildConnectedVertexIds(vertices, prepared.Bounds);
-                prepared.SurfaceComponents = MeshPlaneSplitter.BuildSourceSurfaceComponents(
+                prepared.Connectivity = bakedConnectivity ??
+                    MeshConnectedComponentSplitter.BuildConnectedVertexIds(vertices, prepared.Bounds);
+                prepared.SurfaceComponents = bakedComponents ?? MeshPlaneSplitter.BuildSourceSurfaceComponents(
                     sourceMesh, triangles.Count, triangles, prepared.Connectivity);
             }
             if (buildSkinnedConnectivity)
             {
-                prepared.SkinnedConnectivityAsset = skinnedConnectivityAsset;
+                prepared.SkinnedConnectivityAsset = preparedSourceAsset;
                 prepared.SkinnedConnectivity = null;
                 prepared.SkinnedSurfaceComponents = null;
                 prepared.SkinnedSeams = null;
-                int[] ids = sourceMesh.isReadable
+                int[] ids = bakedConnectivity ?? (sourceMesh.isReadable
                     ? BuildSkinnedConnectivity(sourceMesh, vertices, triangles)
-                    : ReadSkinnedConnectivity(sourceMesh, skinnedConnectivityAsset, triangles);
+                    : ReadSkinnedConnectivity(sourceMesh, preparedSourceAsset, triangles));
                 prepared.SkinnedConnectivityUnavailable = ids == null;
                 if (ids != null)
                 {
                     prepared.Triangles = triangles;
                     prepared.SkinnedConnectivity = ids;
-                    prepared.SkinnedSurfaceComponents = MeshPlaneSplitter.BuildSourceSurfaceComponents(
+                    prepared.SkinnedSurfaceComponents = bakedComponents ?? MeshPlaneSplitter.BuildSourceSurfaceComponents(
                         sourceMesh, triangles.Count, triangles, ids);
-                    var seams = new List<(int, int)>();
+                    int seamCount = 0;
                     for (int vertex = 0; vertex < ids.Length; vertex++)
-                        if (ids[vertex] != vertex) seams.Add((vertex, ids[vertex]));
-                    prepared.SkinnedSeams = seams.ToArray();
+                        if (ids[vertex] != vertex) seamCount++;
+                    var seams = new (int, int)[seamCount];
+                    for (int vertex = 0, seam = 0; vertex < ids.Length; vertex++)
+                        if (ids[vertex] != vertex) seams[seam++] = (vertex, ids[vertex]);
+                    prepared.SkinnedSeams = seams;
                 }
             }
 
             if (buildBvh)
             {
-                prepared.Bvh = BuildTriangleBvh(vertices, triangles);
+                prepared.Bvh = hasBakedSource ? bakedBvh : BuildTriangleBvh(vertices, triangles, fixedGeometry);
                 prepared.BvhUnavailable = prepared.Bvh.Nodes == null;
             }
 
-            if (fixedGeometry && prepared.Bvh.Nodes != null && prepared.ReferencedVertices == null)
+            // 同じMeshを両Renderer方式で使う場合、スキン用に作った木へ固定用の境界を追加する。
+            if (fixedGeometry && prepared.Bvh.Nodes != null && prepared.Bvh.Bounds == null &&
+                MatchesBvhTriangles(prepared.Bvh, triangles))
             {
+                prepared.Bvh.Bounds = new BvhBounds[prepared.Bvh.Nodes.Length];
+                UpdateBvhBounds(prepared.Bvh, vertices, prepared.Bvh.Bounds);
+            }
+
+            if (prepared.Bvh.Nodes != null && (prepared.ReferencedVertices == null || retainGeometry))
+            {
+                prepared.Triangles = triangles;
                 prepared.ReferencedVertices = new bool[vertices.Count];
                 foreach (List<int> sub in triangles)
                     foreach (int vertex in sub)
@@ -160,22 +242,19 @@ public sealed partial class ChainsawMeshCutProcessor
             if (buildBvh && !fixedGeometry && prepared.Bvh.Nodes != null)
             {
                 ArrayPool<BvhBounds>.Shared.Return(ArrayPool<BvhBounds>.Shared.Rent(prepared.Bvh.Nodes.Length));
-                ArrayPool<bool>.Shared.Return(ArrayPool<bool>.Shared.Rent(vertices.Count));
             }
 
-            if (!found && vertices != null)
-                WarmSourceValidationBuffers(vertices.Count, triangles);
+            if (!found)
+            {
+                ReserveNormalSourceScratch(sourceMesh, !fixedGeometry);
+                if (vertices != null)
+                    WarmSourceValidationBuffers(vertices.Count, triangles);
+            }
             preparedSources[sourceMesh] = prepared;
         }
         finally
         {
-            if (temporaryBake != null)
-            {
-                if (Application.isPlaying)
-                    UnityEngine.Object.Destroy(temporaryBake);
-                else
-                    UnityEngine.Object.DestroyImmediate(temporaryBake);
-            }
+            ReturnBakeMesh(temporaryBake);
         }
     }
 
@@ -301,7 +380,11 @@ public sealed partial class ChainsawMeshCutProcessor
     private static int[] ReadSkinnedConnectivity(Mesh mesh, TextAsset asset, List<List<int>> triangles)
     {
         if (asset == null || triangles == null) return null;
-        using var stream = new MemoryStream(asset.bytes, false);
+        var data = asset.GetData<byte>().AsReadOnlySpan();
+        if (data.Length < sizeof(int) || System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data) != SkinnedConnectivityFormat)
+            return null;
+        byte[] bytes = asset.bytes;
+        using var stream = new MemoryStream(bytes, false);
         using var reader = new BinaryReader(stream);
         try
         {
@@ -310,24 +393,14 @@ public sealed partial class ChainsawMeshCutProcessor
                 return null;
             string dependency = reader.ReadString();
 #if UNITY_EDITOR
-            if (UnityEditor.AssetDatabase.GetAssetDependencyHash(UnityEditor.AssetDatabase.GetAssetPath(mesh)).ToString() != dependency)
+            if (GetSourceDependency(mesh) != dependency)
                 return null;
 #endif
             if ((stream.Length - stream.Position) % (sizeof(int) * 2) != 0 ||
                 stream.Length - stream.Position > (long)mesh.vertexCount * sizeof(int) * 2)
                 return null;
-            var ids = new int[mesh.vertexCount];
-            for (int i = 0; i < ids.Length; i++) ids[i] = i;
-            int previous = -1;
-            while (stream.Position < stream.Length)
-            {
-                int vertex = reader.ReadInt32(), root = reader.ReadInt32();
-                if (vertex <= previous || vertex >= ids.Length || root < 0 || root >= vertex || ids[root] != root)
-                    return null;
-                ids[vertex] = root;
-                previous = vertex;
-            }
-            return ids;
+            var welds = new SourceReader(bytes.AsSpan((int)stream.Position));
+            return ReadWelds(ref welds, mesh.vertexCount, welds.Remaining / (2 * sizeof(int)));
         }
         catch (IOException)
         {
@@ -351,43 +424,11 @@ public sealed partial class ChainsawMeshCutProcessor
         return hash;
     }
 
-#if UNITY_EDITOR
-    internal static byte[] ExportSkinnedConnectivity(Mesh mesh)
-    {
-        var vertices = new List<Vector3>(mesh.vertexCount);
-        mesh.GetVertices(vertices);
-        if (vertices.Count != mesh.vertexCount ||
-            !TryGetSourceTriangleIndices(mesh, vertices.Count, out var triangles, out _, usePool: false))
-            return null;
-        var ids = BuildSkinnedConnectivity(mesh, vertices, triangles);
-        if (ids == null) return null;
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        writer.Write(SkinnedConnectivityFormat);
-        writer.Write(mesh.vertexCount);
-        writer.Write(GetTopologyFingerprint(triangles));
-        writer.Write(mesh.name);
-        writer.Write(UnityEditor.AssetDatabase.GetAssetDependencyHash(UnityEditor.AssetDatabase.GetAssetPath(mesh)).ToString());
-        for (int i = 0; i < ids.Length; i++)
-        {
-            if (ids[i] == i) continue;
-            writer.Write(i);
-            writer.Write(ids[i]);
-        }
-        return stream.ToArray();
-    }
-#endif
-
     private static void WarmSourceValidationBuffers(int vertexCount, List<List<int>> triangles)
     {
         ArrayPool<float>.Shared.Return(ArrayPool<float>.Shared.Rent(vertexCount));
         List<byte[]> classifications = AcquireTriangleClassificationBuffers(triangles);
         ReleaseTriangleClassificationBuffers(classifications);
-        if (vertexCount > (sourceVertexPlaneDistanceGenerationBuffer?.Length ?? 0))
-        {
-            int[] generations = ArrayPool<int>.Shared.Rent(vertexCount);
-            ArrayPool<int>.Shared.Return(generations);
-        }
     }
 
     private static bool TryGetPreparedSource(Mesh sourceMesh, out PreparedSourceData prepared)
@@ -441,5 +482,7 @@ public sealed partial class ChainsawMeshCutProcessor
         foreach (Mesh mesh in expiredPreparedSources)
             preparedSources.Remove(mesh);
         expiredPreparedSources.Clear();
+        if (preparedSources.Count == 0)
+            ResetSourceScratch();
     }
 }

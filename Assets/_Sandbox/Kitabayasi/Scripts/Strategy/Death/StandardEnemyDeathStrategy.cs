@@ -112,7 +112,24 @@ public sealed class StandardEnemyDeathStrategy :
 
     private Collider[][] additionalDeathPieceColliders;
 
+    private EnemyDeathImpactHold impactHold;
     private bool isDeathActive;
+
+    internal bool IsWaitingForImpact => impactHold != null && impactHold.IsHolding;
+
+    internal void CaptureImpactPose()
+    {
+        if (!isDeathActive && enemyHealth != null && !IsSplitInProgressOrComplete)
+            impactHold = EnemyDeathImpactHold.TryCapture(enemyHealth);
+    }
+
+    internal void CancelImpactHold()
+    {
+        if (impactHold != null && impactHold.IsHolding)
+            impactHold.Cancel();
+        impactHold = null;
+        enemyMeshCutter?.CancelPreparedCut();
+    }
 
     private bool ShouldRunMeshCutDiagnostics
     {
@@ -263,15 +280,19 @@ public sealed class StandardEnemyDeathStrategy :
 
     public void BeginDeath()
     {
+        if (isDeathActive)
+            return;
         isDeathActive = true;
 
         DisableEnemyColliders();
+        if (IsWaitingForImpact)
+            impactHold.FreezePose();
         TryBeginDeathMeshEffect();
     }
 
     public bool UpdateDeath()
     {
-        if (!isDeathActive)
+        if (!isDeathActive || IsWaitingForImpact)
         {
             return false;
         }
@@ -288,6 +309,7 @@ public sealed class StandardEnemyDeathStrategy :
     public void EndDeath()
     {
         isDeathActive = false;
+        CancelImpactHold();
         enemyCutPieceShrink?.StopShrink();
     }
 
@@ -594,7 +616,10 @@ public sealed class StandardEnemyDeathStrategy :
         if (!weakAttackDiggingLethalHit &&
             lethalHit.AttackData is AttackData attackData && IsDiggingAttackData(attackData))
         {
-            TryBeginDiggingDeathMesh();
+            if (IsWaitingForImpact)
+                impactHold.ContinueWith(TryBeginDiggingDeathMesh);
+            else
+                TryBeginDiggingDeathMesh();
             return;
         }
 
@@ -613,6 +638,9 @@ public sealed class StandardEnemyDeathStrategy :
     /// </summary>
     private void TryBeginDiggingDeathMesh()
     {
+        if (!isDeathActive || enemyHealth == null || IsSplitInProgressOrComplete)
+            return;
+
         {
         if (enemyDiggingMeshDeathEffect == null)
         {
@@ -680,12 +708,77 @@ public sealed class StandardEnemyDeathStrategy :
         AttackData overrideAttackData,
         bool forceSinglePiecePerSide)
     {
-        bool cutSucceeded = false;
+        float? rotationRatio = enemyAttackHitReceiver != null &&
+            ReferenceEquals(enemyAttackHitReceiver.LastPlayerAttackHitData, lethalHit)
+            ? enemyAttackHitReceiver.LastChainsawRotationRatio
+            : null;
+        if (!rotationRatio.HasValue && lethalHit.HasChainsawRotationRatio &&
+            !float.IsNaN(lethalHit.ChainsawRotationRatio))
+        {
+            rotationRatio = lethalHit.ChainsawRotationRatio;
+        }
+        var burstAtHit = (
+            velocity: enemyAttackHitReceiver != null ? enemyAttackHitReceiver.LastResolvedKnockbackVelocity : Vector2.zero,
+            directionSign: enemyAttackHitReceiver != null ? enemyAttackHitReceiver.LastHitSourceDirectionSign : 1f,
+            rotationRatio);
+
+        using var trajectoryLease = EnemyCutListPool<ChainsawBladeTrajectorySample>.Get(out var worldTrajectory);
+        bool canCut = false;
         Vector3 healthBarWorldPosition = Vector3.zero;
         try
         {
-            cutSucceeded = TryCreateNormalDeathPieces(
-                lethalHit, overrideAttackData, forceSinglePiecePerSide, out healthBarWorldPosition);
+            canCut = TryPrepareNormalDeathCut(
+                lethalHit, overrideAttackData, worldTrajectory, out healthBarWorldPosition);
+        }
+        catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+        {
+            Debug.LogException(exception, enemyHealth);
+        }
+
+        if (IsWaitingForImpact)
+        {
+            bool precompute = canCut && !useExistingModelsForNormalDeath;
+            if (precompute)
+            {
+                try { canCut = enemyMeshCutter.TryPrepareCutSamples(worldTrajectory, forceSinglePiecePerSide); }
+                catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+                {
+                    canCut = false;
+                    Debug.LogException(exception, enemyHealth);
+                }
+            }
+            impactHold.ContinueWith(() => StartNormalDeathCut(
+                forceSinglePiecePerSide, canCut, null, healthBarWorldPosition, burstAtHit, precompute),
+                precompute && canCut ? enemyMeshCutter.AdvancePreparedCut : null);
+            return;
+        }
+
+        StartNormalDeathCut(forceSinglePiecePerSide, canCut, worldTrajectory, healthBarWorldPosition, burstAtHit);
+    }
+
+    private void StartNormalDeathCut(
+        bool forceSinglePiecePerSide,
+        bool canCut,
+        IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory,
+        Vector3 healthBarWorldPosition,
+        (Vector2 velocity, float directionSign, float? rotationRatio) burstAtHit,
+        bool usePreparedCut = false)
+    {
+        if (!isDeathActive || enemyHealth == null || IsSplitInProgressOrComplete)
+            return;
+
+        bool cutSucceeded = false;
+        try
+        {
+            if (canCut && enemyMeshCutter != null)
+            {
+                if (useExistingModelsForNormalDeath)
+                    cutSucceeded = enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels);
+                else if (usePreparedCut)
+                    cutSucceeded = enemyMeshCutter.TryApplyPreparedCut();
+                else
+                    cutSucceeded = enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
+            }
         }
         catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
         {
@@ -702,13 +795,13 @@ public sealed class StandardEnemyDeathStrategy :
 
         // 表示確定後のHPバーや飛散の失敗では、別方式のPieceを生成しない。
         EnemyHealthBarCanvas.PlaySplit(enemyHealthBarTarget, healthBarWorldPosition);
-        TryBeginCutPieceEffects(lethalHit, forceSinglePiecePerSide, !useExistingModelsForNormalDeath);
+        TryBeginCutPieceEffects(burstAtHit, forceSinglePiecePerSide, !useExistingModelsForNormalDeath);
     }
 
-    private bool TryCreateNormalDeathPieces(
+    private bool TryPrepareNormalDeathCut(
         PlayerAttackHitData lethalHit,
         AttackData overrideAttackData,
-        bool forceSinglePiecePerSide,
+        List<ChainsawBladeTrajectorySample> worldTrajectory,
         out Vector3 healthBarWorldPosition)
     {
         healthBarWorldPosition = Vector3.zero;
@@ -756,7 +849,7 @@ public sealed class StandardEnemyDeathStrategy :
         // 軌跡の復元・Plane計算・Mesh切断を必要としない。
         if (useExistingModelsForNormalDeath)
         {
-            return enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels);
+            return true;
         }
 
         if (!trajectoryProfile.HasValidTrajectory)
@@ -809,7 +902,6 @@ public sealed class StandardEnemyDeathStrategy :
             return false;
         }
 
-        using var trajectoryLease = EnemyCutListPool<ChainsawBladeTrajectorySample>.Get(out var worldTrajectory);
         PopulateWorldTrajectory(trajectoryProfile, trajectoryReferenceTransform, worldTrajectory);
 
         if (ShouldRunTrajectoryCoordinateValidation)
@@ -823,7 +915,7 @@ public sealed class StandardEnemyDeathStrategy :
             DrawTrajectoryCoordinateValidation(playerTransform, trajectoryProfile, worldTrajectory);
         }
 
-        return enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
+        return true;
     }
 
     private ChainsawAttackTrajectoryProfile FindTrajectoryProfile(
@@ -1541,7 +1633,7 @@ public sealed class StandardEnemyDeathStrategy :
     }
 
     private void TryBeginCutPieceEffects(
-        PlayerAttackHitData lethalHit,
+        (Vector2 velocity, float directionSign, float? rotationRatio) burstAtHit,
         bool isWeakAttackDigging,
         bool includeAdditionalDeathPieces = true)
     {
@@ -1588,16 +1680,7 @@ public sealed class StandardEnemyDeathStrategy :
         }
         else
         {
-            float? capturedRatio = ReferenceEquals(enemyAttackHitReceiver.LastPlayerAttackHitData, lethalHit)
-                ? enemyAttackHitReceiver.LastChainsawRotationRatio
-                : null;
-            if (!capturedRatio.HasValue && lethalHit.HasChainsawRotationRatio &&
-                !float.IsNaN(lethalHit.ChainsawRotationRatio))
-            {
-                capturedRatio = lethalHit.ChainsawRotationRatio;
-            }
-
-            if (!capturedRatio.HasValue)
+            if (!burstAtHit.rotationRatio.HasValue)
             {
                 Debug.LogWarning(
                     $"{nameof(StandardEnemyDeathStrategy)}: " +
@@ -1605,14 +1688,11 @@ public sealed class StandardEnemyDeathStrategy :
                     "切断片は最低回転速度で回転させます。");
             }
 
-            float chainsawRotationRatio = capturedRatio.GetValueOrDefault();
             enemyCutPieceBurst.BeginBurst(
                     cutPieceTransforms,
-                    enemyAttackHitReceiver
-                        .LastResolvedKnockbackVelocity,
-                    enemyAttackHitReceiver
-                        .LastHitSourceDirectionSign,
-                    chainsawRotationRatio,
+                    burstAtHit.velocity,
+                    burstAtHit.directionSign,
+                    burstAtHit.rotationRatio.GetValueOrDefault(),
                     meshPieceCount,
                     useLegacyBurst: isWeakAttackDigging);
 

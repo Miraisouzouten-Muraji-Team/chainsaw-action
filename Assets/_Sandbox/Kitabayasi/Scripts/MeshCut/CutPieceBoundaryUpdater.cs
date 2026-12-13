@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 using VertexData = MeshPlaneSplitter.VertexData;
 using PieceMeshBuilder = MeshPlaneSplitter.PieceMeshBuilder;
 using CutSegment = MeshPlaneSplitter.CutSegment;
@@ -10,6 +11,7 @@ using CutSegment = MeshPlaneSplitter.CutSegment;
 internal sealed class CutPieceBoundaryUpdater
 {
     private const int MAX_TOUCHING_FANS_TO_SEPARATE = 8;
+    private static readonly Stack<BoundaryEdge> BoundaryEdgePool = new();
 
     internal readonly struct SurfaceEdge
     {
@@ -37,10 +39,11 @@ internal sealed class CutPieceBoundaryUpdater
         return ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
     }
 
-    private static Dictionary<long, Occurrence> Collect(PieceMeshBuilder builder,
-        ICollection<long> keys, int surfaceSubMeshCount, bool[] planeVertices = null, int firstSubMesh = 0)
+    private static void Collect(PieceMeshBuilder builder,
+        ICollection<long> keys, int surfaceSubMeshCount, Dictionary<long, Occurrence> result,
+        bool[] planeVertices = null, int firstSubMesh = 0)
     {
-        var result = new Dictionary<long, Occurrence>(keys.Count);
+        result.EnsureCapacity(keys.Count);
         var ids = builder.ConnectivityVertexIds;
         for (int sub = firstSubMesh; sub < surfaceSubMeshCount; sub++)
         {
@@ -57,16 +60,26 @@ internal sealed class CutPieceBoundaryUpdater
                 result[key] = occurrence;
             }
         }
-        return result;
+    }
+
+    internal static void ReturnBoundaryEdges(List<BoundaryEdge> edges)
+    {
+        foreach (var edge in edges)
+        {
+            edge.Splits?.Clear();
+            if (BoundaryEdgePool.Count < 12000) BoundaryEdgePool.Push(edge);
+        }
+        edges.Clear();
     }
 
     internal static bool TryCollect(IReadOnlyList<CutSegment> segments, int[][] sourceComponents, int sourceVertexCount,
         PieceMeshBuilder positive, PieceMeshBuilder negative, int surfaceSubMeshCount,
-        Plane plane, float epsilon, int firstCutId, out List<BoundaryEdge> edges, out string reason)
+        Plane plane, float epsilon, int firstCutId, List<BoundaryEdge> edges, out string reason)
     {
-        edges = new List<BoundaryEdge>(segments.Count);
+        if (edges.Capacity < segments.Count) edges.Capacity = segments.Count;
         reason = null;
-        var sourceByKey = new Dictionary<long, int>(segments.Count);
+        using var sourceLease = DictionaryPool<long, int>.Get(out var sourceByKey);
+        sourceByKey.EnsureCapacity(segments.Count);
         foreach (var s in segments)
         {
             if (s.FirstConnectivityVertexId < 0 || s.SecondConnectivityVertexId < 0 ||
@@ -84,14 +97,15 @@ internal sealed class CutPieceBoundaryUpdater
             sourceByKey[key] = component;
         }
         var keys = sourceByKey.Keys;
-        Dictionary<long, Occurrence> p, n;
+        using var positiveLease = DictionaryPool<long, Occurrence>.Get(out var p);
+        using var negativeLease = DictionaryPool<long, Occurrence>.Get(out var n);
         var planeVertices = ArrayPool<bool>.Shared.Rent(Math.Max(positive.Vertices.Count, negative.Vertices.Count));
         try
         {
             FindPlaneVertices(positive, plane, epsilon, firstCutId, planeVertices);
-            p = Collect(positive, keys, surfaceSubMeshCount, planeVertices);
+            Collect(positive, keys, surfaceSubMeshCount, p, planeVertices);
             FindPlaneVertices(negative, plane, epsilon, firstCutId, planeVertices);
-            n = Collect(negative, keys, surfaceSubMeshCount, planeVertices);
+            Collect(negative, keys, surfaceSubMeshCount, n, planeVertices);
         }
         finally
         {
@@ -112,8 +126,15 @@ internal sealed class CutPieceBoundaryUpdater
             if (negative.ConnectivityVertexIds[ne.Edge.A] != b || negative.ConnectivityVertexIds[ne.Edge.B] != a ||
                 !negative.Vertices[ne.Edge.A].Equals(pb) || !negative.Vertices[ne.Edge.B].Equals(pa))
             { reason = "正負Surface辺の位置または面方向が一致しません。"; return false; }
-            edges.Add(new BoundaryEdge { Component = entry.Value,
-                FirstId = a, SecondId = b, First = pa, Second = pb, Positive = pe.Edge, Negative = ne.Edge });
+            var edge = BoundaryEdgePool.Count > 0 ? BoundaryEdgePool.Pop() : new BoundaryEdge();
+            edge.Component = entry.Value;
+            edge.FirstId = a;
+            edge.SecondId = b;
+            edge.First = pa;
+            edge.Second = pb;
+            edge.Positive = pe.Edge;
+            edge.Negative = ne.Edge;
+            edges.Add(edge);
         }
         return edges.Count > 0;
     }
@@ -349,8 +370,10 @@ internal sealed class CutPieceBoundaryUpdater
         var keys = new HashSet<long>();
         foreach (var edge in edges)
             if (edge.Splits.Count > 2) keys.Add(EdgeKey(edge.FirstId, edge.SecondId));
-        var first = Collect(positive, keys, surfaceSubMeshCount);
-        var second = Collect(negative, keys, surfaceSubMeshCount);
+        using var firstLease = DictionaryPool<long, Occurrence>.Get(out var first);
+        using var secondLease = DictionaryPool<long, Occurrence>.Get(out var second);
+        Collect(positive, keys, surfaceSubMeshCount, first);
+        Collect(negative, keys, surfaceSubMeshCount, second);
         foreach (var edge in edges)
         {
             if (edge.Splits.Count <= 2) continue;
@@ -394,10 +417,14 @@ internal sealed class CutPieceBoundaryUpdater
         if (keys.Count == 0) return false;
 
         // 全Surfaceを1回ずつ走査する。Surfaceグループ数に比例した全Mesh走査を避ける。
-        var pSurface = Collect(positive, keys, capSubMesh);
-        var nSurface = Collect(negative, keys, capSubMesh);
-        var pCap = Collect(positive, keys, capSubMesh + 1, null, capSubMesh);
-        var nCap = Collect(negative, keys, capSubMesh + 1, null, capSubMesh);
+        using var pSurfaceLease = DictionaryPool<long, Occurrence>.Get(out var pSurface);
+        using var nSurfaceLease = DictionaryPool<long, Occurrence>.Get(out var nSurface);
+        using var pCapLease = DictionaryPool<long, Occurrence>.Get(out var pCap);
+        using var nCapLease = DictionaryPool<long, Occurrence>.Get(out var nCap);
+        Collect(positive, keys, capSubMesh, pSurface);
+        Collect(negative, keys, capSubMesh, nSurface);
+        Collect(positive, keys, capSubMesh + 1, pCap, null, capSubMesh);
+        Collect(negative, keys, capSubMesh + 1, nCap, null, capSubMesh);
         foreach (var graph in graphs)
         foreach (var edge in graph.Edges)
         {
@@ -427,7 +454,8 @@ internal sealed class CutPieceBoundaryUpdater
         var keys = new HashSet<long>();
         foreach (var edge in graph.Edges)
             keys.Add(EdgeKey(edge.IdA, edge.IdB));
-        var observed = Collect(builder, keys, surfaceSubMeshCount);
+        using var observedLease = DictionaryPool<long, Occurrence>.Get(out var observed);
+        Collect(builder, keys, surfaceSubMeshCount, observed);
         foreach (var edge in graph.Edges)
         {
             var a = graph.Nodes[reverse ? edge.B : edge.A];

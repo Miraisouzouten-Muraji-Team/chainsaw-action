@@ -474,6 +474,8 @@ public sealed class EnemyCutPieceBurst : MonoBehaviour
         }
     }
 
+    internal void StopBurst() => ResetBurstVelocityDecayState();
+
     private void ResetBurstVelocityDecayState()
     {
         decayingPieceRigidbodies.Clear();

@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Pool;
 using BoundaryEdge = CutPieceBoundaryUpdater.BoundaryEdge;
 
 /// <summary>元部品単位の切断線分を2D制約グラフへ変換し、方向付き境界を保持する。</summary>
@@ -29,12 +30,14 @@ internal sealed class CutBoundaryPlanarGraph
 
     internal readonly List<Node> Nodes = new List<Node>();
     internal readonly List<Edge> Edges = new List<Edge>();
-    internal readonly List<BoundaryEdge> SourceEdges;
+    internal List<BoundaryEdge> SourceEdges { get; private set; }
     private readonly Dictionary<int, int> nodeById = new Dictionary<int, int>();
     private readonly Dictionary<double2, int> nodeByPoint = new Dictionary<double2, int>();
-    private Dictionary<long, Edge> constraints;
-    private readonly Vector3 origin, axisU, axisV;
-    private readonly float positionTolerance;
+    private readonly Dictionary<long, Edge> constraints = new();
+    private bool constraintsReady;
+    private Vector3 origin, axisU, axisV;
+    private float positionTolerance;
+    private static readonly Stack<CutBoundaryPlanarGraph> Pool = new();
     internal int IntersectionCount { get; private set; }
 
     private struct SweepEdge : IComparable<SweepEdge>
@@ -44,11 +47,31 @@ internal sealed class CutBoundaryPlanarGraph
         public int CompareTo(SweepEdge other) => MinX.CompareTo(other.MinX);
     }
 
-    private CutBoundaryPlanarGraph(List<BoundaryEdge> source, Vector3 u, Vector3 v, float epsilon)
+    private static CutBoundaryPlanarGraph Rent(List<BoundaryEdge> source, Vector3 u, Vector3 v, float epsilon,
+        List<CutBoundaryPlanarGraph> ownedGraphs)
     {
-        SourceEdges = source;
-        origin = source[0].First;
-        axisU = u; axisV = v; positionTolerance = epsilon;
+        var graph = ownedGraphs != null && Pool.Count > 0 ? Pool.Pop() : new CutBoundaryPlanarGraph();
+        ownedGraphs?.Add(graph);
+        graph.SourceEdges = source;
+        graph.origin = source[0].First;
+        graph.axisU = u;
+        graph.axisV = v;
+        graph.positionTolerance = epsilon;
+        return graph;
+    }
+
+    internal void ReturnToPool()
+    {
+        SourceEdges = null;
+        Nodes.Clear();
+        Edges.Clear();
+        nodeById.Clear();
+        nodeByPoint.Clear();
+        constraints.Clear();
+        constraintsReady = false;
+        IntersectionCount = 0;
+        if (Pool.Count < 24)
+            Pool.Push(this);
     }
 
     private double2 Project(Vector3 p)
@@ -84,12 +107,13 @@ internal sealed class CutBoundaryPlanarGraph
     }
 
     internal static bool TryBuild(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,
-        float epsilon, ref int nextId, out CutBoundaryPlanarGraph graph, out string reason)
+        float epsilon, ref int nextId, out CutBoundaryPlanarGraph graph, out string reason,
+        List<CutBoundaryPlanarGraph> ownedGraphs)
     {
         graph = null; reason = null;
         if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
         { reason = $"制約辺数が安全範囲外です。Count={source.Count}, Allowed=[3, {MAX_SOURCE_EDGES}]"; return false; }
-        var g = new CutBoundaryPlanarGraph(source, axisU, axisV, epsilon);
+        var g = Rent(source, axisU, axisV, epsilon, ownedGraphs);
         foreach (var edge in source)
         {
             if (!g.TryAddEndpoint(edge.FirstId, edge.First, out int a) ||
@@ -102,7 +126,8 @@ internal sealed class CutBoundaryPlanarGraph
         // 開いた方向付き境界はCDTや交差探索を実行する前に棄却する。
         if (!g.TryValidateEndpointBalance(out reason)) return false;
         if (!g.TryResolveIntersections(true, ref nextId, out reason)) return false;
-        g.constraints = new Dictionary<long, Edge>(source.Count);
+        g.constraintsReady = true;
+        g.constraints.EnsureCapacity(source.Count);
         var incoming = new int[g.Nodes.Count]; var outgoing = new int[g.Nodes.Count];
         foreach (var edge in source)
         {
@@ -153,13 +178,13 @@ internal sealed class CutBoundaryPlanarGraph
     }
 
     internal static bool TryBuildSimple(List<BoundaryEdge> source, Vector3 axisU, Vector3 axisV,
-        float epsilon, out CutBoundaryPlanarGraph graph, out string reason)
+        float epsilon, out CutBoundaryPlanarGraph graph, out string reason, List<CutBoundaryPlanarGraph> ownedGraphs)
     {
         graph = null;
         reason = null;
         if (source.Count < 3 || source.Count > MAX_SOURCE_EDGES)
         { reason = "EdgeCount"; return false; }
-        graph = new CutBoundaryPlanarGraph(source, axisU, axisV, epsilon);
+        graph = Rent(source, axisU, axisV, epsilon, ownedGraphs);
         var degrees = ArrayPool<byte>.Shared.Rent(source.Count * 2);
         try
         {
@@ -293,11 +318,12 @@ internal sealed class CutBoundaryPlanarGraph
 
     internal IReadOnlyDictionary<long, Edge> GetConstraints()
     {
-        if (constraints == null)
+        if (!constraintsReady)
         {
-            var byKey = new Dictionary<long, Edge>(Edges.Count);
-            foreach (var edge in Edges) byKey.Add(CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B), edge);
-            constraints = byKey;
+            constraints.Clear();
+            constraints.EnsureCapacity(Edges.Count);
+            foreach (var edge in Edges) constraints.Add(CutPieceBoundaryUpdater.EdgeKey(edge.A, edge.B), edge);
+            constraintsReady = true;
         }
         return constraints;
     }
@@ -309,77 +335,92 @@ internal sealed class CutBoundaryPlanarGraph
         reason = null;
         var constraints = GetConstraints();
         int count = triangles.Count / 3;
-        var incident = new Dictionary<long, (int Face, int Slot, int Direction)>(triangles.Count);
-        var neighbor = new int[triangles.Count];
-        var delta = new int[triangles.Count];
-        for (int i = 0; i < neighbor.Length; i++) neighbor[i] = -1;
-        int usedConstraints = 0;
-        for (int f = 0; f < count; f++)
-        for (int slot = 0; slot < 3; slot++)
+        using var incidentLease = DictionaryPool<long, (int Face, int Slot, int Direction)>.Get(out var incident);
+        incident.EnsureCapacity(triangles.Count);
+        int edgeSlotCount = triangles.Count;
+        var faceInfo = ArrayPool<int>.Shared.Rent(count * 2);
+        var edgeInfo = ArrayPool<int>.Shared.Rent(edgeSlotCount * 2);
+        try
         {
-            int at = f * 3 + slot;
-            int a = triangles[at], b = triangles[f * 3 + (slot + 1) % 3];
-            long key = CutPieceBoundaryUpdater.EdgeKey(a, b);
-            int direction = a < b ? 1 : -1;
-            bool constrained = constraints.TryGetValue(key, out Edge constraint);
-            if (constrained)
-                delta[at] = direction * (constraint.A < constraint.B ? 1 : -1);
-            if (incident.TryGetValue(key, out var old))
-            {
-                if (neighbor[old.Face * 3 + old.Slot] >= 0 || old.Direction == direction)
-                { reason = "CDT Faceの辺接続が不正です。"; return false; }
-                neighbor[at] = old.Face; neighbor[old.Face * 3 + old.Slot] = f;
-            }
-            else
-            {
-                incident.Add(key, (f, slot, direction));
-                if (constrained) usedConstraints++;
-            }
-        }
-        if (usedConstraints != constraints.Count) { reason = "CDTが制約辺を保持していません。"; return false; }
-        var winding = new int[count]; for (int i = 0; i < count; i++) winding[i] = int.MinValue;
-        var queue = new Queue<int>();
-        for (int at = 0; at < neighbor.Length; at++)
-        {
-            if (neighbor[at] >= 0) continue;
-            int f = at / 3;
-            if (winding[f] == int.MinValue) { winding[f] = delta[at]; queue.Enqueue(f); }
-            else if (winding[f] != delta[at]) { reason = "外部FaceのWindingが矛盾しています。"; return false; }
-        }
-        while (queue.Count > 0)
-        {
-            int f = queue.Dequeue();
+            var neighbor = edgeInfo.AsSpan(0, edgeSlotCount);
+            var delta = edgeInfo.AsSpan(edgeSlotCount, edgeSlotCount);
+            neighbor.Fill(-1);
+            delta.Clear();
+            int usedConstraints = 0;
+            for (int f = 0; f < count; f++)
             for (int slot = 0; slot < 3; slot++)
             {
-                int at = f * 3 + slot, n = neighbor[at]; if (n < 0) continue;
-                int expected = winding[f] - delta[at];
-                if (winding[n] == int.MinValue) { winding[n] = expected; queue.Enqueue(n); }
-                else if (winding[n] != expected) { reason = "Face間のWindingが矛盾しています。"; return false; }
+                int at = f * 3 + slot;
+                int a = triangles[at], b = triangles[f * 3 + (slot + 1) % 3];
+                long key = CutPieceBoundaryUpdater.EdgeKey(a, b);
+                int direction = a < b ? 1 : -1;
+                bool constrained = constraints.TryGetValue(key, out Edge constraint);
+                if (constrained)
+                    delta[at] = direction * (constraint.A < constraint.B ? 1 : -1);
+                if (incident.TryGetValue(key, out var old))
+                {
+                    if (neighbor[old.Face * 3 + old.Slot] >= 0 || old.Direction == direction)
+                    { reason = "CDT Faceの辺接続が不正です。"; return false; }
+                    neighbor[at] = old.Face; neighbor[old.Face * 3 + old.Slot] = f;
+                }
+                else
+                {
+                    incident.Add(key, (f, slot, direction));
+                    if (constrained) usedConstraints++;
+                }
             }
+            if (usedConstraints != constraints.Count) { reason = "CDTが制約辺を保持していません。"; return false; }
+            var winding = faceInfo.AsSpan(0, count);
+            winding.Fill(int.MinValue);
+            var queue = faceInfo.AsSpan(count, count);
+            int read = 0, write = 0;
+            for (int at = 0; at < neighbor.Length; at++)
+            {
+                if (neighbor[at] >= 0) continue;
+                int f = at / 3;
+                if (winding[f] == int.MinValue) { winding[f] = delta[at]; queue[write++] = f; }
+                else if (winding[f] != delta[at]) { reason = "外部FaceのWindingが矛盾しています。"; return false; }
+            }
+            while (read < write)
+            {
+                int f = queue[read++];
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    int at = f * 3 + slot, n = neighbor[at]; if (n < 0) continue;
+                    int expected = winding[f] - delta[at];
+                    if (winding[n] == int.MinValue) { winding[n] = expected; queue[write++] = n; }
+                    else if (winding[n] != expected) { reason = "Face間のWindingが矛盾しています。"; return false; }
+                }
+            }
+            int minWinding = 0, maxWinding = 0, negativeFaces = 0, overlappingFaces = 0;
+            for (int f = 0; f < count; f++)
+            {
+                if (winding[f] == int.MinValue) { reason = "外部と接続しないCDT Faceです。"; return false; }
+                minWinding = Math.Min(minWinding, winding[f]);
+                maxWinding = Math.Max(maxWinding, winding[f]);
+                if (winding[f] < 0) negativeFaces++;
+                if (winding[f] > 1) overlappingFaces++;
+            }
+            // 別Surfaceの重なりは呼び出し側で成分分離済み。同一Surface内に残った
+            // 反転・重複はCapだけで消すと境界が欠落するため、引き続き失敗として返す。
+            if (negativeFaces > 0 || overlappingFaces > 0)
+            {
+                if (negativeFaces == 0 && maxWinding == 2 && overlappingFaces > 0)
+                    repairWinding = winding.ToArray();
+                reason = $"元Surfaceの向きまたは重複領域を安全に閉じられません。" +
+                    $" WindingMin={minWinding}, WindingMax={maxWinding}, NegativeFaces={negativeFaces}, OverlappingFaces={overlappingFaces}";
+                return false;
+            }
+            for (int f = 0; f < count; f++)
+                if (winding[f] == 1) { selected.Add(triangles[f * 3]); selected.Add(triangles[f * 3 + 1]); selected.Add(triangles[f * 3 + 2]); }
+            if (selected.Count == 0) { reason = "有効な断面領域がありません。"; return false; }
+            return true;
         }
-        int minWinding = 0, maxWinding = 0, negativeFaces = 0, overlappingFaces = 0;
-        for (int f = 0; f < count; f++)
+        finally
         {
-            if (winding[f] == int.MinValue) { reason = "外部と接続しないCDT Faceです。"; return false; }
-            minWinding = Math.Min(minWinding, winding[f]);
-            maxWinding = Math.Max(maxWinding, winding[f]);
-            if (winding[f] < 0) negativeFaces++;
-            if (winding[f] > 1) overlappingFaces++;
+            ArrayPool<int>.Shared.Return(edgeInfo);
+            ArrayPool<int>.Shared.Return(faceInfo);
         }
-        // 別Surfaceの重なりは呼び出し側で成分分離済み。同一Surface内に残った
-        // 反転・重複はCapだけで消すと境界が欠落するため、引き続き失敗として返す。
-        if (negativeFaces > 0 || overlappingFaces > 0)
-        {
-            if (negativeFaces == 0 && maxWinding == 2 && overlappingFaces > 0)
-                repairWinding = winding;
-            reason = $"元Surfaceの向きまたは重複領域を安全に閉じられません。" +
-                $" WindingMin={minWinding}, WindingMax={maxWinding}, NegativeFaces={negativeFaces}, OverlappingFaces={overlappingFaces}";
-            return false;
-        }
-        for (int f = 0; f < count; f++)
-            if (winding[f] == 1) { selected.Add(triangles[f * 3]); selected.Add(triangles[f * 3 + 1]); selected.Add(triangles[f * 3 + 2]); }
-        if (selected.Count == 0) { reason = "有効な断面領域がありません。"; return false; }
-        return true;
     }
 
     internal bool TryFindOverlappingFold(IReadOnlyList<int> triangles, int[] winding,
@@ -600,7 +641,7 @@ internal sealed class CutBoundaryPlanarGraph
     internal void RemoveOverlappingFold(int repairedId, int crossing, HashSet<int> interiorNodes)
     {
         // 折り返しの頂点はCDT内に残るが、修復後のSurface制約には含めない。
-        constraints = null;
+        constraintsReady = false;
         Edges.RemoveAll(edge => interiorNodes.Contains(edge.A) || interiorNodes.Contains(edge.B));
         for (int i = 0; i < Edges.Count; i++)
         {

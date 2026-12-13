@@ -8,6 +8,8 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using Unity.Jobs;
+using Unity.Profiling;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
@@ -19,47 +21,98 @@ internal static class MeshCutValidation
     private static readonly MethodInfo Split = typeof(MeshPlaneSplitter).GetMethod(
         "TrySplitConnectedPieces", BindingFlags.Instance | BindingFlags.NonPublic);
 
-    private static readonly MethodInfo ExportConnectivity = typeof(ChainsawMeshCutProcessor).GetMethod(
-        "ExportSkinnedConnectivity", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo ExportPreparedSource = typeof(ChainsawMeshCutProcessor).GetMethod(
+        "ExportPreparedSource", BindingFlags.Static | BindingFlags.NonPublic);
     private static readonly MethodInfo PrepareSource = typeof(ChainsawMeshCutProcessor).GetMethod(
         "PrepareSourceMesh", BindingFlags.Static | BindingFlags.NonPublic);
     private const string ChargeConnectivityPath =
         "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/ChargeEnemy/ChargeEnemyConnectivity.bytes";
 
-    [MenuItem("Tools/Enemy/Mesh Cut Validation/Generate Selected Skinned Mesh Connectivity")]
-    private static void GenerateSelectedConnectivity()
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Bake Selected Enemy Prepared Source")]
+    private static void BakeSelectedPreparedSource()
     {
-        Mesh mesh = Selection.activeObject as Mesh;
-        if (mesh == null && Selection.activeGameObject != null)
-            mesh = Selection.activeGameObject.GetComponentInChildren<SkinnedMeshRenderer>(true)?.sharedMesh;
-        if (mesh == null) throw new InvalidOperationException("MeshまたはSkinnedMeshRendererを選択してください。");
-        string path = EditorUtility.SaveFilePanelInProject("Save source connectivity", mesh.name + "Connectivity",
-            "bytes", "Assign the saved TextAsset and the original Mesh to EnemyMeshCutter.");
-        if (!string.IsNullOrEmpty(path)) Export(mesh, path);
+        string path = AssetDatabase.GetAssetPath(Selection.activeObject);
+        if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("ProjectでEnemy Prefabを選択してください。");
+        BakePrefabPreparedSource(path);
     }
 
-    [MenuItem("Tools/Enemy/Mesh Cut Validation/Regenerate ChargeEnemy Connectivity")]
-    private static void GenerateChargeConnectivity()
+    [MenuItem("Tools/Enemy/Mesh Cut Validation/Bake Prepared Sources for Enemy Prefabs")]
+    private static void BakeAllPreparedSources()
     {
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ChargeEnemyPath);
-        using var cutter = new SerializedObject(prefab.GetComponent<EnemyMeshCutter>());
+        foreach (string name in new[] { "ChargeEnemy", "SandBag", "OldDroneEnemy", "NewDroneEnemy" })
+            BakePrefabPreparedSource($"Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/{name}.prefab");
+    }
+
+    private static void BakePrefabPreparedSource(string prefabPath)
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("Play Modeを終了してから事前計算してください。");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+        var component = prefab != null ? prefab.GetComponent<EnemyMeshCutter>() : null;
+        if (component == null)
+            throw new InvalidOperationException($"EnemyMeshCutterが見つかりません。{prefabPath}");
+
+        using var cutter = new SerializedObject(component);
         var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
-        Export(renderer.sharedMesh, ChargeConnectivityPath);
-    }
+        var filter = (MeshFilter)cutter.FindProperty("targetMeshFilter").objectReferenceValue;
+        Mesh mesh = renderer != null ? renderer.sharedMesh : filter != null ? filter.sharedMesh : null;
+        if (mesh == null || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId))
+            throw new InvalidOperationException($"切断元のMeshアセットが見つかりません。{prefabPath}");
 
-    private static void Export(Mesh mesh, string path)
-    {
-        var bytes = (byte[])ExportConnectivity.Invoke(null, new object[] { mesh });
-        if (bytes == null) throw new InvalidOperationException($"接続情報を取得できません。Mesh={mesh.name}");
-        File.WriteAllBytes(path, bytes);
-        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId);
-        Debug.Log($"[MeshCutValidation] Exported {mesh.name}: Readable={mesh.isReadable}, Vertices={mesh.vertexCount}, BlendShapes={mesh.blendShapeCount}, Bytes={bytes.Length}, GUID={guid}, FileID={fileId}");
+        var bytes = (byte[])ExportPreparedSource.Invoke(null, new object[] { mesh, renderer != null });
+        if (bytes == null)
+            throw new InvalidOperationException($"事前計算データを生成できません。Mesh={mesh.name}");
+
+        const string enemyFolder = "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy";
+        const string outputFolder = enemyFolder + "/PreparedSources";
+        string path;
+        var charge = AssetDatabase.LoadAssetAtPath<GameObject>(ChargeEnemyPath);
+        using var chargeCutter = new SerializedObject(charge.GetComponent<EnemyMeshCutter>());
+        var chargeRenderer = (SkinnedMeshRenderer)chargeCutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
+        if (renderer != null && mesh == chargeRenderer.sharedMesh)
+        {
+            // 旧バージョンのアセットを同じGUIDのまま更新する。
+            path = ChargeConnectivityPath;
+        }
+        else
+        {
+            if (!AssetDatabase.IsValidFolder(outputFolder))
+                AssetDatabase.CreateFolder(enemyFolder, "PreparedSources");
+            string geometry = renderer != null ? "Skinned" : "Fixed";
+            path = $"{outputFolder}/{guid}_{fileId}_{geometry}.bytes";
+        }
+
+        if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+        {
+            File.WriteAllBytes(path, bytes);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        }
+        var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+        if (asset == null)
+            throw new InvalidOperationException($"事前計算アセットをインポートできません。{path}");
+        cutter.FindProperty("preparedSourceMesh").objectReferenceValue = mesh;
+        cutter.FindProperty("preparedSourceAsset").objectReferenceValue = asset;
+        if (cutter.ApplyModifiedPropertiesWithoutUndo())
+            PrefabUtility.SavePrefabAsset(prefab);
+        Debug.Log($"[MeshCutValidation] Prepared source {mesh.name}, vertices={mesh.vertexCount}, bytes={bytes.Length}, asset={path}", prefab);
     }
 
     [MenuItem("Tools/Enemy/Mesh Cut Validation/Normal Cut Optimization Comparison")]
     private static void ValidateNormalOptimizations()
     {
+        using var allocationsRecorder = new ProfilerRecorder(ProfilerCategory.Memory, "GC.Alloc", 1,
+            ProfilerRecorderOptions.WrapAroundWhenCapacityReached | ProfilerRecorderOptions.SumAllSamplesInFrame |
+            ProfilerRecorderOptions.CollectOnlyOnCurrentThread);
+        using var allocationBytes = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+        allocationsRecorder.Start();
+        long bytesBeforeProbe = allocationBytes.CurrentValue;
+        byte[] allocationProbe = new byte[4096];
+        long bytesAfterProbe = allocationBytes.CurrentValue;
+        GC.KeepAlive(allocationProbe);
+        allocationsRecorder.Stop();
+        bool canMeasureBytes = bytesAfterProbe - bytesBeforeProbe >= allocationProbe.Length;
+        Debug.Log($"[MeshCutProfiler] GC allocation counter usable={canMeasureBytes}, ProbeDelta={bytesAfterProbe - bytesBeforeProbe}, GcMarkerSample={allocationsRecorder.LastValue}");
         ValidateSharedComponentOutput();
         ValidateSyntheticOptimizations();
         var scene = EditorSceneManager.NewPreviewScene();
@@ -74,7 +127,7 @@ internal static class MeshCutValidation
                 using var cutter = new SerializedObject(instance.GetComponent<EnemyMeshCutter>());
                 var renderer = (SkinnedMeshRenderer)cutter.FindProperty("targetSkinnedMeshRenderer").objectReferenceValue;
                 var filter = (MeshFilter)cutter.FindProperty("targetMeshFilter").objectReferenceValue;
-                var asset = (TextAsset)cutter.FindProperty("skinnedConnectivityAsset").objectReferenceValue;
+                var asset = (TextAsset)cutter.FindProperty("preparedSourceAsset").objectReferenceValue;
                 var rangeAxis = (MeshCutRangeAxis)cutter.FindProperty("cutRangeAxis").enumValueIndex;
                 float rangeMin = cutter.FindProperty("cutRangeMinimumNormalized").floatValue;
                 float rangeMax = cutter.FindProperty("cutRangeMaximumNormalized").floatValue;
@@ -82,23 +135,30 @@ internal static class MeshCutValidation
                 int directionSamples = cutter.FindProperty("cutDirectionSampleCount").intValue;
                 bool singlePiece = cutter.FindProperty("keepCutSidesAsSinglePieces").boolValue;
                 Mesh original = renderer != null ? renderer.sharedMesh : filter.sharedMesh;
-                if (original != cutter.FindProperty("skinnedConnectivitySource").objectReferenceValue) asset = null;
+                if (original != cutter.FindProperty("preparedSourceMesh").objectReferenceValue) asset = null;
                 Debug.Log($"[MeshCutModel] Enemy={name}, Mesh={original.name}, Path={AssetDatabase.GetAssetPath(original)}, Skinned={renderer != null}, Readable={original.isReadable}, Vertices={original.vertexCount}, BlendShapes={original.blendShapeCount}, Asset={asset != null}");
-                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });
-                PrepareSource.Invoke(null, new object[] { original, renderer, scene, true, true, asset });
+                object[] prepareArguments = PrepareSource.GetParameters().Length == 7
+                    ? new object[] { original, renderer, scene, true, true, asset, null }
+                    : new object[] { original, renderer, scene, true, true, asset };
+                PrepareSource.Invoke(null, prepareArguments);
+                PrepareSource.Invoke(null, prepareArguments);
                 Mesh source = renderer != null ? bake : original;
                 var animator = renderer != null ? renderer.GetComponentInParent<Animator>() : null;
                 var clips = animator != null && animator.runtimeAnimatorController != null
                     ? animator.runtimeAnimatorController.animationClips : Array.Empty<AnimationClip>();
                 var processors = Enumerable.Range(0, 4).Select(_ => new ChainsawMeshCutProcessor()).ToArray();
                 var times = processors.Select(_ => new List<double>()).ToArray();
+                var allocations = processors.Select(_ => new List<long>()).ToArray();
                 var first = new double[4];
+                var firstAllocations = new long[4];
+                var allocationCounts = processors.Select(_ => new List<long>()).ToArray();
                 var successes = new int[4];
+                var outputSignatures = new ulong[4];
                 int cases = 0, fastResultDifferences = 0, cacheSuccessRegressions = 0;
                 var roots = new Vector3[2];
                 var tips = new Vector3[2];
                 for (int clipIndex = 0; clipIndex < Math.Max(clips.Length, 1); clipIndex++)
-                for (int pose = 0; pose < (clips.Length == 0 ? 1 : 4); pose++)
+                for (int pose = 0; pose < (clips.Length == 0 ? 6 : 4); pose++)
                 {
                     if (clips.Length > 0)
                         clips[clipIndex].SampleAnimation(animator.gameObject, clips[clipIndex].length * pose / 4f);
@@ -130,15 +190,35 @@ internal static class MeshCutValidation
                         for (int order = 0; order < 4; order++)
                         {
                             int mode = (order + cases) % 4;
+                            allocationsRecorder.Reset();
+                            allocationsRecorder.Start();
+                            long allocatedBefore = canMeasureBytes ? allocationBytes.CurrentValue : 0;
                             long start = Stopwatch.GetTimestamp();
                             bool success;
                             List<Mesh> pieces;
                             success = RunProcessor(mode, out pieces, out _);
                             double ms = (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
+                            long allocated = canMeasureBytes ? allocationBytes.CurrentValue - allocatedBefore : -1;
+                            allocationsRecorder.Stop();
+                            long allocationCount = allocationsRecorder.Count > 0 ? allocationsRecorder.GetSample(0).Count : 0;
                             if (cases == 0) first[mode] = ms;
                             else times[mode].Add(ms);
+                            if (cases == 0) firstAllocations[mode] = allocated;
+                            else allocations[mode].Add(allocated);
+                            if (cases > 0) allocationCounts[mode].Add(allocationCount);
                             if (success) successes[mode]++;
                             results[mode] = DescribePieces(success, pieces, source.subMeshCount);
+                            var summary = results[mode];
+                            unchecked
+                            {
+                                ulong signature = outputSignatures[mode];
+                                signature = signature * 1099511628211UL ^ (summary.Success ? 1UL : 0UL);
+                                signature = signature * 1099511628211UL ^ (ulong)summary.Pieces;
+                                signature = signature * 1099511628211UL ^ (ulong)summary.Faces;
+                                signature = signature * 1099511628211UL ^ (ulong)summary.CapFaces;
+                                signature = signature * 1099511628211UL ^ (ulong)BitConverter.DoubleToInt64Bits(summary.CapArea);
+                                outputSignatures[mode] = signature;
+                            }
                             foreach (var piece in pieces) Object.DestroyImmediate(piece);
 
                         }
@@ -167,7 +247,9 @@ internal static class MeshCutValidation
                 for (int mode = 0; mode < 4; mode++)
                 {
                     times[mode].Sort();
-                    Debug.Log(FormattableString.Invariant($"[MeshCutComparison] Enemy={name}, Cache={(mode & 1) != 0}, Fast={(mode & 2) != 0}, Success={successes[mode]}/{cases}, FirstMs={first[mode]:F3}, WarmMedianMs={times[mode][times[mode].Count / 2]:F3}, FastResultDifferences={fastResultDifferences}, CacheSuccessRegressions={cacheSuccessRegressions}"));
+                    allocations[mode].Sort();
+                    allocationCounts[mode].Sort();
+                    Debug.Log(FormattableString.Invariant($"[MeshCutComparison] Enemy={name}, Cache={(mode & 1) != 0}, Fast={(mode & 2) != 0}, Success={successes[mode]}/{cases}, FirstMs={first[mode]:F3}, WarmMedianMs={times[mode][times[mode].Count / 2]:F3}, WarmP95Ms={times[mode][(times[mode].Count - 1) * 95 / 100]:F3}, FirstGcBytes={firstAllocations[mode]}, WarmMedianGcBytes={allocations[mode][allocations[mode].Count / 2]}, WarmMedianGcCount={allocationCounts[mode][allocationCounts[mode].Count / 2]}, OutputSignature={outputSignatures[mode]:X16}, FastResultDifferences={fastResultDifferences}, CacheSuccessRegressions={cacheSuccessRegressions}"));
                 }
                 regressions += fastResultDifferences + cacheSuccessRegressions;
             }
@@ -263,6 +345,13 @@ internal static class MeshCutValidation
         CheckPlanar("DuplicateEdge", false, 0, square, square);
         CheckPlanar("Open", false, 0, square);
         CheckPlanar("Branch", false, 0, square);
+        const int ringSize = 192;
+        var ring = Enumerable.Range(0, ringSize).Select(i =>
+        {
+            float angle = i * (Mathf.PI * 2f / ringSize);
+            return new Vector3(Mathf.Cos(angle), Mathf.Sin(angle));
+        }).ToArray();
+        CheckPlanar("ConcurrentCDT", true, ringSize - 2, ring);
 
         var topology = typeof(ChainsawMeshCutProcessor).GetMethod("BuildSkinnedConnectivity",
             BindingFlags.NonPublic | BindingFlags.Static);
@@ -300,7 +389,7 @@ internal static class MeshCutValidation
         {
             Object.DestroyImmediate(mesh);
         }
-        Debug.Log("[MeshCutSynthetic] 10 planar cases and skinned UV seam, point contact, BlendShape and bone influence checks passed.");
+        Debug.Log("[MeshCutSynthetic] 11 planar cases and skinned UV seam, point contact, BlendShape and bone influence checks passed.");
 
         void CheckPlanar(string name, bool expectedFast, int faces, params Vector3[][] loops)
         {
@@ -314,7 +403,9 @@ internal static class MeshCutValidation
                 id += loop.Length;
             }
             if (name == "Branch") AddEdge(0, 2, square[0], square[2]);
-            var parameters = new object[] { edges, Vector3.right, Vector3.up, .00001f, null, null };
+            object[] parameters = build.GetParameters().Length == 7
+                ? new object[] { edges, Vector3.right, Vector3.up, .00001f, null, null, null }
+                : new object[] { edges, Vector3.right, Vector3.up, .00001f, null, null };
             bool fast = (bool)build.Invoke(null, parameters);
             if (fast != expectedFast)
                 throw new InvalidOperationException($"{name}: Fast={fast}, Reason={parameters[5]}");
@@ -326,6 +417,7 @@ internal static class MeshCutValidation
             if (!(bool)cdt.Invoke(null, cdtArgs) || !(bool)classify.Invoke(parameters[4], windingArgs) ||
                 selected.Count != faces * 3)
                 throw new InvalidOperationException($"{name}: CDT={cdtArgs[2]}, Winding={windingArgs[3]}, Faces={selected.Count / 3}");
+            if (name == "ConcurrentCDT") CompareScheduledCdt(parameters[4], triangles);
 
             void AddEdge(int a, int b, Vector3 start, Vector3 end)
             {
@@ -335,6 +427,37 @@ internal static class MeshCutValidation
                 edgeType.GetField("First").SetValue(edge, start);
                 edgeType.GetField("Second").SetValue(edge, end);
                 edges.Add(edge);
+            }
+        }
+
+        void CompareScheduledCdt(object graph, List<int> expected)
+        {
+            var rent = cdt.DeclaringType.GetMethod("Rent", BindingFlags.NonPublic | BindingFlags.Static);
+            if (rent == null) return;
+            var jobs = new IDisposable[2];
+            try
+            {
+                for (int i = 0; i < jobs.Length; i++)
+                {
+                    jobs[i] = (IDisposable)rent.Invoke(null, new[] { graph });
+                    jobs[i].GetType().GetMethod("Start", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .Invoke(jobs[i], new[] { graph, (object)true });
+                }
+                JobHandle.ScheduleBatchedJobs();
+                foreach (var job in jobs)
+                {
+                    var triangles = new List<int>();
+                    object[] args = { triangles, null };
+                    bool success = (bool)job.GetType().GetMethod("TryRead", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .Invoke(job, args);
+                    if (!success || !triangles.SequenceEqual(expected))
+                        throw new InvalidOperationException($"Scheduled CDT differs from synchronous output. {args[1]}");
+                }
+                Debug.Log("[MeshCutSynthetic] Two concurrently scheduled CDT outputs match the synchronous result.");
+            }
+            finally
+            {
+                foreach (var job in jobs) job?.Dispose();
             }
         }
     }

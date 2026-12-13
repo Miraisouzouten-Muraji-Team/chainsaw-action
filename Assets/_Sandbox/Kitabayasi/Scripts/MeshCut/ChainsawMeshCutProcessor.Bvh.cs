@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
+using Unity.Mathematics;
 using UnityEngine;
 
 public sealed partial class ChainsawMeshCutProcessor
@@ -7,7 +9,7 @@ public sealed partial class ChainsawMeshCutProcessor
     private const int BVH_LEAF_TRIANGLE_COUNT = 8;
 
 
-    private struct BvhNode
+    internal struct BvhNode
     {
         public int FirstTriangle;
         public int TriangleCount;
@@ -15,19 +17,20 @@ public sealed partial class ChainsawMeshCutProcessor
         public int NextSibling;
     }
 
-    private struct BvhBounds
+    internal struct BvhBounds
     {
         public Vector3 Min;
         public Vector3 Max;
     }
 
-    private struct BvhTriangle
+    internal struct BvhTriangle
     {
         public int SubMesh;
         public int Face;
+        public int A, B, C;
     }
 
-    private struct TriangleBvh
+    internal struct TriangleBvh
     {
         public BvhNode[] Nodes;
         public BvhTriangle[] Triangles;
@@ -43,7 +46,7 @@ public sealed partial class ChainsawMeshCutProcessor
     };
 
     private static TriangleBvh BuildTriangleBvh(
-        List<Vector3> vertices, List<List<int>> indices)
+        List<Vector3> vertices, List<List<int>> indices, bool buildBounds)
     {
         for (int vertex = 0; vertex < vertices.Count; vertex++)
         {
@@ -84,13 +87,27 @@ public sealed partial class ChainsawMeshCutProcessor
         {
             Nodes = nodes.ToArray(),
             Triangles = new BvhTriangle[triangleCount],
-            Bounds = new BvhBounds[nodes.Count],
+            Bounds = buildBounds ? new BvhBounds[nodes.Count] : null,
             SubMeshTriangleCounts = subMeshCounts
         };
         for (int triangle = 0; triangle < triangleCount; triangle++)
             bvh.Triangles[triangle] = sortedTriangles[triangle].Triangle;
-        UpdateBvhBounds(bvh, vertices, indices, bvh.Bounds, null);
+        BindBvhVertexIndices(bvh, indices);
+        if (buildBounds)
+            UpdateBvhBounds(bvh, vertices, bvh.Bounds);
         return bvh;
+    }
+
+    private static void BindBvhVertexIndices(TriangleBvh bvh, List<List<int>> indices)
+    {
+        foreach (ref BvhTriangle triangle in bvh.Triangles.AsSpan())
+        {
+            var sub = indices[triangle.SubMesh];
+            int offset = triangle.Face * 3;
+            triangle.A = sub[offset];
+            triangle.B = sub[offset + 1];
+            triangle.C = sub[offset + 2];
+        }
     }
 
     private static void BuildBvhNode(
@@ -136,8 +153,8 @@ public sealed partial class ChainsawMeshCutProcessor
     }
 
     private static void UpdateBvhBounds(
-        TriangleBvh bvh, List<Vector3> vertices, List<List<int>> indices,
-        BvhBounds[] bounds, bool[] referencedVertices)
+        TriangleBvh bvh, List<Vector3> vertices,
+        BvhBounds[] bounds)
     {
         // 子が後ろに並ぶので、末尾からリーフを更新すると親に必要なBoundsが揃っている。
         for (int index = bvh.Nodes.Length - 1; index >= 0; index--)
@@ -158,50 +175,107 @@ public sealed partial class ChainsawMeshCutProcessor
             for (int i = node.FirstTriangle; i < node.FirstTriangle + node.TriangleCount; i++)
             {
                 BvhTriangle triangle = bvh.Triangles[i];
-                var subIndices = indices[triangle.SubMesh];
-                int offset = triangle.Face * 3;
-                int a = subIndices[offset], b = subIndices[offset + 1], c = subIndices[offset + 2];
-                Vector3 positionA = vertices[a], positionB = vertices[b], positionC = vertices[c];
+                Vector3 positionA = vertices[triangle.A], positionB = vertices[triangle.B], positionC = vertices[triangle.C];
                 min = Vector3.Min(min, Vector3.Min(positionA, Vector3.Min(positionB, positionC)));
                 max = Vector3.Max(max, Vector3.Max(positionA, Vector3.Max(positionB, positionC)));
-                if (referencedVertices != null)
-                    referencedVertices[a] = referencedVertices[b] = referencedVertices[c] = true;
             }
             bounds[index] = new BvhBounds { Min = min, Max = max };
         }
     }
 
-    private static bool ClassifyBvh(
-        TriangleBvh bvh, BvhBounds[] bounds, Plane plane, float epsilon,
-        IReadOnlyList<byte[]> classifications)
+    internal sealed class BvhPlaneFaces : IDisposable
     {
-        bool hasPrunedSubtree = false;
-        for (int index = 0; index < bvh.Nodes.Length;)
+        private TriangleBvh bvh;
+        private BvhBounds[] bounds;
+        private int[] wordStarts;
+        private ulong[] nearFaces;
+        private readonly List<(int Index, byte Side)> farNodes = new();
+
+        private static readonly Stack<BvhPlaneFaces> Pool = new();
+
+        internal static BvhPlaneFaces Rent(TriangleBvh bvh, BvhBounds[] bounds)
         {
-            BvhNode node = bvh.Nodes[index];
-            byte side = ClassifyBvhBounds(bounds[index], plane, epsilon);
-            if (side == 0)
-            {
-                index++;
-                continue;
-            }
-
-            if (!hasPrunedSubtree)
-            {
-                for (int sub = 0; sub < classifications.Count; sub++)
-                    Array.Clear(classifications[sub], 0, bvh.SubMeshTriangleCounts[sub]);
-                hasPrunedSubtree = true;
-            }
-
-            // AABBで証明できた側だけを、後段が読む元SubMesh・面番号へ反映する。
-            for (int i = node.FirstTriangle; i < node.FirstTriangle + node.TriangleCount; i++)
-            {
-                BvhTriangle triangle = bvh.Triangles[i];
-                classifications[triangle.SubMesh][triangle.Face] = side;
-            }
-            index = node.NextSibling;
+            var faces = Pool.Count > 0 ? Pool.Pop() : new BvhPlaneFaces();
+            faces.bvh = bvh;
+            faces.bounds = bounds;
+            int subMeshCount = bvh.SubMeshTriangleCounts.Length;
+            faces.wordStarts = ArrayPool<int>.Shared.Rent(subMeshCount + 1);
+            faces.wordStarts[0] = 0;
+            for (int sub = 0; sub < subMeshCount; sub++)
+                faces.wordStarts[sub + 1] = faces.wordStarts[sub] + (bvh.SubMeshTriangleCounts[sub] + 63) / 64;
+            faces.nearFaces = ArrayPool<ulong>.Shared.Rent(faces.wordStarts[subMeshCount]);
+            return faces;
         }
-        return hasPrunedSubtree;
+
+        internal void Classify(Plane plane, float epsilon)
+        {
+            Array.Clear(nearFaces, 0, wordStarts[bvh.SubMeshTriangleCounts.Length]);
+            farNodes.Clear();
+            for (int index = 0; index < bvh.Nodes.Length;)
+            {
+                BvhNode node = bvh.Nodes[index];
+                byte side = ClassifyBvhBounds(bounds[index], plane, epsilon);
+                if (side != 0)
+                {
+                    farNodes.Add((index, side));
+                    index = node.NextSibling;
+                    continue;
+                }
+
+                if (node.RightChild < 0)
+                {
+                    for (int i = node.FirstTriangle; i < node.FirstTriangle + node.TriangleCount; i++)
+                    {
+                        var triangle = bvh.Triangles[i];
+                        nearFaces[wordStarts[triangle.SubMesh] + (triangle.Face >> 6)] |= 1UL << (triangle.Face & 63);
+                    }
+                }
+                index++;
+            }
+        }
+
+        internal int NextNearFace(int subMesh, int firstFace)
+        {
+            int start = wordStarts[subMesh];
+            int end = wordStarts[subMesh + 1];
+            int word = start + (firstFace >> 6);
+            if (word >= end)
+                return bvh.SubMeshTriangleCounts[subMesh];
+
+            ulong bits = nearFaces[word] & (ulong.MaxValue << (firstFace & 63));
+            while (bits == 0 && ++word < end)
+                bits = nearFaces[word];
+            return bits == 0 ? bvh.SubMeshTriangleCounts[subMesh] : ((word - start) << 6) + math.tzcnt(bits);
+        }
+
+        internal void WriteFarFaces(IReadOnlyList<byte[]> classifications, int[] deferredCounts = null)
+        {
+            foreach (var (index, bulkSide) in farNodes)
+            {
+                BvhNode node = bvh.Nodes[index];
+                bool positive = bulkSide == MeshPlaneSplitter.TRIANGLE_CLASSIFICATION_BULK_POSITIVE;
+                byte side = deferredCounts == null ? bulkSide : positive
+                    ? MeshPlaneSplitter.TRIANGLE_CLASSIFICATION_POSITIVE : MeshPlaneSplitter.TRIANGLE_CLASSIFICATION_NEGATIVE;
+                for (int i = node.FirstTriangle; i < node.FirstTriangle + node.TriangleCount; i++)
+                {
+                    BvhTriangle triangle = bvh.Triangles[i];
+                    classifications[triangle.SubMesh][triangle.Face] = side;
+                    if (deferredCounts != null)
+                        deferredCounts[triangle.SubMesh * 2 + (positive ? 0 : 1)]++;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            ArrayPool<ulong>.Shared.Return(nearFaces);
+            ArrayPool<int>.Shared.Return(wordStarts);
+            nearFaces = null;
+            wordStarts = null;
+            bvh = default;
+            bounds = null;
+            Pool.Push(this);
+        }
     }
 
     private static byte ClassifyBvhBounds(BvhBounds bounds, Plane plane, float epsilon)

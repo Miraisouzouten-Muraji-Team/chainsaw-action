@@ -344,7 +344,6 @@ MonoBehaviour:
   playerPushRollingLeverArmRatio: 0.1
   playerPushInitialDelay: 0.15
   minimumCapsuleAspectRatio: 1.2
-  preGeneratedPieceCount: 2
   keepCutSidesAsSinglePieces: 0
   cutDirectionSampleCount: 4
   cutRangeAxis: 1
@@ -352,8 +351,8 @@ MonoBehaviour:
   cutRangeMaximumNormalized: 0.7
   cutSurfaceUvScale: 1
   usePrebuiltConnectivity: 1
-  skinnedConnectivityAsset: {fileID: 4900000, guid: 4c8b19edd84f4f46a51f3992b9b121e5, type: 3}
-  skinnedConnectivitySource: {fileID: 3418341358127110565, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
+  preparedSourceAsset: {fileID: 4900000, guid: 4c8b19edd84f4f46a51f3992b9b121e5, type: 3}
+  preparedSourceMesh: {fileID: 3418341358127110565, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
   useCapFastPath: 1
   useTriangleBvh: 1
   showCutRangeGizmo: 1

@@ -1073,6 +1073,7 @@ GameObject:
   - component: {fileID: 7132723300553596686}
   - component: {fileID: 2588199526532206249}
   - component: {fileID: 5952893495656786395}
+  - component: {fileID: 3801874579783274043}
   m_Layer: 12
   m_Name: Player 1
   m_TagString: Player
@@ -1544,6 +1545,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundPlayer
   soundData: {fileID: 11400000, guid: 8549ab6bf6790014b95239a7eb80868f, type: 2}
+  gimmickSoundData: {fileID: 11400000, guid: 8de12b94f33bbd5459fe2090fadd26cb, type: 2}
   outputMixerGroup: {fileID: 0}
 --- !u!114 &5952893495656786395
 MonoBehaviour:
@@ -1561,6 +1563,21 @@ MonoBehaviour:
   attachPoint: {fileID: 2542484686250553154}
   dissolveSeconds: 1
   dissolveProperty: _Dissolve
+--- !u!114 &3801874579783274043
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6624210327970080248}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 01a71c8379514bfdba0dc94f8c5f8ab5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Muraji.TerrainScars.TerrainScarTrail
+  settings: {fileID: 11400000, guid: fd3fea276bb565f4696f6777c5912b99, type: 2}
+  tip: {fileID: 5465031076796918799}
+  accelerator: {fileID: 7827059146430071563}
 --- !u!1 &6734067971047964498
 GameObject:
   m_ObjectHideFlags: 0

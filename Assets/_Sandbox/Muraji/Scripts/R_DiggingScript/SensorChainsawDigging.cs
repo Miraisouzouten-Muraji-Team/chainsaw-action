@@ -142,6 +142,7 @@ public class SensorChainsawDigging : MonoBehaviour
         activeWeakAttackDiggingData = null;
         IsRequested = false;
         Surface = ChainsawSurface.None;
+        RefreshBonusDamageGrace();
         // 次に接続した食い込みで、新しくボーナスを発動できるようにする。
         bonusThresholdUsed = false;
         contact = default;
@@ -242,11 +243,24 @@ public class SensorChainsawDigging : MonoBehaviour
 
     // 通常上限に対する現在のアクセルで判定する。最大50なら40以上で成立する。
     private bool MeetsBonusAcceleratorThreshold =>
-        accelerator != null && diggingParameter != null &&
-        accelerator.SpeedRatio >= Mathf.Clamp01(diggingParameter.bonusThreshold);
+        accelerator != null && IsBonusThresholdReached(accelerator.SpeedRatio);
+
+    // 食い込みのボーナス判定と、単発SEの閾値判定で同じ基準を使う。
+    private bool IsBonusThresholdReached(float speedRatio) =>
+        diggingParameter != null && speedRatio >= Mathf.Clamp01(diggingParameter.bonusThreshold);
+
+    // 閾値未満から閾値以上に増えたときだけ単発SEを鳴らす。
+    private void OnAcceleratorRatioChanged(float previous, float current)
+    {
+        if (!isActiveAndEnabled || diggingParameter == null || diggingParameter.bonusActiveSeconds <= 0f) return;
+        if (!IsBonusThresholdReached(previous) && IsBonusThresholdReached(current))
+            playerSound?.PlayBiteBonusStart();
+    }
 
     private bool bonusThresholdUsed;
     private double bonusActiveUntil = double.NegativeInfinity;
+    private bool bonusWasProtectingDamage;
+    private double bonusDamageGraceUntil = double.NegativeInfinity;
 
     // 食い込み開始後に確定した期限と、現在のアクセル値の両方を確認する。
     private bool IsTimedBonusActive =>
@@ -256,6 +270,45 @@ public class SensorChainsawDigging : MonoBehaviour
     // 食い込み中のボーナスは発動時間内だけ有効にする。
     public bool HasBonus =>
         isActiveAndEnabled && IsDigging && IsTimedBonusActive;
+
+    // 被弾を判定する時点で状態を確認し、物理更新順に関係なく終了直後も保護する。
+    internal bool IsBonusDamageProtected
+    {
+        get
+        {
+            RefreshBonusDamageGrace();
+            return bonusWasProtectingDamage || Time.timeAsDouble < bonusDamageGraceUntil;
+        }
+    }
+
+    // ボーナスが切れた瞬間だけ猶予を開始する。時間切れの場合は本来の期限を起点にする。
+    internal void RefreshBonusDamageGrace()
+    {
+        if (!isActiveAndEnabled || diggingParameter == null)
+        {
+            ResetBonusDamageGrace();
+            return;
+        }
+
+        if (HasBonus)
+        {
+            bonusWasProtectingDamage = true;
+            bonusDamageGraceUntil = double.NegativeInfinity;
+            return;
+        }
+
+        if (!bonusWasProtectingDamage) return;
+        bonusWasProtectingDamage = false;
+        double endedAt = System.Math.Min(Time.timeAsDouble, bonusActiveUntil);
+        bonusDamageGraceUntil = endedAt + Mathf.Max(0f, diggingParameter.bonusDamageGraceSeconds);
+    }
+
+    // 無効化・リスポーン時に、前のボーナスによる無敵猶予を消す。
+    internal void ResetBonusDamageGrace()
+    {
+        bonusWasProtectingDamage = false;
+        bonusDamageGraceUntil = double.NegativeInfinity;
+    }
 
     /// <summary>壁食い込みへ新しく入るたびに増える識別番号。移動制御側の壁進入検出に使用する。</summary>
     public uint WallEntryVersion { get; private set; }
@@ -579,6 +632,9 @@ public class SensorChainsawDigging : MonoBehaviour
             accelerator = GetComponentInChildren<ChainsawAccelerator>();
         }
 
+        if (accelerator != null)
+            accelerator.SpeedRatioChanged += OnAcceleratorRatioChanged;
+
         if (playerAnimator == null)
         {
             playerAnimator = GetComponent<PlayerAnimator>();
@@ -796,6 +852,7 @@ public class SensorChainsawDigging : MonoBehaviour
 
         contact = initialContact;
         Surface = ChainsawSurface.None;
+        RefreshBonusDamageGrace();
         timer = 0f;
         wallContactLostTime = 0f;
         IsRequested = hasContact || waitForContact;
@@ -927,6 +984,7 @@ public class SensorChainsawDigging : MonoBehaviour
     {
         if (!isActiveAndEnabled) return;
 
+        RefreshBonusDamageGrace();
         if (!MeetsBonusAcceleratorThreshold)
         {
             bonusThresholdUsed = false;
@@ -935,8 +993,8 @@ public class SensorChainsawDigging : MonoBehaviour
         else if (!bonusThresholdUsed && IsDigging && diggingParameter.bonusActiveSeconds > 0f)
         {
             bonusThresholdUsed = true;
-            playerSound?.PlayBiteBonus();
             bonusActiveUntil = Time.timeAsDouble + diggingParameter.bonusActiveSeconds;
+            RefreshBonusDamageGrace();
             // 前回の食い込みを解除したときの追加回避は、新しい発動に持ち越さない。
             evadeUntil = 0f;
         }
@@ -1151,6 +1209,7 @@ public class SensorChainsawDigging : MonoBehaviour
                 // 食い込み要求を維持したまま壁へ切り替える。
                 contact = next;
                 Surface = ChainsawSurface.None;
+                RefreshBonusDamageGrace();
 
                 timer = 0f;
 
@@ -1179,6 +1238,7 @@ public class SensorChainsawDigging : MonoBehaviour
                 // 敵、または床・壁より優先する天井へ、要求を維持したまま切り替える。
                 contact = next;
                 Surface = ChainsawSurface.None;
+                RefreshBonusDamageGrace();
 
                 timer = 0f;
                 pendingDash = 0f;
@@ -2046,6 +2106,7 @@ public class SensorChainsawDigging : MonoBehaviour
         IsRequested = false;
         Surface =
             ChainsawSurface.None;
+        RefreshBonusDamageGrace();
         // 解除後の壁ジャンプ回避には元の期限を残し、次の接続では発動を受け付ける。
         bonusThresholdUsed = false;
 
@@ -2092,6 +2153,13 @@ public class SensorChainsawDigging : MonoBehaviour
         }
     }
 
+    // アクセルに登録した単発SE用の通知を破棄時に解除する。
+    private void OnDestroy()
+    {
+        if (accelerator != null)
+            accelerator.SpeedRatioChanged -= OnAcceleratorRatioChanged;
+    }
+
     // コンポーネント停止時に食い込みと回避状態を解除する。
     private void OnDisable()
     {
@@ -2100,6 +2168,7 @@ public class SensorChainsawDigging : MonoBehaviour
         preparationReadyAt = double.NegativeInfinity;
         bonusThresholdUsed = false;
         bonusActiveUntil = double.NegativeInfinity;
+        ResetBonusDamageGrace();
         evadeUntil = 0f;
         movementCollisionWindow = false;
         pendingMovementCollisions.Clear();

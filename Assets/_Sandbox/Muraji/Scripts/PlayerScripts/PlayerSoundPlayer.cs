@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Audio;
 
@@ -6,6 +9,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
 {
     [Tooltip("プレイヤーのSE素材・音量・再生間隔を設定するアセットです。")]
     [SerializeField] private PlayerSoundData soundData;
+    [Tooltip("このシーンで扉・ダメージ床・ゴールに使用するギミックSE設定です。Projectから設定アセットを指定してください。")]
+    [SerializeField] private GimmickSoundData gimmickSoundData;
     [Tooltip("プレイヤーの音を流すSEミキサーグループです。")]
     [SerializeField] private AudioMixerGroup outputMixerGroup;
 
@@ -17,6 +22,10 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private AudioSource idleEngineSource;
     private AudioSource revEngineSource;
     private AudioSource diggingSource;
+    private AudioSource biteBonusSource;
+    private PlayerSoundTransitionFilter biteBonusFilter;
+    private PlayerSoundTransitionFilter.Ramp biteBonusRamp;
+    private const float BITE_BONUS_FADE_IN_SECONDS = 0.02f;
     private AudioSource terrainApproachSource;
     private AudioSource enemyDiggingStartSource;
     private AudioSource surfaceLayerSource;
@@ -31,8 +40,31 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private PlayerSoundData.Cue activeEnemyDamageLoop;
     private double nextFootstepTime;
     private double nextDamageTime;
+    private double nextFloorDamageTime;
     private uint? lastPlayedTerrainContactEntry;
     private uint? lastEnemyDiggingEntry;
+    private bool goalReached;
+    private readonly List<PlayerHasJoinedCondition> battleAreaEntries = new();
+    private GimmickConditionBase pendingBattleAreaEntry;
+    private bool sawBattleAreaLock;
+
+    private readonly Dictionary<AudioSource, float> sourceVolumes = new();
+    private readonly List<PlayerSoundTransitionFilter> transitionFilters = new();
+    private CancellationToken destructionToken;
+    private bool transitionTargetsSilence;
+    private bool transitionSourcesStopped;
+    private bool advancingWhileDisabled;
+    private PlayerSoundTransitionFilter.Ramp transitionRamp;
+    private float transitionGain = 1f;
+
+    private float TransitionFadeOutSeconds => soundData != null
+        ? soundData.TransitionFadeOutSeconds : PlayerSoundData.DEFAULT_TRANSITION_FADE_OUT_SECONDS;
+
+    private float BattleAreaFadeInSeconds => soundData != null
+        ? soundData.BattleAreaFadeInSeconds : PlayerSoundData.DEFAULT_BATTLE_AREA_FADE_IN_SECONDS;
+
+    private bool IsGameplaySoundHeld => goalReached || GameplaySequenceLock.IsSequenceLocked;
+    private bool IsGameplaySoundSuppressed => IsGameplaySoundHeld || transitionTargetsSilence;
 
     private struct LoopFade
     {
@@ -44,24 +76,37 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // 一回再生・エンジンの2レイヤー・食い込み用に、独立した再生元を用意する。
     private void Awake()
     {
+        destructionToken = destroyCancellationToken;
+        GimmickSoundPlayer.RegisterForScene(gameObject.scene, gimmickSoundData);
         health = GetComponentInChildren<PlayerHealth>(true);
-        surfaceLayerSource = CreateSource(true);
-        enemyDamageSource = CreateSource(true);
+        surfaceLayerSource = CreateSource(true, "地形別ループ");
+        enemyDamageSource = CreateSource(true, "敵食い込みのダメージ音");
         controller = GetComponent<SensorPlayerController>();
         digging = GetComponent<SensorChainsawDigging>();
         playerAnimator = GetComponent<PlayerAnimator>();
         accelerator = GetComponentInChildren<ChainsawAccelerator>(true);
-        oneShotSource = CreateSource(false);
-        idleEngineSource = CreateSource(true);
-        revEngineSource = CreateSource(true);
-        diggingSource = CreateSource(true);
-        terrainApproachSource = CreateSource(true);
-        enemyDiggingStartSource = CreateSource(false);
+        oneShotSource = CreateSource(false, "単発SE");
+        idleEngineSource = CreateSource(true, "待機エンジン");
+        revEngineSource = CreateSource(true, "加速エンジン");
+        diggingSource = CreateSource(true, "食い込みループ");
+        biteBonusSource = CreateSource(true, "ボーナス食い込みSE");
+        biteBonusFilter = biteBonusSource.GetComponent<PlayerSoundTransitionFilter>();
+        terrainApproachSource = CreateSource(true, "地形食い込みの振り音");
+        enemyDiggingStartSource = CreateSource(false, "敵食い込み開始音");
+        SubscribeToBattleAreaEntries();
     }
 
-    // アクセル値と食い込み面に合わせて各ループ音を更新する。
+    // 場面切り替えの音量を進めてから、操作再開後の突入音とループ音を処理する。
     private void LateUpdate()
     {
+        UpdateTransitionFade();
+        UpdateBattleAreaEntrySound();
+        if (IsGameplaySoundSuppressed)
+        {
+            UpdateBiteBonusLoop(false);
+            return;
+        }
+
         if (soundData == null || controller == null || !controller.isActiveAndEnabled || (health != null && health.IsDead))
         {
             StopContinuousSounds();
@@ -77,6 +122,56 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         SetPlayback(revEngineSource, rev, idle.Clip != null ? power : 1f, pitch);
 
         UpdateDiggingSound();
+        UpdateBiteBonusLoop(true);
+    }
+
+    // 同じシーンのバトルエリアに属する進入条件だけを登録する。
+    private void SubscribeToBattleAreaEntries()
+    {
+        foreach (PlayerHasJoinedCondition entry in FindObjectsByType<PlayerHasJoinedCondition>(
+                     FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (entry.gameObject.scene != gameObject.scene || entry.IsCompleted) continue;
+
+            Transform areaRoot = entry.transform.parent;
+            if (areaRoot == null ||
+                areaRoot.GetComponentInChildren<BattleAreaEnemiesCondition>(true) == null) continue;
+
+            battleAreaEntries.Add(entry);
+            entry.Completed += QueueBattleAreaEntrySound;
+        }
+    }
+
+    // 進入が確定したら、扉とカメラの演出を待つ。
+    private void QueueBattleAreaEntrySound(GimmickConditionBase entry)
+    {
+        pendingBattleAreaEntry = entry;
+        sawBattleAreaLock = GameplaySequenceLock.IsSequenceLocked;
+    }
+
+    // 扉の操作ロックが解除されたら、ギミックの再生元から進入音を一度だけ鳴らす。
+    private void UpdateBattleAreaEntrySound()
+    {
+        if (pendingBattleAreaEntry == null) return;
+        if (!pendingBattleAreaEntry.isActiveAndEnabled || goalReached ||
+            (health != null && health.IsDead))
+        {
+            pendingBattleAreaEntry = null;
+            return;
+        }
+
+        if (GameplaySequenceLock.IsSequenceLocked)
+        {
+            sawBattleAreaLock = true;
+            return;
+        }
+
+        if (IsGameplaySoundSuppressed) return;
+
+        var battleScene = pendingBattleAreaEntry.gameObject.scene;
+        pendingBattleAreaEntry = null;
+        if (sawBattleAreaLock)
+            GimmickSoundPlayer.Play(GimmickSoundData.Event.BattleAreaEntry, battleScene);
     }
 
     // エンジン音と食い込み音で、現在のアクセルの割合を共通にする。
@@ -127,9 +222,11 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         SetDiggingLoop(enemyDamageSource, default, ref enemyDamageFade);
     }
 
+    // 敵への接続時に食い込み音を切り替える。場面切り替え中は現在の音の余韻を優先する。
     internal void OnEnemyBiteConnected()
     {
-        if (!isActiveAndEnabled || soundData == null || diggingSource == null) return;
+        if (IsGameplaySoundSuppressed || !isActiveAndEnabled ||
+            soundData == null || diggingSource == null) return;
         SetPlayback(terrainApproachSource, default, 0f, 1f);
         SetDiggingLoop(surfaceLayerSource, default, ref surfaceLayerFade);
         UpdateEnemyDiggingSound();
@@ -154,7 +251,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // アニメーションイベントで指定した位置で、移動食い込み一回につき一度だけ鳴らす。
     internal void PlayTerrainTipContact()
     {
-        if (!isActiveAndEnabled || soundData == null || digging == null || !digging.IsMovementDigging) return;
+        if (IsGameplaySoundSuppressed || !isActiveAndEnabled || soundData == null ||
+            digging == null || !digging.IsMovementDigging) return;
 
         // Animatorが姿勢を止めたので、単発音と同じフレームで接触後のループに切り替える。
         if (controller != null && controller.isActiveAndEnabled) UpdateDiggingSound();
@@ -203,7 +301,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null) TryPlayOneShot(soundData.ImpactFrameStart);
     }
 
-    // 実際にHPが減ったとき、短時間の連続ダメージを間引いて音を鳴らす。
+    // 敵などからの被ダメージ音を専用の再生間隔で鳴らす。
     public void PlayDamage()
     {
         if (soundData == null || Time.timeAsDouble < nextDamageTime) return;
@@ -211,7 +309,16 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
             nextDamageTime = Time.timeAsDouble + soundData.DamageInterval;
     }
 
-    // 壁や天井への強衝突が成立したときに音を鳴らす。
+    // ダメージ床の連続ダメージ音を敵からの被弾音と独立した間隔で鳴らす。
+    internal void PlayFloorDamage()
+    {
+        double now = Time.timeAsDouble;
+        if (soundData == null || now < nextFloorDamageTime) return;
+        if (TryPlayOneShot(soundData.FloorDamage))
+            nextFloorDamageTime = now + soundData.FloorDamageInterval;
+    }
+
+    // 食い込み中に壁や天井へ強く衝突したときの音を鳴らす。
     public void PlayCollision()
     {
         if (soundData != null) TryPlayOneShot(soundData.Collision);
@@ -223,7 +330,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData == null || !isActiveAndEnabled || enemyDamageEntry == entry) return;
         enemyDamageEntry = entry;
         activeEnemyDamageLoop = soundData.NextEnemyDamageLoop(ref enemyDamageIndex);
-        SetDiggingLoop(enemyDamageSource, activeEnemyDamageLoop, ref enemyDamageFade);
+        if (!IsGameplaySoundSuppressed)
+            SetDiggingLoop(enemyDamageSource, activeEnemyDamageLoop, ref enemyDamageFade);
     }
 
     internal void CheckLowHealth(float previous, float current, float maximum)
@@ -262,9 +370,62 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null && (health == null || !health.IsDead)) TryPlayOneShot(soundData.BiteRelease);
     }
 
-    internal void PlayBiteBonus()
+    // アクセルがボーナス閾値に届いた瞬間の単発SEを再生する。
+    internal void PlayBiteBonusStart()
     {
-        if (soundData != null) TryPlayOneShot(soundData.BiteBonus);
+        if (soundData == null || (health != null && health.IsDead)) return;
+        TryPlayOneShot(soundData.BiteBonusStart);
+    }
+
+    // アクセル閾値・有効時間・食い込み状態に合わせて、ボーナスSEだけを開始または減衰させる。
+    private void UpdateBiteBonusLoop(bool allowStart)
+    {
+        if (!biteBonusSource || !biteBonusFilter) return;
+
+        var cue = soundData != null ? soundData.BiteBonus : default;
+        bool hasBonus = digging != null && digging.HasBonus &&
+            (health == null || !health.IsDead) && cue.Clip != null && cue.Volume > 0f;
+
+        if (hasBonus && allowStart)
+        {
+            if (biteBonusSource.clip != cue.Clip || biteBonusRamp?.To == 0f)
+            {
+                double now = AudioSettings.dspTime;
+                float from = biteBonusSource.clip == cue.Clip ? biteBonusRamp?.Evaluate(now) ?? 0f : 0f;
+                SetBiteBonusRamp(new PlayerSoundTransitionFilter.Ramp(now, BITE_BONUS_FADE_IN_SECONDS, from, 1f));
+            }
+            SetPlayback(biteBonusSource, cue, 1f, 1f);
+            return;
+        }
+
+        if (!biteBonusSource.clip) return;
+        // 扉やゴールの抑制だけなら、有効なボーナス音には共通フェードを適用する。
+        if (hasBonus && biteBonusRamp?.To != 0f) return;
+
+        double dsp = AudioSettings.dspTime;
+        if (biteBonusRamp?.To != 0f)
+        {
+            float from = biteBonusRamp?.Evaluate(dsp) ?? 1f;
+            float duration = soundData != null ? soundData.BiteBonusFadeOutSeconds : 0f;
+            SetBiteBonusRamp(new PlayerSoundTransitionFilter.Ramp(dsp, duration, from, 0f));
+        }
+
+        if (biteBonusRamp.Evaluate(dsp) <= 0f)
+            StopBiteBonusLoop();
+    }
+
+    // フェード状態を保存し、専用音源の波形へ反映する。
+    private void SetBiteBonusRamp(PlayerSoundTransitionFilter.Ramp ramp)
+    {
+        biteBonusRamp = ramp;
+        biteBonusFilter.SetCueRamp(ramp);
+    }
+
+    // ボーナスSE専用の音源を止め、次回の発動に備える。
+    private void StopBiteBonusLoop()
+    {
+        SetPlayback(biteBonusSource, default, 0f, 1f);
+        biteBonusRamp = null;
     }
 
     internal void PlayLightAttackSwing()
@@ -277,8 +438,11 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null) TryPlayOneShot(soundData.AutoHealStart);
     }
 
+    // 死亡時は突入音の予約を解除し、通常プレイ中だけ死亡音へ切り替える。
     internal void PlayDeath()
     {
+        pendingBattleAreaEntry = null;
+        if (IsGameplaySoundSuppressed) return;
         StopContinuousSounds();
         if (soundData != null) TryPlayOneShot(soundData.Death);
     }
@@ -288,27 +452,38 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null) TryPlayOneShot(soundData.Respawn);
     }
 
-    // 無効な素材は無視し、他のループ音を止めずに単発音を重ねる。
+    // 設定されたクリップと音量を単発再生に渡す。
     private bool TryPlayOneShot(PlayerSoundData.Cue cue)
     {
-        if (!isActiveAndEnabled || oneShotSource == null || cue.Clip == null || cue.Volume <= 0f) return false;
-        oneShotSource.PlayOneShot(cue.Clip, cue.Volume);
+        return TryPlayOneShot(cue.Clip, cue.Volume);
+    }
+
+    // 有効な素材だけを、既存のループ音に重ねて単発再生する。
+    private bool TryPlayOneShot(AudioClip clip, float volume)
+    {
+        if (IsGameplaySoundSuppressed || !isActiveAndEnabled || oneShotSource == null ||
+            clip == null || volume <= 0f) return false;
+        oneShotSource.PlayOneShot(clip, volume);
         return true;
     }
 
-    // 既存のSEミキサーを通すプレイヤー用の2D再生元を作る。
-    private AudioSource CreateSource(bool loop)
+    // 音源ごとにDSPフィルターを掛けられるよう、専用の子オブジェクトで2D再生する。
+    private AudioSource CreateSource(bool loop, string label)
     {
-        AudioSource source = gameObject.AddComponent<AudioSource>();
+        var sourceObject = new GameObject(label);
+        sourceObject.transform.SetParent(transform, false);
+        AudioSource source = sourceObject.AddComponent<AudioSource>();
         source.playOnAwake = false;
         source.outputAudioMixerGroup = outputMixerGroup;
         source.spatialBlend = 0f;
         source.loop = loop;
+        sourceVolumes.Add(source, source.volume);
+        transitionFilters.Add(sourceObject.AddComponent<PlayerSoundTransitionFilter>());
         return source;
     }
 
     // 素材が切り替わったときに再生を切り替える。
-    private static void SetPlayback(AudioSource source, PlayerSoundData.Cue cue, float gain, float pitch)
+    private void SetPlayback(AudioSource source, PlayerSoundData.Cue cue, float gain, float pitch)
     {
         if (source == null) return;
         AudioClip clip = cue.Volume > 0f ? cue.Clip : null;
@@ -319,7 +494,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         }
 
         if (clip == null) return;
-        source.volume = cue.Volume * gain;
+        SetSourceVolume(source, cue.Volume * gain);
         source.pitch = pitch;
         if (!source.isPlaying) source.Play();
     }
@@ -345,14 +520,14 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
             {
                 fade.StartedAt = now;
                 fade.Duration = duration;
-                fade.StartVolume = source.volume;
+                fade.StartVolume = sourceVolumes[source];
             }
 
             // ヒットストップ中も余韻を進め、残り時間が短いほど滑らかに消す。
             float remaining = 1f - Mathf.Clamp01((float)((now - fade.StartedAt) / fade.Duration));
             if (remaining > 0f)
             {
-                source.volume = fade.StartVolume * remaining * remaining;
+                SetSourceVolume(source, fade.StartVolume * remaining * remaining);
                 return;
             }
         }
@@ -367,6 +542,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         diggingFade = default;
         surfaceLayerFade = default;
         enemyDamageFade = default;
+        StopBiteBonusLoop();
         SetPlayback(terrainApproachSource, default, 0f, 1f);
         SetPlayback(surfaceLayerSource, default, 0f, 1f);
         SetPlayback(enemyDamageSource, default, 0f, 1f);
@@ -376,12 +552,119 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         SetPlayback(enemyDiggingStartSource, default, 0f, 1f);
     }
 
-    // コンポーネントを無効にしたとき、音と間隔の状態を初期化する。
-    private void OnDisable()
+    // ゴール時は画面フェードの時間内にプレイヤーSEの減衰を完了させる。
+    internal void FadeOutForGoal(float screenFadeSeconds)
+    {
+        goalReached = true;
+        pendingBattleAreaEntry = null;
+        double now = AudioSettings.dspTime;
+        float duration = Mathf.Min(TransitionFadeOutSeconds, Mathf.Max(0f, screenFadeSeconds));
+        if (transitionTargetsSilence && transitionRamp != null)
+            duration = Mathf.Min(duration, Mathf.Max(0f, (float)(transitionRamp.EndsAt - now)));
+        SetTransitionTarget(true, duration, now);
+    }
+
+    // 操作ロックに合わせ、ゲーム時間に依存しないDSP時刻でフェードを進める。
+    private void UpdateTransitionFade()
+    {
+        bool silent = IsGameplaySoundHeld;
+        double now = AudioSettings.dspTime;
+        if (silent != transitionTargetsSilence)
+            SetTransitionTarget(silent, silent ? TransitionFadeOutSeconds : BattleAreaFadeInSeconds, now);
+        else
+            AdvanceTransitionFade(now);
+    }
+
+    // 現在の出力から新しいフェードを始め、全音源へ同じ開始時刻を渡す。
+    private void SetTransitionTarget(bool silent, float duration, double now)
+    {
+        float from = transitionRamp?.Evaluate(now) ?? 1f;
+        transitionTargetsSilence = silent;
+        transitionRamp = new PlayerSoundTransitionFilter.Ramp(now, duration, from, silent ? 0f : 1f);
+        if (!silent) transitionSourcesStopped = false;
+        foreach (var filter in transitionFilters)
+            if (filter != null) filter.SetRamp(transitionRamp);
+        AdvanceTransitionFade(now);
+    }
+
+    // 出力側の減衰が終了してからループと単発SEを停止する。
+    private void AdvanceTransitionFade(double now)
+    {
+        if (transitionRamp == null) return;
+        transitionGain = transitionRamp.Evaluate(now);
+        if (transitionTargetsSilence && transitionGain == 0f && !transitionSourcesStopped)
+        {
+            StopGameplaySounds();
+            transitionSourcesStopped = true;
+        }
+    }
+
+    // 素材ごとの元の音量を設定する。演出の減衰は波形処理側で行う。
+    private void SetSourceVolume(AudioSource source, float volume)
+    {
+        sourceVolumes[source] = volume;
+        source.volume = volume;
+    }
+
+    // 操作停止・ゴール・無効化で、再生中の単発音とループ音をすべて停止する。
+    private void StopGameplaySounds()
     {
         StopContinuousSounds();
-        if (oneShotSource != null) oneShotSource.Stop();
+        if (oneShotSource != null && oneShotSource.isPlaying) oneShotSource.Stop();
         nextFootstepTime = 0d;
         nextDamageTime = 0d;
+        nextFloorDamageTime = 0d;
+    }
+
+    // 操作ロックでこのBehaviourだけが無効になっても、再生中の音を先にフェードさせる。
+    private void OnDisable()
+    {
+        if (Application.isPlaying && gameObject.activeInHierarchy && IsGameplaySoundHeld)
+        {
+            if (pendingBattleAreaEntry != null && GameplaySequenceLock.IsSequenceLocked)
+                sawBattleAreaLock = true;
+            UpdateTransitionFade();
+            UpdateBiteBonusLoop(false);
+            if (!transitionSourcesStopped && !advancingWhileDisabled)
+                AdvanceFadeWhileDisabled().Forget();
+            return;
+        }
+
+        StopGameplaySounds();
+    }
+
+    // Behaviourが止められている間だけプレイヤーループから減衰を進める。再有効化後はLateUpdateへ戻す。
+    private async UniTask AdvanceFadeWhileDisabled()
+    {
+        advancingWhileDisabled = true;
+        try
+        {
+            while (!transitionSourcesStopped)
+            {
+                bool canceled = await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate, destructionToken)
+                    .SuppressCancellationThrow();
+                if (canceled || this == null || isActiveAndEnabled) return;
+                if (!gameObject.activeInHierarchy)
+                {
+                    StopGameplaySounds();
+                    return;
+                }
+                AdvanceTransitionFade(AudioSettings.dspTime);
+                UpdateBiteBonusLoop(false);
+            }
+        }
+        finally
+        {
+            advancingWhileDisabled = false;
+        }
+    }
+
+    // 後から作成した音源と、進入条件への購読を解放する。
+    private void OnDestroy()
+    {
+        foreach (PlayerHasJoinedCondition entry in battleAreaEntries)
+            if (entry != null) entry.Completed -= QueueBattleAreaEntrySound;
+        foreach (var filter in transitionFilters)
+            if (filter != null) Destroy(filter.gameObject);
     }
 }

@@ -23,6 +23,10 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float bonusActiveSeconds = 3f;
 
+    [Tooltip("ボーナス食い込みが終わってから、敵やダメージ床によるHPダメージを防ぐ猶予です。ゲーム内の秒数で、0にすると無効です。")]
+    [Min(0f)]
+    public float bonusDamageGraceSeconds = 0.15f;
+
     [Tooltip("弱攻撃の初段で本体が重なったとき、敵の当たり判定とプレイヤーの間に空ける横の距離です。")]
     [Min(0f)]
     public float weakAttackSeparationGap = 0.05f;

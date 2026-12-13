@@ -31,7 +31,7 @@ public class ChainsawDiggingParticles : MonoBehaviour
     [SerializeField] private Transform emissionPoint;
 
     [Header("右向き時の噴出角度。左向き時は左右反転")]
-    [Tooltip("0=右、90=上、180=左、270=下")]
+    [Tooltip("平地で右を向いているときの噴出角度です。0=右、90=上、180=左、270=下。坂道ではこの向きに床の傾きを加えます。")]
     [SerializeField, Range(0f, 360f)]
     private float floorAngle = 135f;
 
@@ -156,14 +156,18 @@ public class ChainsawDiggingParticles : MonoBehaviour
             Vector3.forward,
             direction);
 
+        bool isFloor = chainsawDigging.Surface == ChainsawSurface.Floor;
         // 床の右向きは左向きの噴射姿勢全体を反転し、子ごとの放出方向も合わせる。
-        bool mirrorFloor = chainsawDigging.Surface == ChainsawSurface.Floor && facingDirection > 0f;
+        bool mirrorFloor = isFloor && facingDirection > 0f;
         if (mirrorFloor)
         {
             Vector3 leftDirection = new Vector3(-direction.x, direction.y, 0f);
             rotation = Quaternion.AngleAxis(180f, Vector3.up)
                 * Quaternion.FromToRotation(Vector3.forward, leftDirection);
         }
+
+        if (isFloor)
+            rotation = AlignEmissionToFloor(rotation, chainsawDigging.SurfaceNormal);
 
         Vector3 position = emissionPoint.position;
 
@@ -189,6 +193,17 @@ public class ChainsawDiggingParticles : MonoBehaviour
             particleInstance.Play(true);
             isEmitting = true;
         }
+    }
+
+    // 平地での噴出姿勢を、実際に食い込んでいる床のXY平面上の傾きだけ回す。
+    private static Quaternion AlignEmissionToFloor(Quaternion rotation, Vector3 floorNormal)
+    {
+        if (floorNormal.y <= 0f || floorNormal.x == 0f)
+            return rotation;
+
+        // 床の接線は (法線Y, -法線X)。左右反転済みの姿勢へワールドZ軸で傾きを加える。
+        float floorTilt = Mathf.Atan2(-floorNormal.x, floorNormal.y) * Mathf.Rad2Deg;
+        return Quaternion.AngleAxis(floorTilt, Vector3.forward) * rotation;
     }
 
     // 敵専用Prefabを優先し、それ以外はアクセル値で段階を選ぶ。

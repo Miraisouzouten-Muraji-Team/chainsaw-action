@@ -17,7 +17,24 @@ public class ChainsawAccelerator : MonoBehaviour
     private float minPitch => accelerationParameter.minPitch;
     private float maxPitch => accelerationParameter.maxPitch;
 
-    public float CurrentSpeed { get; private set; }
+    private float currentSpeed;
+    internal event System.Action<float, float> SpeedRatioChanged;
+
+    // アクセルが変わったとき、変更の前後を上限に対する割合で通知する。
+    public float CurrentSpeed
+    {
+        get => currentSpeed;
+        private set
+        {
+            float previous = currentSpeed;
+            currentSpeed = value;
+            var listener = SpeedRatioChanged;
+            if (listener == null || accelerationParameter == null || previous == value) return;
+
+            float max = MaxSpeed;
+            listener(Mathf.Clamp01(previous / max), Mathf.Clamp01(value / max));
+        }
+    }
 
     public float MaxSpeed => Mathf.Max(0.01f, maxSpeed);
 
@@ -34,7 +51,7 @@ public class ChainsawAccelerator : MonoBehaviour
     private bool isCharging;
     private float chargeElapsed;
     private float autoDecelerationElapsed;
-    private double lastBonusFloorFixedTime = double.NegativeInfinity;
+    private double lastFloorDecelerationFixedTime = double.NegativeInfinity;
     private double lastDiggingChargeFixedTime = double.NegativeInfinity;
     private float appliedDiggingCharge;
 
@@ -61,7 +78,8 @@ public class ChainsawAccelerator : MonoBehaviour
     public void ResetForRespawn()
     {
         if (accelerationParameter == null) return;
-        CurrentSpeed = minSpeed;
+        // 初期化と復活時の値のセットでは、閾値を跨いだ通知を出さない。
+        currentSpeed = minSpeed;
         isCharging = false;
         chargeElapsed = 0f;
         autoDecelerationElapsed = 0f;
@@ -71,7 +89,7 @@ public class ChainsawAccelerator : MonoBehaviour
         bonusDecelerationStartSpeed = 0f;
         bonusDecelerationTargetSpeed = 0f;
         lastBonusDecelerationFixedTime = float.NegativeInfinity;
-        ResetBonusFloorDeceleration();
+        ResetFloorDeceleration();
     }
 
     // 食い込み中は回転数を上げ、解除後は自動で減速する。
@@ -95,7 +113,7 @@ public class ChainsawAccelerator : MonoBehaviour
 
         autoDecelerationElapsed = 0f;
         double fixedTime = Time.fixedTimeAsDouble;
-        if (!settlingBonus && lastBonusFloorFixedTime != fixedTime)
+        if (!settlingBonus && lastFloorDecelerationFixedTime != fixedTime)
         {
             float speedBeforeCharge = CurrentSpeed;
             TickDiggingCharge(deltaTime);
@@ -105,13 +123,13 @@ public class ChainsawAccelerator : MonoBehaviour
     }
 
     // 床の減速を適用し、実行順に応じて同じ物理更新の食い込み加速を止めるか相殺する。
-    internal void ApplyBonusFloorDeceleration(float amount)
+    internal void ApplyFloorDeceleration(float amount)
     {
         double fixedTime = Time.fixedTimeAsDouble;
-        if (!isActiveAndEnabled || accelerationParameter == null || lastBonusFloorFixedTime == fixedTime)
+        if (!isActiveAndEnabled || accelerationParameter == null || lastFloorDecelerationFixedTime == fixedTime)
             return;
 
-        lastBonusFloorFixedTime = fixedTime;
+        lastFloorDecelerationFixedTime = fixedTime;
         float chargeThisStep = lastDiggingChargeFixedTime == fixedTime ? appliedDiggingCharge : 0f;
         TryConsume(Mathf.Min(CurrentSpeed, amount + chargeThisStep));
         // 次の加速は、床で減速したあとの回転数に対応するカーブ位置から再開する。
@@ -119,9 +137,9 @@ public class ChainsawAccelerator : MonoBehaviour
     }
 
     // 物理更新ごとの加速・床減速の記録を復活時と無効化時に破棄する。
-    private void ResetBonusFloorDeceleration()
+    private void ResetFloorDeceleration()
     {
-        lastBonusFloorFixedTime = double.NegativeInfinity;
+        lastFloorDecelerationFixedTime = double.NegativeInfinity;
         lastDiggingChargeFixedTime = double.NegativeInfinity;
         appliedDiggingCharge = 0f;
     }
@@ -283,7 +301,7 @@ public class ChainsawAccelerator : MonoBehaviour
         }
         isCharging = false;
         autoDecelerationElapsed = 0f;
-        ResetBonusFloorDeceleration();
+        ResetFloorDeceleration();
         CancelBonusDeceleration();
     }
 

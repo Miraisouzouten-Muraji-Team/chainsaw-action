@@ -16,6 +16,7 @@ MonoBehaviour:
   preparationCooldownSeconds: 0.15
   bonusThreshold: 0.8
   bonusActiveSeconds: 500
+  bonusDamageGraceSeconds: 0.15
   weakAttackSeparationGap: 0.1
   floorSpeedDivisor: 3
   floorDashPower: 15
@@ -30,7 +31,7 @@ MonoBehaviour:
   ceilingDashPower: 15
   ceilingEvadeTime: 0.35
   ceilingTipContactTolerance: 0.05
-  wallAndCeilingTipInset: 1
+  wallAndCeilingTipInset: 1.25
   movementEnemyDiggingBufferSeconds: 0.2
   movementEnemyDiggingBufferExtraReach: 0.5
   enemyTipInsetDistance: 1

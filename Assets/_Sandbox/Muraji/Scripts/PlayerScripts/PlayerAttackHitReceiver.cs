@@ -127,7 +127,7 @@ public sealed class PlayerAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
         isActiveAndEnabled && !processingHit &&
         playerHealth != null && playerHealth.isActiveAndEnabled && !playerHealth.IsDead &&
         playerController != null && playerController.isActiveAndEnabled &&
-        !IsDamageInvulnerable && playerController.CanTakeDamage;
+        !IsDamageInvulnerable && playerController.CanTakeDamage && !playerHealth.IsBonusDamageProtected;
 
     // 敵側の衝突通知と同時にHPを減らさず、次の物理更新で取りこぼしを補う。
     public void QueueDiggingBodyContactDamage(Collider other)

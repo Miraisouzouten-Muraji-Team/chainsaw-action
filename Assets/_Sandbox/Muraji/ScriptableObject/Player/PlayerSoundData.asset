@@ -40,9 +40,13 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 56bfecc237114074db88a1f6eb6e8210, type: 3}
     volume: 1
   damage:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: b00a78525a7a9904da793e70663d60f3, type: 3}
     volume: 1
   damageInterval: 0.18
+  floorDamage:
+    clip: {fileID: 0}
+    volume: 0.7
+  floorDamageInterval: 0.3
   collision:
     clip: {fileID: 0}
     volume: 1
@@ -82,10 +86,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
     volume: 1
   wallBiteLoop:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 519deb333ad54524f97075d1349db0c3, type: 3}
     volume: 1
   ceilingBiteLoop:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: b23658915388edc4e95303b541f69e32, type: 3}
     volume: 1
   enemyBiteSwing:
     clip: {fileID: 8300000, guid: bd8dbac8e266b5d4dabf04347a75840b, type: 3}
@@ -95,10 +99,14 @@ MonoBehaviour:
     volume: 1
   biteReleaseFadeSeconds: 0.5
   biteBonus:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 9bacdeb61678abf46921473adc5ce84a, type: 3}
+    volume: 0.5
+  biteBonusStart:
+    clip: {fileID: 8300000, guid: ec2ffc89c380f7f498eb6ba1096cc36f, type: 3}
     volume: 1
+  biteBonusFadeOutSeconds: 0.08
   lightAttackSwing:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 1930a872e88c80f4b8b80ba71c5cc4d1, type: 3}
     volume: 1
   weakAttackDiggingHit2:
     clip: {fileID: 8300000, guid: 80eb42ea07869ce42b9d1c21b8dddcd8, type: 3}
@@ -128,9 +136,11 @@ MonoBehaviour:
     clip: {fileID: 0}
     volume: 1
   death:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: c893d65b326ac244da3a54cdd12f1c47, type: 3}
     volume: 1
   respawn:
     clip: {fileID: 0}
     volume: 1
   lowHealthRatio: 0.2
+  transitionFadeOutSeconds: 1
+  battleAreaFadeInSeconds: 1

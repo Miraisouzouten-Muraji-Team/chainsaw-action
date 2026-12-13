@@ -7,7 +7,7 @@ using UnityEngine.Serialization;
 using UnityEngine.UI;
 using Project.Rendering.Pixel;
 
-// 最後の命中を撮影し、描画フレーム数を基準に画面全体を切り替える。
+// 最後の命中を撮影し、経過時間を基準に画面全体を切り替える。
 [DefaultExecutionOrder(31500)]
 [DisallowMultipleComponent]
 public sealed class LastEnemyImpactDisplay : MonoBehaviour
@@ -71,7 +71,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         public ScreenEffects additionalEffects;
         internal ScreenEffects Effects => additionalEffects | LegacyEffect(kind);
         internal bool Has(ScreenEffects effect) => (Effects & effect) != 0;
-        [Min(1), Tooltip("この種類を連続して映す描画フレーム数です。")]
+        [Min(1), Tooltip("この区間の長さを基準FPS換算のコマ数で指定します。")]
         public int frames;
         [Tooltip("オンにすると、このコマに映す対象を個別に選べます。")]
         public bool selectSubjects;
@@ -159,6 +159,10 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     private int shownFrame;
     private Step[] activeSequence;
     private int activeDelayFrames;
+    private int activeReferenceFps;
+    private double playbackStartTime;
+    // 時刻の差をコマ数に換算するときの境界の丸め誤差を吸収する。
+    private const double FRAME_EPSILON = 0.000001d;
     private float activeOpacityThreshold;
     private float activeMaxEffectViewportSpan;
     private bool playing;
@@ -193,12 +197,14 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         StopPlayback();
         // 演出の途中で共有アセットを編集しても、開始時の設定で最後まで再生する。
         activeSequence = (Step[])configuredSequence.Clone();
+        activeReferenceFps = settings != null ? settings.ReferenceFps : LastEnemyImpactSettings.DEFAULT_REFERENCE_FPS;
         activeDelayFrames = settings != null ? settings.DelayFrames : Mathf.Max(0, delayFrames);
         activeOpacityThreshold = settings != null ? settings.OpacityThreshold : Mathf.Clamp01(opacityThreshold);
         activeMaxEffectViewportSpan = settings != null
             ? settings.MaxEffectViewportSpan : LastEnemyImpactSettings.DEFAULT_MAX_EFFECT_VIEWPORT_SPAN;
         owner = area;
         hitFrame = Time.frameCount;
+        playbackStartTime = Time.unscaledTimeAsDouble;
         hitScene = victim.gameObject.scene;
         needsSnapshot = Array.Exists(activeSequence, step => UsesSubjects(step.kind));
         cameraAtHit = gameplayCamera != null ? gameplayCamera : Camera.main;
@@ -321,6 +327,8 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     public bool Play(LastEnemyImpactArea area)
     {
         if (owner != area) return false;
+        // 物理更新中の命中でも、同じ描画フレームのLateUpdateを時刻の基準にする。
+        if (!playing && hitFrame == Time.frameCount) playbackStartTime = Time.unscaledTimeAsDouble;
         playing = true;
         return true;
     }
@@ -512,7 +520,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         colorMaterial.SetFloat("_OutlinePixels", outlinePixels / zoom);
     }
 
-    // ゲーム時間が停止している間も、描画ごとに一コマ進める。
+    // ゲーム時間の停止中も、カメラの更新後に現在の区間を表示する。
     private void LateUpdate()
     {
         if (!playing) return;
@@ -527,12 +535,19 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         }
     }
 
-    // 開始フレームからの差で区間を求め、同一フレームで二重に進めない。
+    // 待ち時間を含む経過秒数から基準コマを直接求める。飛ばしたコマの描画は行わない。
+    private long GetElapsedFrames()
+    {
+        double seconds = Math.Max(0d, Time.unscaledTimeAsDouble - playbackStartTime);
+        return (long)Math.Floor(seconds * activeReferenceFps + FRAME_EPSILON) - activeDelayFrames;
+    }
+
+    // 同じ描画フレームでは一度だけ処理し、時間を過ぎた区間をまとめて飛ばす。
     private void ShowFrame()
     {
         if (shownFrame == Time.frameCount) return;
         shownFrame = Time.frameCount;
-        int elapsed = Time.frameCount - hitFrame - activeDelayFrames;
+        long elapsed = GetElapsedFrames();
         if (elapsed < 0) { overlay.enabled = false; return; }
         foreach (Step step in activeSequence)
         {
@@ -548,7 +563,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
                 bool gameplayView = UsesGameplayView(step.kind);
                 bool captureColor = gameplayView && step.Has(ScreenEffects.Outline | ScreenEffects.Chromatic | ScreenEffects.Blur | ScreenEffects.Invert);
                 SetColorCapture(captureColor ? cameraAtHit : null);
-                // 描画コマに合わせた揺れなので、ゲーム時間停止中も同じ長さで再生する。
+                // 基準コマに合わせた揺れなので、ゲーム時間停止中も同じ長さで再生する。
                 shakeOffset = (gameplayView || UsesSubjects(step.kind)) && step.Has(ScreenEffects.Shake)
                     ? shakeDistance * (cameraAtHit.transform.right * (elapsed % 2 == 0 ? 1f : -1f) +
                         cameraAtHit.transform.up * (elapsed % 4 < 2 ? 0.35f : -0.35f))

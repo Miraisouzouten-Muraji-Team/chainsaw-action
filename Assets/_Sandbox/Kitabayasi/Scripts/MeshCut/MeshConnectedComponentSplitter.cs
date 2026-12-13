@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 using UnityEngine.Rendering;
 
 /// <summary>
@@ -15,6 +16,8 @@ using UnityEngine.Rendering;
 /// </remarks>
 public sealed class MeshConnectedComponentSplitter
 {
+    private static readonly ProfilerMarker ComponentsMarker = new("Enemy Mesh Cut.Connected Components");
+    private static readonly ProfilerMarker UploadMarker = new("Enemy Mesh Cut.Legacy Mesh Upload");
 
     private const float POSITION_EPSILON_RATIO = 0.00001f;
     private const float MIN_POSITION_EPSILON = 0.000001f;
@@ -163,6 +166,7 @@ public sealed class MeshConnectedComponentSplitter
         out string failureReason,
         List<Vector3> sourceEmissionUv = null)
     {
+        using var profile = ComponentsMarker.Auto();
         {
         int firstComponent = componentMeshes.Count;
 
@@ -441,6 +445,13 @@ public sealed class MeshConnectedComponentSplitter
 
             // Source Vertex Indexは0..Count-1の連続整数なのでHash Dictionaryを使わず直接参照する。
             // Generation配列によりComponent切替時の全配列初期化を不要にする。
+            int batchCount = 0;
+            if (isTrustedWorkingData && componentCount > 1)
+            {
+                for (int component = 0; component < componentCount; component++)
+                    if (componentCounts[component] <= CutPieceMeshData.MaximumTrianglesPerPiece) batchCount++;
+            }
+            using var meshBatch = batchCount > 1 ? new CutPieceMeshData(batchCount) : null;
             {
             for (int componentIndex = 0;
                  componentIndex < componentCount;
@@ -467,7 +478,8 @@ public sealed class MeshConnectedComponentSplitter
                         componentTrianglesBySubMesh,
                         destinationVertexIndexBySourceVertexIndex,
                         destinationVertexGenerationBySourceVertexIndex,
-                        sourceEmissionUv);
+                        sourceEmissionUv,
+                        componentCounts[componentIndex] <= CutPieceMeshData.MaximumTrianglesPerPiece ? meshBatch : null);
 
                 if (componentMesh == null)
                 {
@@ -490,6 +502,7 @@ public sealed class MeshConnectedComponentSplitter
                 return false;
             }
 
+            meshBatch?.Apply();
             failureReason = null;
             return true;
         }
@@ -1061,7 +1074,8 @@ public sealed class MeshConnectedComponentSplitter
         List<List<int>> trianglesBySubMesh,
         int[] destinationVertexIndexBySourceVertexIndex,
         int[] destinationVertexGenerationBySourceVertexIndex,
-        List<Vector3> sourceEmissionUv)
+        List<Vector3> sourceEmissionUv,
+        CutPieceMeshData meshBatch)
     {
         if (groupedTriangleIndices == null ||
             componentTriangleCount <= 0)
@@ -1197,8 +1211,13 @@ public sealed class MeshConnectedComponentSplitter
         {
             mesh.name = $"{meshNamePrefix}_Component_{componentIndex:D2}";
             var bounds = new Bounds((minimum + maximum) * 0.5f, maximum - minimum);
-            PopulatePieceMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
-                sourceTrianglesBySubMesh.Count, sourceEmissionUv != null ? componentEmissionUvScratch : null, bounds);
+            var emissionUv = sourceEmissionUv != null ? componentEmissionUvScratch : null;
+            if (meshBatch != null)
+                meshBatch.Write(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+                    sourceTrianglesBySubMesh.Count, emissionUv, bounds);
+            else
+                PopulatePieceMesh(mesh, vertices, normals, uv, tangents, hasTangents, trianglesBySubMesh,
+                    sourceTrianglesBySubMesh.Count, emissionUv, bounds);
             return mesh;
         }
         catch
@@ -1213,6 +1232,7 @@ public sealed class MeshConnectedComponentSplitter
         List<Vector4> tangents, bool hasTangents, List<List<int>> trianglesBySubMesh,
         int subMeshCount, List<Vector3> emissionUv, Bounds bounds)
     {
+        using var upload = UploadMarker.Auto();
         mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
         // MeshのBoundsはBuilderまたは頂点リマップ処理で算出済み。
         mesh.SetVertices(vertices, 0, vertices.Count, MeshUpdateFlags.DontRecalculateBounds);

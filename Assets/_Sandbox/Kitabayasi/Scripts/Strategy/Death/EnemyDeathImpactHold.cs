@@ -16,6 +16,8 @@ internal sealed class EnemyDeathImpactHold : MonoBehaviour
     private LastEnemyImpactDisplay[] displays;
     private Scene hitScene;
     private Action continuation;
+    private Func<bool> prepareDuringHold;
+    private int captureFrame;
     private Vector3 positionAtHit;
     private Quaternion rotationAtHit;
     private (Transform target, Vector3 position, Quaternion rotation, Vector3 scale)[] localPose;
@@ -41,6 +43,7 @@ internal sealed class EnemyDeathImpactHold : MonoBehaviour
         var hold = enemy.gameObject.AddComponent<EnemyDeathImpactHold>();
         hold.displays = coveringDisplays;
         hold.hitScene = scene;
+        hold.captureFrame = Time.frameCount;
         hold.positionAtHit = enemy.transform.position;
         hold.rotationAtHit = enemy.transform.rotation;
 
@@ -91,7 +94,11 @@ internal sealed class EnemyDeathImpactHold : MonoBehaviour
         ApplyPose();
     }
 
-    internal void ContinueWith(Action action) => continuation = action;
+    internal void ContinueWith(Action action, Func<bool> prepare = null)
+    {
+        continuation = action;
+        prepareDuringHold = prepare;
+    }
 
     private void ApplyPose()
     {
@@ -125,7 +132,22 @@ internal sealed class EnemyDeathImpactHold : MonoBehaviour
         foreach (LastEnemyImpactDisplay display in displays)
         {
             if (IsCoveringScene(display, hitScene))
+            {
+                // 最初の撮影フレームを通過してから、表示を伴わない分割を進める。
+                if (prepareDuringHold != null && Time.frameCount > captureFrame)
+                {
+                    try
+                    {
+                        if (prepareDuringHold()) prepareDuringHold = null;
+                    }
+                    catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+                    {
+                        prepareDuringHold = null;
+                        Debug.LogException(exception, this);
+                    }
+                }
                 return;
+            }
         }
 
         Action beginDeathEffect = continuation;
@@ -153,6 +175,7 @@ internal sealed class EnemyDeathImpactHold : MonoBehaviour
         displays = null;
         localPose = null;
         continuation = null;
+        prepareDuringHold = null;
 
         if (body != null)
         {

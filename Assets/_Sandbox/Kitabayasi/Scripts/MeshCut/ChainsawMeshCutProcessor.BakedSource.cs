@@ -109,6 +109,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     Triangles = faces,
                     SubMeshTriangleCounts = counts
                 };
+                BindBvhVertexIndices(bvh, triangles);
             }
 
             if (reader.Remaining != 0)

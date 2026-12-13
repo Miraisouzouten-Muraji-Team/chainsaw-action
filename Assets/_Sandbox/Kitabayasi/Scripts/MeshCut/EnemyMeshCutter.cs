@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+using System;
+using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Pool;
 using UnityEngine.Serialization;
@@ -177,6 +179,10 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     // 通常切断は同期処理。頂点・候補の状態は呼出し単位で保持する。
     private static ChainsawMeshCutProcessor cutProcessor;
 
+    private static readonly ProfilerMarker ApplyMarker = new("Enemy Mesh Cut.Activate Pieces");
+    private static int lastPreparationFrame = -1;
+    private PreparedNormalCut preparedNormalCut;
+    private bool cancelAfterPreparation;
     private Texture2D cutBoundaryTexture;
     // SetPropertyBlockは値をコピーする。Piece有効化中の再入でも使用中のBlockを共有しない。
     private static readonly ObjectPool<MaterialPropertyBlock> cutPropertyBlockPool =
@@ -230,7 +236,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             PrepareCutSource();
     }
 
-    private void PrepareCutSource()
+    private void PrepareCutSource(Mesh bakedMesh = null)
     {
         Mesh sharedMesh = targetSkinnedMeshRenderer != null
             ? targetSkinnedMeshRenderer.sharedMesh
@@ -239,7 +245,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             cutProcessor ??= new ChainsawMeshCutProcessor();
         ChainsawMeshCutProcessor.PrepareSourceMesh(sharedMesh, targetSkinnedMeshRenderer, gameObject.scene,
             usePrebuiltConnectivity, useTriangleBvh,
-            sharedMesh == preparedSourceMesh ? preparedSourceAsset : null);
+            sharedMesh == preparedSourceMesh ? preparedSourceAsset : null, bakedMesh);
         if (sharedMesh != null && !keepCutSidesAsSinglePieces)
             MeshPlaneSplitter.ReserveComponentOutput(sharedMesh.vertexCount);
     }
@@ -269,30 +275,73 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         return TryCutSamples(trajectory?.Samples, forceSinglePiecePerSide);
     }
 
-    // 死亡処理が所有するWorld軌跡を同期処理中だけ読む。
+    private sealed class PreparedNormalCut : IDisposable
+    {
+        private static readonly Stack<PreparedNormalCut> Pool = new();
+        internal readonly List<Mesh> Pieces = new();
+        internal readonly List<Vector3> LocalTips = new();
+        internal readonly List<Vector3> LocalRoots = new();
+        internal List<Vector4> Emission;
+        internal Mesh Source;
+        internal Mesh SharedSkinnedMesh;
+        internal Renderer Renderer;
+        internal Matrix4x4 SourceToRange;
+        internal ChainsawMeshCutProcessor.SkinnedBvhRefit Refit;
+        internal bool IsBake;
+        internal bool SinglePiecePerSide;
+        internal bool HasComputed;
+        internal bool Succeeded;
+
+        internal static PreparedNormalCut Rent() => Pool.Count > 0 ? Pool.Pop() : new PreparedNormalCut();
+
+        internal void ReleaseSource()
+        {
+            try { Refit?.Dispose(); }
+            finally
+            {
+                Refit = null;
+                if (IsBake) ChainsawMeshCutProcessor.ReturnBakeMesh(Source);
+                Source = null;
+                IsBake = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { ReleaseSource(); }
+            finally
+            {
+                DestroyRuntimeMeshes(Pieces);
+                Pieces.Clear();
+                LocalTips.Clear();
+                LocalRoots.Clear();
+                if (Emission != null) ListPool<Vector4>.Release(Emission);
+                Emission = null;
+                Renderer = null;
+                SharedSkinnedMesh = null;
+                HasComputed = Succeeded = false;
+                if (Pool.Count < 8) Pool.Push(this);
+            }
+        }
+    }
+
     internal bool TryCutSamples(IReadOnlyList<ChainsawBladeTrajectorySample> trajectory, bool forceSinglePiecePerSide)
     {
-        bool useSinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
-        {
-        if (IsCutInProgressOrComplete)
-        {
-            Debug.LogWarning(
-                $"{nameof(EnemyMeshCutter)}: "
-                + "このEnemyはMesh分割中または分割済みです。",
-                this);
+        return TryPrepareCutSamples(trajectory, forceSinglePiecePerSide, precompute: false) &&
+            TryApplyPreparedCut();
+    }
 
+    internal bool TryPrepareCutSamples(IReadOnlyList<ChainsawBladeTrajectorySample> trajectory,
+        bool forceSinglePiecePerSide, bool precompute = true)
+    {
+        if (IsCutInProgressOrComplete || preparedNormalCut != null)
+        {
+            Debug.LogWarning($"{nameof(EnemyMeshCutter)}: このEnemyはMesh分割中または分割済みです。", this);
             return false;
         }
 
-        using var pieceMeshesLease = EnemyCutListPool<Mesh>.Get(out var finalPieceMeshes);
-        Mesh sourceMesh = null;
-        Renderer sourceRenderer = null;
-        bool destroySourceMeshAfterCut = false;
-        bool hasStartedHidingSource = false;
-        bool sourceWasEnabled = false;
-        List<Vector4> cutEmissionData = null;
-        MaterialPropertyBlock cutProperties = null;
         isCreatingPieces = true;
+        PreparedNormalCut cut = null;
         try
         {
             if (!ValidateCutRequest(trajectory, out string failureReason))
@@ -301,149 +350,169 @@ public sealed class EnemyMeshCutter : MonoBehaviour
                 return false;
             }
 
+            cut = PreparedNormalCut.Rent();
+            if (!TryGetCutSource(out cut.Source, out cut.Renderer,
+                    out Matrix4x4 meshToWorld, out cut.IsBake, out failureReason))
+            {
+                LogCutFailure(failureReason);
+                return false;
+            }
+
             if (sourcePreparationDeferred)
             {
-                PrepareCutSource();
+                PrepareCutSource(cut.IsBake ? cut.Source : null);
                 sourcePreparationDeferred = false;
             }
 
-            if (!TryGetCutSource(out sourceMesh, out sourceRenderer,
-                    out Matrix4x4 sourceMeshLocalToWorldMatrix, out destroySourceMeshAfterCut, out failureReason))
+            using var materialsLease = EnemyCutListPool<Material>.Get(out var materials);
+            if (!ValidateSourceMeshMaterialLayout(cut.Source, cut.Renderer, materials, out failureReason))
             {
                 LogCutFailure(failureReason);
                 return false;
             }
 
-            using var materialsLease = EnemyCutListPool<Material>.Get(out var pieceMaterials);
-            if (!ValidateSourceMeshMaterialLayout(
-                    sourceMesh,
-                    sourceRenderer,
-                    pieceMaterials,
-                    out failureReason))
-            {
-                LogCutFailure(failureReason);
-                return false;
-            }
-
-            using var tipPositionsLease = EnemyCutListPool<Vector3>.Get(out var localTipPositions);
-            using var rootPositionsLease = EnemyCutListPool<Vector3>.Get(out var localRootPositions);
-            ConvertTrajectoryToSourceMeshLocalSpace(
-                trajectory,
-                sourceMeshLocalToWorldMatrix.inverse,
-                localTipPositions,
-                localRootPositions);
-
-            Matrix4x4 sourceToCutRangeSpace =
-                transform.worldToLocalMatrix
-                * sourceMeshLocalToWorldMatrix;
-
-            Mesh skinnedSharedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
+            ConvertTrajectoryToSourceMeshLocalSpace(trajectory, meshToWorld.inverse, cut.LocalTips, cut.LocalRoots);
+            cut.SourceToRange = transform.worldToLocalMatrix * meshToWorld;
+            cut.SharedSkinnedMesh = targetSkinnedMeshRenderer != null ? targetSkinnedMeshRenderer.sharedMesh : null;
+            cut.SinglePiecePerSide = keepCutSidesAsSinglePieces || forceSinglePiecePerSide;
             if (cutSurfaceMaterial.HasProperty(CutSurfaceEmissionData.BoundaryTextureId) &&
                 SystemInfo.SupportsTextureFormat(TextureFormat.RGBAFloat))
+                cut.Emission = ListPool<Vector4>.Get();
+
+            if (precompute && useTriangleBvh && cut.IsBake)
             {
-                cutEmissionData = ListPool<Vector4>.Get();
+                cut.Refit = ChainsawMeshCutProcessor.ScheduleSkinnedBvhRefit(cut.Source, cut.SharedSkinnedMesh);
             }
+
+            if (precompute && !isActiveAndEnabled) return false;
+            preparedNormalCut = cut;
+            cut = null;
+            return true;
+        }
+        finally
+        {
+            isCreatingPieces = false;
+            cut?.Dispose();
+        }
+    }
+
+    // インパクトの描画中はジョブ待ちをせず、残りの処理は表示復帰時に同じ入力で完了させる。
+    internal bool AdvancePreparedCut()
+    {
+        var cut = preparedNormalCut;
+        if (cut == null || cut.HasComputed) return true;
+        if (cut.Refit != null && !cut.Refit.IsCompleted) return false;
+        // 同じ描画コマに重い分割を集中させない。演出終了時は残った要求を直ちに完了する。
+        if (lastPreparationFrame == Time.frameCount) return false;
+        lastPreparationFrame = Time.frameCount;
+        isCreatingPieces = true;
+        try { ComputePreparedCut(cut); }
+        finally
+        {
+            isCreatingPieces = false;
+            if (cancelAfterPreparation) CancelPreparedCut();
+        }
+        return true;
+    }
+
+    private void ComputePreparedCut(PreparedNormalCut cut)
+    {
+        if (cut.HasComputed) return;
+        cut.HasComputed = true;
+        try
+        {
             cutProcessor ??= new ChainsawMeshCutProcessor();
-            bool succeeded = cutProcessor.TryCutInto(
-                sourceMesh,
-                usePrebuiltConnectivity,
-                useSinglePiecePerSide,
-                localTipPositions,
-                localRootPositions,
-                cutDirectionSampleCount,
-                sourceToCutRangeSpace,
-                cutRangeAxis,
-                cutRangeMinimumNormalized,
-                cutRangeMaximumNormalized,
-                cutSurfaceUvScale,
-                finalPieceMeshes,
-                out failureReason,
-                useTriangleBvh,
-                skinnedSharedMesh,
-                (skinnedSharedMesh != null ? skinnedSharedMesh : sourceMesh) == preparedSourceMesh ? preparedSourceAsset : null,
-                useCapFastPath,
-                cutEmissionData);
-
+            var asset = (cut.SharedSkinnedMesh != null ? cut.SharedSkinnedMesh : cut.Source) == preparedSourceMesh
+                ? preparedSourceAsset : null;
+            bool succeeded = cutProcessor.TryCutInto(cut.Source, usePrebuiltConnectivity, cut.SinglePiecePerSide,
+                cut.LocalTips, cut.LocalRoots, cutDirectionSampleCount, cut.SourceToRange, cutRangeAxis,
+                cutRangeMinimumNormalized, cutRangeMaximumNormalized, cutSurfaceUvScale, cut.Pieces,
+                out string failureReason, useTriangleBvh, cut.SharedSkinnedMesh, asset, useCapFastPath, cut.Emission, cut.Refit);
             if (!succeeded)
-            {
                 LogCutFailure(failureReason);
-                return false;
-            }
+            else if (cut.Pieces.Count < 2)
+                LogCutFailure("MeshPlaneSplitterの成功後に2個以上の切断Pieceを取得できませんでした。");
+            else
+                cut.Succeeded = true;
+        }
+        finally { cut.ReleaseSource(); }
+    }
 
-            if (finalPieceMeshes.Count < 2)
-            {
-                failureReason =
-                    "MeshPlaneSplitterの成功後に2個以上の切断Pieceを取得できませんでした。";
+    internal bool TryApplyPreparedCut()
+    {
+        var cut = preparedNormalCut;
+        preparedNormalCut = null;
+        if (cut == null) return false;
+        isCreatingPieces = true;
+        try
+        {
+            ComputePreparedCut(cut);
+            if (!cut.Succeeded || cut.Renderer == null) return false;
+            return ApplyCut(cut);
+        }
+        finally
+        {
+            isCreatingPieces = false;
+            cut.Dispose();
+        }
+    }
 
-                LogCutFailure(failureReason);
-                return false;
-            }
+    internal void CancelPreparedCut()
+    {
+        var cut = preparedNormalCut;
+        if (isCreatingPieces && cut != null)
+        {
+            cancelAfterPreparation = true;
+            return;
+        }
+        cancelAfterPreparation = false;
+        preparedNormalCut = null;
+        cut?.Dispose();
+    }
 
-            if (cutEmissionData != null && cutEmissionData.Count > 0)
+    private bool ApplyCut(PreparedNormalCut cut)
+    {
+        using var profile = ApplyMarker.Auto();
+        Renderer sourceRenderer = cut.Renderer;
+        bool sourceWasEnabled = sourceRenderer.enabled;
+        MaterialPropertyBlock cutProperties = null;
+        try
+        {
+            if (cut.Emission != null && cut.Emission.Count > 0)
             {
                 try
                 {
-                    cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cutEmissionData);
+                    cutBoundaryTexture = CutSurfaceEmissionData.CreateTexture(cut.Emission);
                     if (cutBoundaryTexture != null)
                     {
                         cutProperties = cutPropertyBlockPool.Get();
                         CutSurfaceEmissionData.SetBoundaryProperties(cutProperties, cutBoundaryTexture);
                     }
                 }
-                catch (System.Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+                catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
                 {
-                    if (cutProperties != null)
-                        cutPropertyBlockPool.Release(cutProperties);
+                    if (cutProperties != null) cutPropertyBlockPool.Release(cutProperties);
                     cutProperties = null;
                     ReleaseCutBoundaryTexture();
                     Debug.LogException(exception, this);
                 }
             }
-            // Apply後にパック済みListは不要。Piece有効化の前に次の切断へ再利用できるよう返す。
-            if (cutEmissionData != null)
+
+            using var materialsLease = EnemyCutListPool<Material>.Get(out var materials);
+            sourceRenderer.GetSharedMaterials(materials);
+            materials.Add(cutSurfaceMaterial);
+            for (int i = 0; i < cut.Pieces.Count; i++)
             {
-                ListPool<Vector4>.Release(cutEmissionData);
-                cutEmissionData = null;
-            }
-
-            // 発光生成の例外ログは外部の購読処理を呼び得る。Rendererへ設定する直前に再取得する。
-            sourceRenderer.GetSharedMaterials(pieceMaterials);
-            pieceMaterials.Add(cutSurfaceMaterial);
-
-            int pieceCount =
-                finalPieceMeshes.Count;
-
-            {
-            for (int pieceIndex = 0;
-                 pieceIndex < pieceCount;
-                 pieceIndex++)
-            {
-                Mesh pieceMesh =
-                    finalPieceMeshes[pieceIndex];
-
-                EnemyCutPieceShell piece =
-                    EnemyCutPiecePool.Rent(gameObject.scene);
-
-                // Configure中に失敗したPieceも後片付けの対象にする。
+                var piece = EnemyCutPiecePool.Rent(gameObject.scene);
                 pieceObjects.Add(piece);
-                ConfigurePieceObject(
-                    piece,
-                    $"Piece_{pieceIndex:D2}",
-                    pieceMesh,
-                    pieceMaterials,
-                    sourceRenderer,
+                ConfigurePieceObject(piece, $"Piece_{i:D2}", cut.Pieces[i], materials, sourceRenderer,
                     cutProperties: cutProperties);
-
-            }
             }
 
-            sourceWasEnabled = sourceRenderer.enabled;
-            hasStartedHidingSource = true;
             sourceRenderer.enabled = false;
-            // 表示の確定までは一時ListだけがMeshを所有する。
-            runtimePieceMeshes.AddRange(finalPieceMeshes);
+            runtimePieceMeshes.AddRange(cut.Pieces);
+            cut.Pieces.Clear();
             hasCompletedCut = true;
-
             return true;
         }
         finally
@@ -452,31 +521,18 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             {
                 if (!hasCompletedCut)
                 {
-                    try
-                    {
-                        RollbackPieces();
-                    }
+                    try { RollbackPieces(); }
                     finally
                     {
-                        if (hasStartedHidingSource && sourceRenderer != null)
-                            sourceRenderer.enabled = sourceWasEnabled;
-                        DestroyRuntimeMeshes(finalPieceMeshes);
+                        if (sourceRenderer != null) sourceRenderer.enabled = sourceWasEnabled;
                         ReleaseCutBoundaryTexture();
                     }
                 }
             }
             finally
             {
-                isCreatingPieces = false;
-                if (cutProperties != null)
-                    cutPropertyBlockPool.Release(cutProperties);
-                if (cutEmissionData != null)
-                    ListPool<Vector4>.Release(cutEmissionData);
-                if (destroySourceMeshAfterCut)
-                    DestroyRuntimeObject(sourceMesh);
+                if (cutProperties != null) cutPropertyBlockPool.Release(cutProperties);
             }
-        }
-
         }
     }
 
@@ -489,7 +545,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     /// </remarks>
     public bool TryCreateExistingModelPieces(IReadOnlyList<MeshFilter> sourceModels)
     {
-        if (IsCutInProgressOrComplete)
+        if (IsCutInProgressOrComplete || preparedNormalCut != null)
         {
             return false;
         }
@@ -783,30 +839,20 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         out Mesh sourceMesh,
         out Renderer sourceRenderer,
         out Matrix4x4 sourceMeshLocalToWorldMatrix,
-        out bool destroySourceMeshAfterCut,
+        out bool returnBakedMesh,
         out string failureReason)
     {
         sourceMesh = null;
         sourceRenderer = null;
         sourceMeshLocalToWorldMatrix = Matrix4x4.identity;
-        destroySourceMeshAfterCut = false;
+        returnBakedMesh = false;
 
         if (targetSkinnedMeshRenderer != null)
         {
-            // BakeMesh自体が例外を出しても、呼び出し側のfinallyが一時Meshを破棄する。
-            sourceMesh = new Mesh();
-            destroySourceMeshAfterCut = true;
-            sourceMesh.name = $"{targetSkinnedMeshRenderer.name}_DeathBake";
-
-            // useScale=falseではRendererのTransform Scaleが頂点へ反映される。
-            // Scaleを含まない位置・回転だけの行列をMesh LocalToWorldとして使用し、
-            // 軌跡・Cut Range・Piece表示を同じScale焼き込み済み座標へ統一する。
-            targetSkinnedMeshRenderer.BakeMesh(
-                sourceMesh,
-                false);
-
-            sourceMesh.RecalculateBounds();
-
+            sourceMesh = ChainsawMeshCutProcessor.RentBakeMesh();
+            returnBakedMesh = true;
+            // Meshへ焼き込まれたスケールはLocalToWorldへ重ねない。
+            ChainsawMeshCutProcessor.BakeSourceMesh(targetSkinnedMeshRenderer, sourceMesh, recalculateBounds: true);
             sourceRenderer = targetSkinnedMeshRenderer;
             sourceMeshLocalToWorldMatrix =
                 CreateScaleBakedMeshLocalToWorldMatrix(
@@ -841,7 +887,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
 
             // sharedMeshはProject AssetまたはUnityが管理するMeshなので、
             // このEnemyMeshCutterからDestroyしてはいけない。
-            destroySourceMeshAfterCut = false;
+            returnBakedMesh = false;
 
             failureReason = null;
             return true;
@@ -1346,6 +1392,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             ReleasePieceAssets();
         }
     }
+
+    private void OnDisable() => CancelPreparedCut();
 
     private void OnDestroy()
     {

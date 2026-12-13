@@ -128,6 +128,7 @@ public sealed class StandardEnemyDeathStrategy :
         if (impactHold != null && impactHold.IsHolding)
             impactHold.Cancel();
         impactHold = null;
+        enemyMeshCutter?.CancelPreparedCut();
     }
 
     private bool ShouldRunMeshCutDiagnostics
@@ -736,10 +737,19 @@ public sealed class StandardEnemyDeathStrategy :
 
         if (IsWaitingForImpact)
         {
-            // インパクト終了時にPlayerの状態が変わっていても、致死打時点の軌跡で切断する。
-            ChainsawBladeTrajectorySample[] trajectoryAtHit = worldTrajectory.ToArray();
+            bool precompute = canCut && !useExistingModelsForNormalDeath;
+            if (precompute)
+            {
+                try { canCut = enemyMeshCutter.TryPrepareCutSamples(worldTrajectory, forceSinglePiecePerSide); }
+                catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))
+                {
+                    canCut = false;
+                    Debug.LogException(exception, enemyHealth);
+                }
+            }
             impactHold.ContinueWith(() => StartNormalDeathCut(
-                forceSinglePiecePerSide, canCut, trajectoryAtHit, healthBarWorldPosition, burstAtHit));
+                forceSinglePiecePerSide, canCut, null, healthBarWorldPosition, burstAtHit, precompute),
+                precompute && canCut ? enemyMeshCutter.AdvancePreparedCut : null);
             return;
         }
 
@@ -751,7 +761,8 @@ public sealed class StandardEnemyDeathStrategy :
         bool canCut,
         IReadOnlyList<ChainsawBladeTrajectorySample> worldTrajectory,
         Vector3 healthBarWorldPosition,
-        (Vector2 velocity, float directionSign, float? rotationRatio) burstAtHit)
+        (Vector2 velocity, float directionSign, float? rotationRatio) burstAtHit,
+        bool usePreparedCut = false)
     {
         if (!isDeathActive || enemyHealth == null || IsSplitInProgressOrComplete)
             return;
@@ -761,9 +772,12 @@ public sealed class StandardEnemyDeathStrategy :
         {
             if (canCut && enemyMeshCutter != null)
             {
-                cutSucceeded = useExistingModelsForNormalDeath
-                    ? enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels)
-                    : enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
+                if (useExistingModelsForNormalDeath)
+                    cutSucceeded = enemyMeshCutter.TryCreateExistingModelPieces(existingNormalDeathModels);
+                else if (usePreparedCut)
+                    cutSucceeded = enemyMeshCutter.TryApplyPreparedCut();
+                else
+                    cutSucceeded = enemyMeshCutter.TryCutSamples(worldTrajectory, forceSinglePiecePerSide);
             }
         }
         catch (Exception exception) when (EnemyDeathException.IsRecoverable(exception))

@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -12,6 +13,54 @@ public sealed partial class ChainsawMeshCutProcessor
     private static readonly Dictionary<Mesh, PreparedSourceData> preparedSources =
         new Dictionary<Mesh, PreparedSourceData>();
     private static readonly List<Mesh> expiredPreparedSources = new List<Mesh>();
+    private static readonly Stack<Mesh> bakeMeshes = new();
+    private static readonly ProfilerMarker BakeMarker = new("Enemy Mesh Cut.BakeMesh");
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+#if UNITY_EDITOR
+    [UnityEditor.InitializeOnLoadMethod]
+#endif
+    private static void RegisterBakePoolCleanup()
+    {
+        ClearBakePool();
+        Application.quitting -= ClearBakePool;
+        Application.quitting += ClearBakePool;
+#if UNITY_EDITOR
+        UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ClearBakePool;
+        UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ClearBakePool;
+#endif
+    }
+
+    private static void ClearBakePool()
+    {
+        while (bakeMeshes.Count > 0) DestroyBakeMesh(bakeMeshes.Pop());
+    }
+
+    internal static Mesh RentBakeMesh() => bakeMeshes.Count > 0 ? bakeMeshes.Pop() : new Mesh
+    {
+        name = "Enemy Death Bake",
+        hideFlags = HideFlags.HideAndDontSave
+    };
+
+    internal static void BakeSourceMesh(SkinnedMeshRenderer renderer, Mesh destination, bool recalculateBounds)
+    {
+        using var profile = BakeMarker.Auto();
+        renderer.BakeMesh(destination, false);
+        if (recalculateBounds) destination.RecalculateBounds();
+    }
+
+    internal static void ReturnBakeMesh(Mesh mesh)
+    {
+        if (mesh == null) return;
+        if (bakeMeshes.Count < 4) bakeMeshes.Push(mesh);
+        else DestroyBakeMesh(mesh);
+    }
+
+    private static void DestroyBakeMesh(Mesh mesh)
+    {
+        if (Application.isPlaying) UnityEngine.Object.Destroy(mesh);
+        else UnityEngine.Object.DestroyImmediate(mesh);
+    }
 
     private struct PreparedSourceData
     {
@@ -51,7 +100,7 @@ public sealed partial class ChainsawMeshCutProcessor
     internal static void PrepareSourceMesh(
         Mesh sourceMesh, SkinnedMeshRenderer skinnedRenderer, Scene scene,
         bool prebuildConnectivity, bool useTriangleBvh,
-        TextAsset preparedSourceAsset = null)
+        TextAsset preparedSourceAsset = null, Mesh bakedMesh = null)
     {
         if (sourceMesh == null || sourceMesh.vertexCount == 0 || sourceMesh.subMeshCount == 0)
             return;
@@ -86,9 +135,12 @@ public sealed partial class ChainsawMeshCutProcessor
             if (!sourceMesh.isReadable && (buildBvh || buildSkinnedConnectivity && preparedSourceAsset != null))
             {
                 // 元Meshが非ReadableならBakeでIndexを照合する。姿勢で変わる位置は接続データの照合には使わない。
-                temporaryBake = new Mesh();
-                skinnedRenderer.BakeMesh(temporaryBake, false);
-                sampleMesh = temporaryBake;
+                if (bakedMesh == null)
+                {
+                    temporaryBake = RentBakeMesh();
+                    BakeSourceMesh(skinnedRenderer, temporaryBake, recalculateBounds: false);
+                }
+                sampleMesh = bakedMesh != null ? bakedMesh : temporaryBake;
             }
 
             if (!found)
@@ -175,7 +227,7 @@ public sealed partial class ChainsawMeshCutProcessor
                 MatchesBvhTriangles(prepared.Bvh, triangles))
             {
                 prepared.Bvh.Bounds = new BvhBounds[prepared.Bvh.Nodes.Length];
-                UpdateBvhBounds(prepared.Bvh, vertices, triangles, prepared.Bvh.Bounds);
+                UpdateBvhBounds(prepared.Bvh, vertices, prepared.Bvh.Bounds);
             }
 
             if (prepared.Bvh.Nodes != null && (prepared.ReferencedVertices == null || retainGeometry))
@@ -202,13 +254,7 @@ public sealed partial class ChainsawMeshCutProcessor
         }
         finally
         {
-            if (temporaryBake != null)
-            {
-                if (Application.isPlaying)
-                    UnityEngine.Object.Destroy(temporaryBake);
-                else
-                    UnityEngine.Object.DestroyImmediate(temporaryBake);
-            }
+            ReturnBakeMesh(temporaryBake);
         }
     }
 

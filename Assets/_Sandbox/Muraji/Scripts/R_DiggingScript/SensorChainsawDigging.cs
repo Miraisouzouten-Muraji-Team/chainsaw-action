@@ -243,8 +243,19 @@ public class SensorChainsawDigging : MonoBehaviour
 
     // 通常上限に対する現在のアクセルで判定する。最大50なら40以上で成立する。
     private bool MeetsBonusAcceleratorThreshold =>
-        accelerator != null && diggingParameter != null &&
-        accelerator.SpeedRatio >= Mathf.Clamp01(diggingParameter.bonusThreshold);
+        accelerator != null && IsBonusThresholdReached(accelerator.SpeedRatio);
+
+    // 食い込みのボーナス判定と、単発SEの閾値判定で同じ基準を使う。
+    private bool IsBonusThresholdReached(float speedRatio) =>
+        diggingParameter != null && speedRatio >= Mathf.Clamp01(diggingParameter.bonusThreshold);
+
+    // 閾値未満から閾値以上に増えたときだけ単発SEを鳴らす。
+    private void OnAcceleratorRatioChanged(float previous, float current)
+    {
+        if (!isActiveAndEnabled || diggingParameter == null || diggingParameter.bonusActiveSeconds <= 0f) return;
+        if (!IsBonusThresholdReached(previous) && IsBonusThresholdReached(current))
+            playerSound?.PlayBiteBonusStart();
+    }
 
     private bool bonusThresholdUsed;
     private double bonusActiveUntil = double.NegativeInfinity;
@@ -621,6 +632,9 @@ public class SensorChainsawDigging : MonoBehaviour
             accelerator = GetComponentInChildren<ChainsawAccelerator>();
         }
 
+        if (accelerator != null)
+            accelerator.SpeedRatioChanged += OnAcceleratorRatioChanged;
+
         if (playerAnimator == null)
         {
             playerAnimator = GetComponent<PlayerAnimator>();
@@ -979,7 +993,6 @@ public class SensorChainsawDigging : MonoBehaviour
         else if (!bonusThresholdUsed && IsDigging && diggingParameter.bonusActiveSeconds > 0f)
         {
             bonusThresholdUsed = true;
-            playerSound?.PlayBiteBonus();
             bonusActiveUntil = Time.timeAsDouble + diggingParameter.bonusActiveSeconds;
             RefreshBonusDamageGrace();
             // 前回の食い込みを解除したときの追加回避は、新しい発動に持ち越さない。
@@ -2138,6 +2151,13 @@ public class SensorChainsawDigging : MonoBehaviour
             playerAnimator
                 .ReleaseDiggingAnimation();
         }
+    }
+
+    // アクセルに登録した単発SE用の通知を破棄時に解除する。
+    private void OnDestroy()
+    {
+        if (accelerator != null)
+            accelerator.SpeedRatioChanged -= OnAcceleratorRatioChanged;
     }
 
     // コンポーネント停止時に食い込みと回避状態を解除する。

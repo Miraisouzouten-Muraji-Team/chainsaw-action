@@ -2,12 +2,13 @@ using System;
 using System.Threading;
 using UnityEngine;
 
-// AudioSourceごとの波形に、扉演出とゴールで使う音量変化を掛ける。
+// AudioSourceの波形に、場面全体と個別のSEに対する音量変化を掛ける。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(AudioSource))]
 public sealed class PlayerSoundTransitionFilter : MonoBehaviour
 {
     private Ramp ramp;
+    private Ramp cueRamp;
     private int sampleRate;
 
     // フェード開始時の値を固定し、メインスレッドとオーディオスレッドで共有する。
@@ -62,19 +63,31 @@ public sealed class PlayerSoundTransitionFilter : MonoBehaviour
         Volatile.Write(ref ramp, value);
     }
 
-    // 音声バッファ内の各サンプルをDSP時刻に応じて減衰させる。
+    // この音源専用のフェードをオーディオスレッドに渡す。
+    internal void SetCueRamp(Ramp value)
+    {
+        Volatile.Write(ref cueRamp, value);
+    }
+
+    // バッファの開始時点で音量が固定されていれば、各サンプルの時刻計算を省ける。
+    private static bool IsSettled(Ramp value, double now) =>
+        value == null || now >= value.EndsAt || value.Duration <= 0d || value.From == value.To;
+
+    // 音声バッファに、場面共通と個別のフェードを乗算して反映する。
     private void OnAudioFilterRead(float[] data, int channels)
     {
-        Ramp current = Volatile.Read(ref ramp);
-        if (current == null || channels <= 0) return;
+        Ramp transition = Volatile.Read(ref ramp);
+        Ramp cue = Volatile.Read(ref cueRamp);
+        if ((transition == null && cue == null) || channels <= 0) return;
 
         double start = AudioSettings.dspTime;
-        if (start >= current.EndsAt || current.Duration <= 0d || current.From == current.To)
+        if (IsSettled(transition, start) && IsSettled(cue, start))
         {
-            if (current.To == 0f) Array.Clear(data, 0, data.Length);
-            else if (current.To != 1f)
+            float gain = (transition?.To ?? 1f) * (cue?.To ?? 1f);
+            if (gain == 0f) Array.Clear(data, 0, data.Length);
+            else if (gain != 1f)
                 for (int i = 0; i < data.Length; i++)
-                    data[i] *= current.To;
+                    data[i] *= gain;
             return;
         }
 
@@ -82,7 +95,8 @@ public sealed class PlayerSoundTransitionFilter : MonoBehaviour
         if (rate <= 0) return;
         for (int i = 0, sample = 0; i < data.Length; i += channels, sample++)
         {
-            float gain = current.Evaluate(start + sample / (double)rate);
+            double now = start + sample / (double)rate;
+            float gain = (transition?.Evaluate(now) ?? 1f) * (cue?.Evaluate(now) ?? 1f);
             for (int channel = 0; channel < channels; channel++)
                 data[i + channel] *= gain;
         }

@@ -1545,6 +1545,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundPlayer
   soundData: {fileID: 11400000, guid: 8549ab6bf6790014b95239a7eb80868f, type: 2}
+  gimmickSoundData: {fileID: 11400000, guid: 8de12b94f33bbd5459fe2090fadd26cb, type: 2}
   outputMixerGroup: {fileID: 0}
 --- !u!114 &5952893495656786395
 MonoBehaviour:

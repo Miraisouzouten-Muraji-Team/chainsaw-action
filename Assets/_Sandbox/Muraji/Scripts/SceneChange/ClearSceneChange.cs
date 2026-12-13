@@ -41,6 +41,7 @@ public class ClearSceneChange : MonoBehaviour
         if (other.CompareTag("Player"))
         {
             isChangingScene = true;
+            GimmickSoundPlayer.Play(GimmickSoundData.Event.Goal, gameObject.scene);
             PlayerSoundPlayer playerSound = other.GetComponentInParent<PlayerSoundPlayer>();
             if (playerSound != null)
                 playerSound.FadeOutForGoal(fadeDuration);

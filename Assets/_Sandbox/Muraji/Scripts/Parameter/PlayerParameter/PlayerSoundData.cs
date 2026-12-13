@@ -54,10 +54,14 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField] private Cue weakAttackFinisher = new(1f);
     [Tooltip("インパクトフレームの最初のコマを表示したときに一度だけ鳴らす音です。")]
     [SerializeField] private Cue impactFrameStart = new(1f);
-    [Tooltip("SE_Player_Hurt。実際にHPが減ったときに鳴らす音です。")]
-    [SerializeField] private Cue damage = new(1f);
-    [Tooltip("ダメージ床などで被ダメ音が重ならないようにする、最短の再生間隔です。")]
+    [Tooltip("SE_Player_Hurt。敵などからのダメージでHPが減ったときに鳴らす音です。")]
+    [InspectorName("敵などからの被ダメージ"), SerializeField] private Cue damage = new(1f);
+    [Tooltip("敵などからの被弾音が重ならないようにする、最短の再生間隔です。")]
     [SerializeField, Min(0f)] private float damageInterval = 0.18f;
+    [Tooltip("ダメージ床でHPが実際に減ったときのプレイヤー被弾音です。")]
+    [InspectorName("ダメージ床からの被ダメージ"), SerializeField] private Cue floorDamage = new(0.7f);
+    [Tooltip("床に乗り続けた場合、この秒数が経過するまで被弾音を鳴らしません。")]
+    [SerializeField, Min(0f)] private float floorDamageInterval = 0.3f;
     [Tooltip("食い込み中に壁や天井へ強く衝突して、硬直が始まったときに鳴らす音です。")]
     [SerializeField] private Cue collision = new(1f);
 
@@ -102,8 +106,12 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField] private Cue biteRelease = new(1f);
     [Tooltip("食い込み終了後にループ音が消えるまでの秒数です。0にするとすぐ停止します。")]
     [SerializeField, Min(0f)] private float biteReleaseFadeSeconds = 0.2f;
-    [Tooltip("SE_Player_BiteBonus。")]
+    [Tooltip("ボーナス食い込み中だけループするSEです。")]
     [SerializeField] private Cue biteBonus = new(1f);
+    [Tooltip("ボーナス食い込みが発動した瞬間に一度だけ再生するSEです。")]
+    [SerializeField] private Cue biteBonusStart = new(1f);
+    [Tooltip("ボーナス食い込みの条件が外れた直後に減衰を始め、ここで指定した秒数で無音にします。0ならすぐ停止します。")]
+    [SerializeField, Min(0f)] private float biteBonusFadeOutSeconds = 0.08f;
 
     [Header("弱攻撃の振り・連続命中")]
     [Tooltip("SE_Player_LightAttackSwing。")]
@@ -139,12 +147,6 @@ public sealed class PlayerSoundData : ScriptableObject
     [SerializeField, Range(0f, 1f)] private float lowHealthRatio = 0.2f;
     public float LowHealthRatio => lowHealthRatio;
 
-    [Header("バトルエリア")]
-    [Tooltip("進入時の扉演出が終わり、操作が戻ったときのSEです。未指定なら同梱の音を使います。音量0で無効になります。")]
-    [SerializeField] private Cue battleAreaEntry = new(0.65f);
-
-    public Cue BattleAreaEntry => battleAreaEntry;
-
     [Header("場面切り替え")]
     [Tooltip("バトルエリアの扉演出やゴール時に、再生中のプレイヤーSEが消えるまでの実時間です。ゴールでは画面が暗くなるまでの時間が上限です。0ならすぐ止めます。")]
     [SerializeField, Min(0f)] private float transitionFadeOutSeconds = DEFAULT_TRANSITION_FADE_OUT_SECONDS;
@@ -166,6 +168,8 @@ public sealed class PlayerSoundData : ScriptableObject
     public Cue BiteRelease => biteRelease;
     public float BiteReleaseFadeSeconds => Mathf.Max(0f, biteReleaseFadeSeconds);
     public Cue BiteBonus => biteBonus;
+    public Cue BiteBonusStart => biteBonusStart;
+    public float BiteBonusFadeOutSeconds => Mathf.Max(0f, biteBonusFadeOutSeconds);
     public Cue LightAttackSwing => lightAttackSwing;
     public Cue LowHP => lowHP;
     public Cue AutoHealStart => autoHealStart;
@@ -225,6 +229,8 @@ public sealed class PlayerSoundData : ScriptableObject
     public Cue ImpactFrameStart => impactFrameStart;
     public Cue Damage => damage;
     public float DamageInterval => Mathf.Max(0f, damageInterval);
+    public Cue FloorDamage => floorDamage;
+    public float FloorDamageInterval => Mathf.Max(0f, floorDamageInterval);
     public Cue Collision => collision;
     public Cue TerrainDiggingApproach => terrainDiggingApproach;
     public Cue TerrainTipContact => terrainTipContact;

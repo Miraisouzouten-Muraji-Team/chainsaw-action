@@ -369,8 +369,14 @@ public sealed class PlayerHealth : MonoBehaviour
         if (currentHealth < previousHealth)
         {
             if (floorData != null)
+            {
                 ApplyFloorAccelerationLoss(floorData, Time.fixedTimeAsDouble);
-            playerSound?.PlayDamage();
+                playerSound?.PlayFloorDamage();
+            }
+            else
+            {
+                playerSound?.PlayDamage();
+            }
             playerSound?.CheckLowHealth(previousHealth, currentHealth, maxHealth);
             if (IsDead) playerSound?.PlayDeath();
         }

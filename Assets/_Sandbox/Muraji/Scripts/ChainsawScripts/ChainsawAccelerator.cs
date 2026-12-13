@@ -17,7 +17,24 @@ public class ChainsawAccelerator : MonoBehaviour
     private float minPitch => accelerationParameter.minPitch;
     private float maxPitch => accelerationParameter.maxPitch;
 
-    public float CurrentSpeed { get; private set; }
+    private float currentSpeed;
+    internal event System.Action<float, float> SpeedRatioChanged;
+
+    // アクセルが変わったとき、変更の前後を上限に対する割合で通知する。
+    public float CurrentSpeed
+    {
+        get => currentSpeed;
+        private set
+        {
+            float previous = currentSpeed;
+            currentSpeed = value;
+            var listener = SpeedRatioChanged;
+            if (listener == null || accelerationParameter == null || previous == value) return;
+
+            float max = MaxSpeed;
+            listener(Mathf.Clamp01(previous / max), Mathf.Clamp01(value / max));
+        }
+    }
 
     public float MaxSpeed => Mathf.Max(0.01f, maxSpeed);
 
@@ -61,7 +78,8 @@ public class ChainsawAccelerator : MonoBehaviour
     public void ResetForRespawn()
     {
         if (accelerationParameter == null) return;
-        CurrentSpeed = minSpeed;
+        // 初期化と復活時の値のセットでは、閾値を跨いだ通知を出さない。
+        currentSpeed = minSpeed;
         isCharging = false;
         chargeElapsed = 0f;
         autoDecelerationElapsed = 0f;

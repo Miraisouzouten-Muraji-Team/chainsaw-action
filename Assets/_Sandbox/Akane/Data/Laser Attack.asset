@@ -18,7 +18,7 @@ MonoBehaviour:
   minPreferredDistance: 8
   maxPreferredDistance: 15
   distanceTolerance: 0.15
-  recoveryTime: 1
+  recoveryTime: 0.1
   animatorState: Laser
   noShieldAnimatorState: Laser_NoShield
   parameters:
@@ -29,16 +29,16 @@ MonoBehaviour:
     - rid: 6889452243276005457
       type: {class: BossLaserParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
-        shotInterval: 0.5
+        shotInterval: 0.25
         shielded:
-          preparationTime: 1
+          preparationTime: 0.5
           shotCount: 5
-          speed: 10
+          speed: 15
           aimWidth: 3
           damageMultiplier: 0.1
         unshielded:
-          preparationTime: 1
+          preparationTime: 0.1
           shotCount: 8
-          speed: 12.5
+          speed: 20
           aimWidth: 5
           damageMultiplier: 0.1

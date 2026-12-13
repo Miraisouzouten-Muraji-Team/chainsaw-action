@@ -18,7 +18,7 @@ MonoBehaviour:
   minPreferredDistance: 10
   maxPreferredDistance: 20
   distanceTolerance: 0.15
-  recoveryTime: 1
+  recoveryTime: 0.1
   animatorState: ShieldThrow
   noShieldAnimatorState: 
   parameters:
@@ -31,12 +31,12 @@ MonoBehaviour:
       data:
         preparationTime: 0.5
         damageMultiplier: 0.4
-        outboundDuration: 3
-        returnDelay: 4
-        returnMaxSpeed: 10
+        outboundDuration: 1
+        returnDelay: 1
+        returnMaxSpeed: 30
         returnDistance: 0.12
-        arcHeight: 4
-        accelerationDuration: 2
+        arcHeight: 7
+        accelerationDuration: 5
         accelerationCurve:
           serializedVersion: 2
           m_Curve:

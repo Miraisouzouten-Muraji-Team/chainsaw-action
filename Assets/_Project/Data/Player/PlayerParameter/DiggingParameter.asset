@@ -44,10 +44,10 @@ MonoBehaviour:
   bonusDamageMultiplier: 3
   enemyPushPower: 2
   enemyReboundThreshold: 100
-  enemyReboundHits: 15
+  enemyReboundHits: 10
   enemyReboundStunSeconds: 0.3
-  enemyReboundKnockbackSpeed: 0
-  enemyReboundUpwardSpeed: 0
+  enemyReboundKnockbackSpeed: 50
+  enemyReboundUpwardSpeed: 50
   airContactWaitDuration: 1
   wallClimbInputWindow: 0.2
   floorTransitionWallGraceTime: 0.05

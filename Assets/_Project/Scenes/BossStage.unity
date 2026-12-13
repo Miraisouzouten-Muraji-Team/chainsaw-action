@@ -3243,12 +3243,12 @@ GameObject:
   - component: {fileID: 1762068687}
   - component: {fileID: 1762068686}
   m_Layer: 0
-  m_Name: Sphere
+  m_Name: core
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!23 &1762068686
 MeshRenderer:
   m_ObjectHideFlags: 0

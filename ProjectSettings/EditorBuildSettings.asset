@@ -32,6 +32,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/_Sandbox/Yonekura/Scenes/StageSelectScene.unity
     guid: a6053b63e74b99b48bed0e5f030bd185
+  - enabled: 1
+    path: Assets/_Project/Scenes/BossStage.unity
+    guid: da05c3adc550dc54c89ef4f878ac1691
   - enabled: 0
     path: Assets/_Sandbox/Yonekura/Scenes/Stage1Area1.unity
     guid: d2d0ba0c3c3285a478d6c4f1094b2276

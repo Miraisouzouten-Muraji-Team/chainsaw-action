@@ -31,10 +31,16 @@ public sealed class LastEnemyImpactSettings : ScriptableObject
     [Tooltip("画面の幅または高さに対して、どこまで大きなエフェクトを描くかの割合です。0.5なら半分まで描きます。")]
     [Range(0.01f, 1f), SerializeField] private float maxEffectViewportSpan = DEFAULT_MAX_EFFECT_VIEWPORT_SPAN;
 
+    internal const int DEFAULT_REFERENCE_FPS = 60;
+
     [Header("再生")]
-    [Tooltip("致死打から先頭のコマまで待つ描画フレーム数です。0なら命中した画面から開始します。")]
+    [Min(1), InspectorName("基準FPS"), Tooltip("1秒に進める演出コマ数です。60なら6コマで0.1秒です。大きくすると待ち時間と演出が短くなります。")]
+    [SerializeField] private int referenceFps = DEFAULT_REFERENCE_FPS;
+    internal int ReferenceFps => Mathf.Max(1, referenceFps);
+
+    [Tooltip("致死打から先頭のコマまで待つ基準FPS換算のコマ数です。0なら命中した画面から開始します。")]
     [Min(0), SerializeField] private int delayFrames;
-    [Tooltip("上から順に再生します。各コマの種類と表示フレーム数を設定できます。")]
+    [Tooltip("上から順に再生します。各区間の種類と基準FPS換算のコマ数を設定できます。")]
     [SerializeField] private LastEnemyImpactDisplay.Step[] sequence = CreateDefaultSequence();
 
     internal float ChromaticPixels => Mathf.Clamp(chromaticPixels, 0f, 32f);

@@ -18,7 +18,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
         sequence = serializedObject.FindProperty("sequence");
         delay = serializedObject.FindProperty("delayFrames");
         steps = new ReorderableList(serializedObject, sequence, true, true, true, true);
-        steps.drawHeaderCallback = rect => EditorGUI.LabelField(rect, "再生順（命中フレームを0として表示）");
+        steps.drawHeaderCallback = rect => EditorGUI.LabelField(rect, "再生順（基準FPS換算・命中時が0F）");
         steps.drawElementCallback = DrawStep;
         steps.elementHeightCallback = index =>
         {
@@ -48,7 +48,22 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
         serializedObject.Update();
         DrawPropertiesExcluding(serializedObject, "m_Script", "sequence");
         steps.DoLayoutList();
+        DrawDuration();
         serializedObject.ApplyModifiedProperties();
+    }
+
+    // 基準FPSで換算した待ち時間と演出時間を確認できるようにする。
+    private void DrawDuration()
+    {
+        double fps = Mathf.Max(1, serializedObject.FindProperty("referenceFps").intValue);
+        double wait = Mathf.Max(0, delay.intValue) / fps;
+        double duration = 0d;
+        for (int i = 0; i < sequence.arraySize; i++)
+        {
+            var step = sequence.GetArrayElementAtIndex(i);
+            duration += Mathf.Max(1, step.FindPropertyRelative("frames").intValue) / fps;
+        }
+        EditorGUILayout.HelpBox($"開始待ち {wait:F3}秒　演出 {duration:F3}秒　合計 {wait + duration:F3}秒", MessageType.Info);
     }
 
     // 対象の形が映るコマだけに、選択とレイヤー設定を表示する。
@@ -76,7 +91,7 @@ public sealed class LastEnemyImpactSettingsEditor : Editor
         return rows;
     }
 
-    // 再生順、描画フレーム数、対象、拡大率を同じコマの中で編集する。
+    // 再生順、基準コマ数、対象、拡大率を同じコマの中で編集する。
     private void DrawStep(Rect rect, int index, bool active, bool focused)
     {
         int start = delay.intValue;

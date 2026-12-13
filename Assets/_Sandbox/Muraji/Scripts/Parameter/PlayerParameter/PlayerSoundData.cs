@@ -4,10 +4,13 @@ using UnityEngine.Serialization;
 [CreateAssetMenu(fileName = "PlayerSoundData", menuName = "Player/Player Sound Data")]
 public sealed class PlayerSoundData : ScriptableObject
 {
+    internal const float DEFAULT_TRANSITION_FADE_OUT_SECONDS = 0.35f;
+    internal const float DEFAULT_BATTLE_AREA_FADE_IN_SECONDS = 0.3f;
+
     [System.Serializable]
     public struct Cue
     {
-        [Tooltip("再生する音声クリップです。空欄にすると、この音は再生しません。")]
+        [Tooltip("再生する音声クリップです。空欄時に既定音を使う項目は、親の設定欄に記載しています。")]
         [SerializeField] private AudioClip clip;
         [Tooltip("この音だけの音量です。ゲーム全体のSE音量はミキサーで調整します。")]
         [SerializeField, Range(0f, 1f)] private float volume;
@@ -135,6 +138,22 @@ public sealed class PlayerSoundData : ScriptableObject
     [Tooltip("残りHPがこの割合以下に下がった瞬間に警告音を一度鳴らします。")]
     [SerializeField, Range(0f, 1f)] private float lowHealthRatio = 0.2f;
     public float LowHealthRatio => lowHealthRatio;
+
+    [Header("バトルエリア")]
+    [Tooltip("進入時の扉演出が終わり、操作が戻ったときのSEです。未指定なら同梱の音を使います。音量0で無効になります。")]
+    [SerializeField] private Cue battleAreaEntry = new(0.65f);
+
+    public Cue BattleAreaEntry => battleAreaEntry;
+
+    [Header("場面切り替え")]
+    [Tooltip("バトルエリアの扉演出やゴール時に、再生中のプレイヤーSEが消えるまでの実時間です。ゴールでは画面が暗くなるまでの時間が上限です。0ならすぐ止めます。")]
+    [SerializeField, Min(0f)] private float transitionFadeOutSeconds = DEFAULT_TRANSITION_FADE_OUT_SECONDS;
+
+    [Tooltip("バトルエリアの扉演出が終わってから、プレイヤーSEが元の音量に戻るまでの実時間です。0ならすぐ戻します。")]
+    [SerializeField, Min(0f)] private float battleAreaFadeInSeconds = DEFAULT_BATTLE_AREA_FADE_IN_SECONDS;
+
+    public float TransitionFadeOutSeconds => Mathf.Max(0f, transitionFadeOutSeconds);
+    public float BattleAreaFadeInSeconds => Mathf.Max(0f, battleAreaFadeInSeconds);
 
     public Cue Land => land;
     public Cue WallKick => wallKick;

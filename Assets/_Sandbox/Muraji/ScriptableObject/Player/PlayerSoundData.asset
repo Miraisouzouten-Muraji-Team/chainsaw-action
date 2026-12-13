@@ -134,3 +134,8 @@ MonoBehaviour:
     clip: {fileID: 0}
     volume: 1
   lowHealthRatio: 0.2
+  battleAreaEntry:
+    clip: {fileID: 8300000, guid: 8458de50161b8fd4e83c7a1bd196f53f, type: 3}
+    volume: 0.8
+  transitionFadeOutSeconds: 1
+  battleAreaFadeInSeconds: 1

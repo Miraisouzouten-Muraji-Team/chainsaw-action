@@ -32,7 +32,7 @@ public class ClearSceneChange : MonoBehaviour
         ls = GetComponent<LoadScene>();
     }
 
-    // プレイヤーがゴールに入った時点でSEを止め、フェードへ進む。
+    // プレイヤーがゴールに入った時点で、SEと画面のフェードを始める。
     private void OnTriggerEnter(Collider other)
     {
         if (isChangingScene)
@@ -43,7 +43,7 @@ public class ClearSceneChange : MonoBehaviour
             isChangingScene = true;
             PlayerSoundPlayer playerSound = other.GetComponentInParent<PlayerSoundPlayer>();
             if (playerSound != null)
-                playerSound.StopForGoal();
+                playerSound.FadeOutForGoal(fadeDuration);
 
             // 登録されたBehaviourを無効化
             DisableBehaviours();

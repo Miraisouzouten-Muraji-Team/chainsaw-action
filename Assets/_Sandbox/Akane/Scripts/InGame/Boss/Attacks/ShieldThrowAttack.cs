@@ -10,7 +10,7 @@ namespace Project.InGame.Boss
     public sealed class ShieldThrowAttack : BossAttackStrategyBase
     {
         // 1.5 秒クリップの投げ切り (0.75 秒)。
-        private const float ReleasePose = 0.5f;
+        private const float RELEASE_POSE = 0.5f;
 
         public ShieldThrowAttack(BossAttackDefinition definition)
             : base(definition) { }
@@ -32,9 +32,9 @@ namespace Project.InGame.Boss
                     await UniTask.Yield(PlayerLoopTiming.Update, cancellationToken);
                     elapsed += Time.deltaTime;
                     context.Animation.SetShieldThrowProgress(
-                        ReleasePose * Mathf.Clamp01(elapsed / preparationTime));
+                        RELEASE_POSE * Mathf.Clamp01(elapsed / preparationTime));
                 }
-                context.Animation.SetShieldThrowProgress(ReleasePose);
+                context.Animation.SetShieldThrowProgress(RELEASE_POSE);
             }
             else
             {
@@ -48,19 +48,23 @@ namespace Project.InGame.Boss
             Vector3 targetPosition = context.Player.position;
             targetPosition.z = context.Boss.GetPlayerAimPosition().z;
 
-            OpenAttackWindow(context);
-
             await context.Boss.ShieldMotion.ThrowAsync(
                 targetPosition,
                 Definition,
                 parameters,
                 GetAttackDamage(context),
                 UsesAnimationEvents
-                    ? remaining => context.Animation.SetShieldThrowProgress(ReleasePose * remaining)
+                    ? remaining => context.Animation.SetShieldThrowProgress(RELEASE_POSE * remaining)
                     : null,
+                isOpen =>
+                {
+                    if (isOpen)
+                        OpenAttackWindow(context);
+                    else
+                        CloseAttackWindow(context);
+                },
                 cancellationToken);
 
-            CloseAttackWindow(context);
             await DelayAsync(Definition.RecoveryTime, cancellationToken);
         }
 

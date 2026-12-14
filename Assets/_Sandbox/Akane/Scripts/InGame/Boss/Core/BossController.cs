@@ -26,32 +26,25 @@ namespace Project.InGame.Boss
         [SerializeField] private BossLaserController laserController;
         [SerializeField] private Canvas healthBarPrefab;
 
-        [Header("行動設定")]
-        [SerializeField, Min(0f)] private float idleDuration = 2f;
-        [SerializeField, Min(0f)] private float moveSpeed = 4f;
+        [Header("共通パラメータ")]
+        [SerializeField] private BossParameters parameters;
 
-        [Header("盾なし時の行動設定")]
-        [SerializeField, Min(0f)] private float noShieldIdleDuration = 1.5f;
-        [SerializeField, Min(0f)] private float noShieldMoveSpeed = 6f;
-
-        [Header("距離調整設定")]
-        [Tooltip("移動できないと判定するまでの時間。")]
-        [SerializeField, Min(0.1f)]
-        private float blockedMoveTime = 0.5f;
-
-        [Tooltip("距離調整を継続できる最大時間。")]
-        [SerializeField, Min(0.1f)]
-        private float maxDistanceAdjustmentTime = 12f;
+        // 設定アセット未割り当ての既存Prefabの値を引き継ぐ。
+        [SerializeField, HideInInspector] private float idleDuration = 2f;
+        [SerializeField, HideInInspector] private float moveSpeed = 4f;
+        [SerializeField, HideInInspector] private float noShieldIdleDuration = 1.5f;
+        [SerializeField, HideInInspector] private float noShieldMoveSpeed = 6f;
+        [SerializeField, HideInInspector] private float blockedMoveTime = 0.5f;
+        [SerializeField, HideInInspector] private float maxDistanceAdjustmentTime = 12f;
 
         [Header("向きの設定")]
         [SerializeField] private float rightFacingAngle = 0f;
         [SerializeField] private float leftFacingAngle = -180f;
 
-        [SerializeField]
+        [SerializeField, HideInInspector]
         private BossFacingController facing = new();
 
-        [Header("攻撃設定")]
-        [SerializeField]
+        [SerializeField, HideInInspector]
         private List<BossAttackDefinition> attackDefinitions = new();
 
         [Header("アニメーション")]
@@ -61,9 +54,12 @@ namespace Project.InGame.Boss
         [SerializeField]
         private BossAttackTelegraph attackTelegraph;
 
-        [Header("攻撃力")]
-        [SerializeField, Min(0f)]
-        private float attackPower = 50f;
+        [SerializeField, HideInInspector] private float attackPower = 50f;
+
+        [Header("デバッグ")]
+        [Tooltip("エディターと開発ビルドで、指定した攻撃だけを選択する。")]
+        [SerializeField] private bool debugAttackSelection;
+        [SerializeField] private BossAttackType debugAttackType;
 
         private float lastPlayerDirection = 1f;
         private float previousDistance = float.NaN;
@@ -88,7 +84,8 @@ namespace Project.InGame.Boss
         public Transform Player => player;
         public Animator Animator => animator;
 
-        public float AttackPower => attackPower;
+        internal BossParameters Parameters => parameters;
+        public float AttackPower => parameters != null ? parameters.AttackPower : attackPower;
 
         public BossHealth Health { get; private set; }
         public BossShieldController Shield { get; private set; }
@@ -103,7 +100,7 @@ namespace Project.InGame.Boss
         public bool DistanceAdjustmentFinished { get; private set; }
 
         public IReadOnlyList<BossAttackDefinition> AttackDefinitions =>
-            attackDefinitions;
+            parameters != null ? parameters.AttackDefinitions : attackDefinitions;
 
         public BossFacingController Facing => facing;
 
@@ -113,15 +110,15 @@ namespace Project.InGame.Boss
             visualRoot != null;
 
         public float BlockedMoveTime =>
-            Mathf.Max(0.1f, blockedMoveTime);
+            parameters != null ? parameters.BlockedMoveTime : Mathf.Max(0.1f, blockedMoveTime);
 
         public float MaxDistanceAdjustmentTime =>
-            Mathf.Max(0.1f, maxDistanceAdjustmentTime);
+            parameters != null ? parameters.MaxDistanceAdjustmentTime : Mathf.Max(0.1f, maxDistanceAdjustmentTime);
 
         public float IdleDuration =>
             Shield != null && Shield.IsActive
-                ? idleDuration
-                : noShieldIdleDuration;
+                ? (parameters != null ? parameters.IdleDuration : idleDuration)
+                : (parameters != null ? parameters.NoShieldIdleDuration : noShieldIdleDuration);
 
         public float DistanceToPlayer =>
             CalculateHorizontalSurfaceDistance();
@@ -146,7 +143,7 @@ namespace Project.InGame.Boss
                 return 0f;
             }
 
-            return attackPower *
+            return AttackPower *
                 definition.GetDamageMultiplier(hasShield);
         }
 
@@ -171,6 +168,7 @@ namespace Project.InGame.Boss
             outerCollider = GetComponent<Collider>();
 
             facing ??= new BossFacingController();
+            facing.SetParameters(parameters);
             if (visualRoot != null)
                 authoredVisualScale = visualRoot.localScale;
 
@@ -367,7 +365,7 @@ namespace Project.InGame.Boss
             var strategies = new List<IBossAttackStrategy>();
             var registeredTypes = new HashSet<BossAttackType>();
 
-            foreach (BossAttackDefinition definition in attackDefinitions)
+            foreach (BossAttackDefinition definition in AttackDefinitions)
             {
                 if (definition == null)
                 {
@@ -415,8 +413,14 @@ namespace Project.InGame.Boss
         /// </summary>
         public void SelectNextAttack()
         {
-            SelectedAttack =
-                AttackSelector.DrawNext(Shield.IsActive);
+            bool hasShield = Shield.IsActive;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            SelectedAttack = debugAttackSelection
+                ? AttackSelector.GetAttack(debugAttackType, hasShield)
+                : AttackSelector.DrawNext(hasShield);
+#else
+            SelectedAttack = AttackSelector.DrawNext(hasShield);
+#endif
 
             TargetAttackDistance =
                 SelectedAttack?.Definition.DrawPreferredDistance()
@@ -867,8 +871,8 @@ namespace Project.InGame.Boss
 
             float currentMoveSpeed =
                 Shield != null && Shield.IsActive
-                    ? moveSpeed
-                    : noShieldMoveSpeed;
+                    ? (parameters != null ? parameters.MoveSpeed : moveSpeed)
+                    : (parameters != null ? parameters.NoShieldMoveSpeed : noShieldMoveSpeed);
 
             physicsMotor?.SetHorizontalTarget(
                 targetX,

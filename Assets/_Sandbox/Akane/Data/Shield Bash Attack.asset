@@ -32,6 +32,11 @@ MonoBehaviour:
         preparationTime: 0.5
         damageMultiplier: 1
         ascentDuration: 0.5
+        minVerticalSpeed: 2
+        landingEffect:
+          prefab: {fileID: 9099900020627513181, guid: cfe00b9d3078b30449f7bde0c020aee0, type: 3}
+          positionOffset: {x: 0, y: 0, z: 0}
+          lifetime: 4
         airHoldDuration: 0.25
         fallSpeed: 20
         shockwaveWidth: 6

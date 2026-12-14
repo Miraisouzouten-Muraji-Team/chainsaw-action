@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6211174c183e4dd1baec7b997acad21f, type: 3}
+  m_Name: Boss Stage Parameters
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossParameters
+  maxHealth: 2700
+  shieldMaxHealth: 750
+  shieldRespawnTime: 120
+  attackPower: 50
+  idleDuration: 1
+  moveSpeed: 15
+  noShieldIdleDuration: 0.5
+  noShieldMoveSpeed: 12
+  blockedMoveTime: 0.5
+  maxDistanceAdjustmentTime: 12
+  turnDeadZone: 0.5
+  oppositeHoldTime: 0.25
+  turnCooldown: 0.8
+  maxTurnsPerCycle: 1
+  finalCorrectionTime: 0.2
+  overheadClearance: 1
+  attackDefinitions:
+  - {fileID: 11400000, guid: c7c01f88813ca16439bd2bc55736164d, type: 2}
+  - {fileID: 11400000, guid: 58e241d83c85ea54598e93c0a47fa56a, type: 2}
+  - {fileID: 11400000, guid: d669a8276d73a93419785a3b9ba8b603, type: 2}
+  - {fileID: 11400000, guid: 978583625a5c976459afe65bcf13dc35, type: 2}
+  - {fileID: 11400000, guid: f05748565d0271743a373f9b23e4629d, type: 2}

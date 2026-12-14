@@ -9,11 +9,12 @@ namespace Project.InGame.Boss
     [DisallowMultipleComponent]
     public sealed class BossHealth : MonoBehaviour
     {
-        [SerializeField, Min(1f)] private float maxHealth = 500f;
+        [SerializeField, HideInInspector, Min(1f)] private float maxHealth = 500f;
 
+        private BossParameters parameters;
         private float currentHealth;
 
-        public float MaxHealth => maxHealth;
+        public float MaxHealth => parameters != null ? parameters.MaxHealth : maxHealth;
         public float CurrentHealth => currentHealth;
         public bool IsDead => currentHealth <= 0f;
 
@@ -22,7 +23,8 @@ namespace Project.InGame.Boss
 
         private void Awake()
         {
-            currentHealth = maxHealth;
+            parameters = GetComponent<BossController>()?.Parameters;
+            currentHealth = MaxHealth;
         }
 
         /// <summary>
@@ -35,7 +37,7 @@ namespace Project.InGame.Boss
                 return false;
 
             currentHealth = Mathf.Max(0f, currentHealth - damage);
-            HealthChanged?.Invoke(currentHealth, maxHealth);
+            HealthChanged?.Invoke(currentHealth, MaxHealth);
 
             if (IsDead)
                 Died?.Invoke();

@@ -58,6 +58,10 @@ namespace Project.InGame.Boss
 
         [SerializeField] private string noShieldAnimatorState;
 
+        [Header("エフェクト")]
+        [SerializeField] private BossAttackEffect preparationEffect = new();
+        [SerializeField] private BossAttackEffect activeEffect = new();
+
         [SerializeReference]
         private BossAttackParameters parameters;
 
@@ -78,6 +82,9 @@ namespace Project.InGame.Boss
             Mathf.Max(0.01f, distanceTolerance);
 
         public float RecoveryTime => recoveryTime;
+
+        internal BossAttackEffect PreparationEffect => preparationEffect;
+        internal BossAttackEffect ActiveEffect => activeEffect;
 
         public string AnimatorState => animatorState;
         public string NoShieldAnimatorState => noShieldAnimatorState;

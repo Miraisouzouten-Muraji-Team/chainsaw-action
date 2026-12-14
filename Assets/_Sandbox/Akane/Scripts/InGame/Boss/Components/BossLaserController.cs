@@ -78,6 +78,7 @@ namespace Project.InGame.Boss
             projectile.DebugRenderer = GetComponent<BossHitboxDebugRenderer>();
 #endif
             activeProjectiles.Add(projectile);
+            definition.ActiveEffect?.Play(firePoint.position, Quaternion.LookRotation(direction));
         }
 
         /// <summary>

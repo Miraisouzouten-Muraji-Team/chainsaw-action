@@ -20,6 +20,7 @@ namespace Project.InGame.Boss
         private float activeDamage;
         private bool checksMirroredBox;
         private readonly Collider[] overlapResults = new Collider[24];
+        private RaycastHit[] sweepResults;
 
         public bool IsWindowOpen { get; private set; }
         internal bool UsesScreenSpace { get; private set; }
@@ -157,7 +158,7 @@ namespace Project.InGame.Boss
             }
         }
 
-        private void TryHitPlayer(Collider other)
+        private void TryHitPlayer(Collider other, BossAttackBox? contactBox = null)
         {
             if (!IsWindowOpen || activeDefinition == null ||
                 activeDamage <= 0f || other == null || other.isTrigger)
@@ -188,7 +189,7 @@ namespace Project.InGame.Boss
             sharedHitPlayers?.Add(player);
             LastHitAt = Time.realtimeSinceStartup;
 #if UNITY_EDITOR
-            HitBoxAtContact = new BossAttackBox(hitCollider);
+            HitBoxAtContact = contactBox ?? new BossAttackBox(hitCollider);
 #endif
 
             receiver.ReceiveAttackHit(
@@ -201,6 +202,43 @@ namespace Project.InGame.Boss
         public void TryHitCollider(Collider other)
         {
             TryHitPlayer(other);
+        }
+
+        /// <summary>
+        /// Kinematic Rigidbodyの移動区間を箱で掃引し、Triggerが取りこぼす接触を調べる。
+        /// </summary>
+        internal void CheckSweptMovement(Rigidbody body, Vector3 destination)
+        {
+            if (!IsWindowOpen || activeDamage <= 0f || hitPlayers.Count > 0)
+                return;
+
+            Vector3 displacement = destination - body.position;
+            float distance = displacement.magnitude;
+            if (distance <= Mathf.Epsilon)
+                return;
+
+            var box = new BossAttackBox(hitCollider);
+            // 補間表示中でも物理上の始点を基準にする。
+            Vector3 center = box.Center + body.position - body.transform.position;
+            Vector3 direction = displacement / distance;
+            sweepResults ??= new RaycastHit[24];
+            int count = Physics.BoxCastNonAlloc(center, box.HalfExtents, direction,
+                sweepResults, box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+
+            if (count == sweepResults.Length)
+            {
+                RaycastHit[] allHits = Physics.BoxCastAll(center, box.HalfExtents, direction,
+                    box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                foreach (RaycastHit hit in allHits)
+                    TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+                return;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = sweepResults[i];
+                TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+            }
         }
 
         /// <summary>

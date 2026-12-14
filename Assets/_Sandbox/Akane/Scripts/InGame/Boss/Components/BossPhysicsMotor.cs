@@ -21,7 +21,7 @@ namespace Project.InGame.Boss
 
         private Rigidbody body;
         [SerializeField] private Collider bodyCollider;
-        [SerializeField, Min(0f)] private float overheadClearance = 1f;
+        [SerializeField, HideInInspector, Min(0f)] private float overheadClearance = 1f;
         private MotionMode motionMode;
 
         private float targetX;
@@ -32,6 +32,8 @@ namespace Project.InGame.Boss
         private float fallSpeed;
 
         public bool IsGrounded { get; private set; }
+        internal Vector3 LastLandingPoint { get; private set; }
+        private BossParameters parameters;
         public event Action Landed;
 
         /// <summary>
@@ -47,6 +49,7 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
+            parameters = GetComponent<BossController>()?.Parameters;
             bodyCollider ??= GetComponent<Collider>();
         }
 
@@ -96,7 +99,7 @@ namespace Project.InGame.Boss
         /// <summary>
         /// ボス外周の底面がPlayerの頭上へ来る位置まで上昇する。
         /// </summary>
-        public void BeginAscentAbove(Transform target, float duration)
+        public void BeginAscentAbove(Transform target, float duration, float minVerticalSpeed = 0f)
         {
             if (target == null || bodyCollider == null) { return; }
 
@@ -119,7 +122,11 @@ namespace Project.InGame.Boss
             }
 
             float rootToBottom = body.position.y - bodyCollider.bounds.min.y;
-            float targetY = targetTop + overheadClearance + rootToBottom;
+            float clearance = parameters != null ? parameters.OverheadClearance : overheadClearance;
+            float targetY = Mathf.Max(body.position.y, targetTop + clearance + rootToBottom);
+            float ascentHeight = targetY - body.position.y;
+            if (minVerticalSpeed > 0f && ascentHeight > 0f)
+                duration = Mathf.Min(duration, ascentHeight / minVerticalSpeed);
 
             body.useGravity = false;
             IsGrounded = false;
@@ -235,7 +242,8 @@ namespace Project.InGame.Boss
 
             for (int i = 0; i < collision.contactCount; i++)
             {
-                if (collision.GetContact(i).normal.y <= 0.5f)
+                ContactPoint contact = collision.GetContact(i);
+                if (contact.normal.y <= 0.5f)
                     continue;
 
                 bool wasFalling = motionMode == MotionMode.Falling;
@@ -243,6 +251,7 @@ namespace Project.InGame.Boss
 
                 if (wasFalling)
                 {
+                    LastLandingPoint = contact.point;
                     EndScriptedMotion();
                     Landed?.Invoke();
                 }

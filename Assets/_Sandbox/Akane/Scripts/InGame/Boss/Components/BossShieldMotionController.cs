@@ -76,6 +76,7 @@ namespace Project.InGame.Boss
             BossShieldThrowParameters parameters,
             float damage,
             Action<float> onReturnProgress,
+            Action<bool> onHitWindowChanged,
             CancellationToken cancellationToken)
         {
             // 前の投擲が残っていれば停止する。
@@ -115,26 +116,37 @@ namespace Project.InGame.Boss
 
                 // 盾の攻撃・被攻撃・食い込みの判定を、放した時点でプレイヤーの奥行きにそろえる。
                 start.z = targetPosition.z;
+                shieldRoot.position = start;
                 shieldBody.position = start;
 
-                Vector3 destination = ResolveGroundDestination(targetPosition);
+                Vector3 destination = ResolveGroundDestination(targetPosition, out Vector3? groundPoint);
                 Vector3 control = (start + destination) * 0.5f + Vector3.up * parameters.ArcHeight;
+
+                float releaseTime = Time.time;
+                definition.ActiveEffect?.Play(start, shieldBody.rotation);
 
                 // 往路は1回分の命中履歴を持つ。
                 attackHitbox?.OpenHitWindow(definition, damage);
+                token.ThrowIfCancellationRequested();
+                onHitWindowChanged?.Invoke(true);
 
                 await MoveAlongArcAsync(
                     start,
                     control,
                     destination,
                     parameters.OutboundDuration,
+                    parameters.MinVerticalSpeed,
                     token);
 
                 attackHitbox?.CloseHitWindow();
                 token.ThrowIfCancellationRequested();
 
-                // 投擲開始から指定秒数経過後に帰還する。
-                float waitDuration = Mathf.Max(0f, parameters.ReturnDelay - parameters.OutboundDuration);
+                onHitWindowChanged?.Invoke(false);
+                if (groundPoint.HasValue)
+                    parameters.LandingEffect?.Play(groundPoint.Value, Quaternion.identity);
+
+                // 最低速度で着地が早まっても、帰還開始時刻は投擲時点を基準にする。
+                float waitDuration = Mathf.Max(0f, releaseTime + parameters.ReturnDelay - Time.time);
 
                 attackVisuals?.SetShieldReturnCue(true);
                 await DelayAsync(waitDuration, token);
@@ -143,11 +155,15 @@ namespace Project.InGame.Boss
                 token.ThrowIfCancellationRequested();
 
                 // 復路は往路と独立した命中履歴を持つ。
+                parameters.ReturnEffect?.Play(shieldBody.position, shieldBody.rotation);
                 attackHitbox?.OpenHitWindow(definition, damage);
+                token.ThrowIfCancellationRequested();
+                onHitWindowChanged?.Invoke(true);
 
                 await ReturnAlongGroundAsync(parameters, destination.z, onReturnProgress, token);
 
                 attackHitbox?.CloseHitWindow();
+                onHitWindowChanged?.Invoke(false);
             }
             catch (OperationCanceledException)
                 when (token.IsCancellationRequested)
@@ -174,24 +190,68 @@ namespace Project.InGame.Boss
             Vector3 control,
             Vector3 destination,
             float duration,
+            float minVerticalSpeed,
             CancellationToken cancellationToken)
         {
-            duration = Mathf.Max(Time.fixedDeltaTime, duration);
-            float elapsed = 0f;
+            float deltaTime = Time.fixedDeltaTime;
+            float progressStep = deltaTime / Mathf.Max(deltaTime, duration);
+            float minVerticalStep = minVerticalSpeed * deltaTime;
+            float progress = 0f;
 
-            while (elapsed < duration)
+            float rise = control.y - start.y;
+            float curvature = rise - (destination.y - control.y);
+            float apex = curvature > 0f ? Mathf.Clamp01(rise / curvature) : 1f;
+
+            while (progress < 1f)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                elapsed = Mathf.Min(duration, elapsed + Time.fixedDeltaTime);
-                float t = elapsed / duration;
-                Vector3 position = Mathf.Pow(1f - t, 2f) * start +
-                    2f * (1f - t) * t * control +
-                    t * t * destination;
-                shieldBody.MovePosition(position);
-                await UniTask.Yield(PlayerLoopTiming.FixedUpdate, cancellationToken);
+
+                float nextProgress = Mathf.Min(progress + progressStep, 1f);
+                if (minVerticalStep > 0f)
+                {
+                    // 上昇と下降を別々に扱い、頂点や着地点を越えない。
+                    float legEnd = progress < apex ? apex : 1f;
+                    nextProgress = Mathf.Min(nextProgress, legEnd);
+                    float currentHeight = EvaluateHeight(progress);
+                    float endHeight = EvaluateHeight(legEnd);
+                    float requiredStep = Mathf.Min(minVerticalStep, Mathf.Abs(endHeight - currentHeight));
+
+                    // 通常の進み方で速度が足りないときだけ、同じ放物線上で必要な距離まで進める。
+                    if (Mathf.Abs(EvaluateHeight(nextProgress) - currentHeight) < requiredStep)
+                    {
+                        float low = nextProgress;
+                        float high = legEnd;
+                        for (int i = 0; i < 16; i++)
+                        {
+                            float middle = (low + high) * 0.5f;
+                            if (Mathf.Abs(EvaluateHeight(middle) - currentHeight) < requiredStep)
+                                low = middle;
+                            else
+                                high = middle;
+                        }
+
+                        nextProgress = high;
+                    }
+                }
+
+                progress = nextProgress;
+                Vector3 position = Vector3.LerpUnclamped(
+                    Vector3.LerpUnclamped(start, control, progress),
+                    Vector3.LerpUnclamped(control, destination, progress), progress);
+                MoveShield(position, cancellationToken);
+                await UniTask.WaitForFixedUpdate(cancellationToken);
             }
+
+            // 始点からの高さを使い、ワールド座標のオフセットで精度が落ちるのを抑える。
+            float EvaluateHeight(float t) => t * (2f * rise - curvature * t);
         }
 
+        private void MoveShield(Vector3 position, CancellationToken cancellationToken)
+        {
+            attackHitbox?.CheckSweptMovement(shieldBody, position);
+            cancellationToken.ThrowIfCancellationRequested();
+            shieldBody.MovePosition(position);
+        }
 
         /// <summary>
         /// 地形の高さに追従しながら、徐々に加速して盾を戻す。
@@ -202,7 +262,7 @@ namespace Project.InGame.Boss
             Action<float> onReturnProgress,
             CancellationToken cancellationToken)
         {
-            const float CatchBlendDistance = 1.25f;
+            const float CATCH_BLEND_DISTANCE = 1.25f;
             float catchDistance = Mathf.Clamp(parameters.ReturnDistance, 0.01f, 0.2f);
             float initialDistance = Mathf.Max(
                 Mathf.Abs(shieldSocket.position.x - shieldBody.position.x), catchDistance);
@@ -226,22 +286,23 @@ namespace Project.InGame.Boss
                 float maxSpeed = parameters.ReturnMaxSpeed;
                 float speed = Mathf.Lerp(Mathf.Min(0.2f, maxSpeed), maxSpeed, acceleration);
 
-                float nextX = Mathf.MoveTowards(shieldBody.position.x, socketPosition.x, speed * deltaTime);
-                float nextDistance = Mathf.Abs(socketPosition.x - nextX);
-                // 次の物理フレームを待つと、受け取りモーションが先に右手の位置を変えてしまう。
-                if (nextDistance <= catchDistance)
-                    break;
-
-                float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CatchBlendDistance, nextDistance);
+                float distanceToCatch = remaining - catchDistance;
+                float step = Mathf.Min(speed * deltaTime, distanceToCatch);
+                float nextX = Mathf.MoveTowards(shieldBody.position.x, socketPosition.x, step);
+                float nextDistance = remaining - step;
+                float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CATCH_BLEND_DISTANCE, nextDistance);
                 float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, flightDepth), socketPosition.y, catchBlend);
 
-                shieldBody.MovePosition(new Vector3(nextX, nextY, flightDepth));
+                // 受け取り直前の区間まで、プレイヤーと同じ奥行きで判定する。
+                MoveShield(new Vector3(nextX, nextY, flightDepth), cancellationToken);
+                await UniTask.WaitForFixedUpdate(cancellationToken);
+                if (step >= distanceToCatch)
+                    break;
+
                 // 右手が離れる姿勢を経由しても、受け取りモーションは巻き戻さない。
                 returnProgress = Mathf.Min(returnProgress,
                     Mathf.InverseLerp(catchDistance, initialDistance, nextDistance));
                 onReturnProgress?.Invoke(returnProgress);
-
-                await UniTask.Yield(PlayerLoopTiming.FixedUpdate, cancellationToken);
             }
 
             onReturnProgress?.Invoke(0f);
@@ -277,7 +338,7 @@ namespace Project.InGame.Boss
             return hit.point.y + extent;
         }
 
-        private Vector3 ResolveGroundDestination(Vector3 targetPosition)
+        private Vector3 ResolveGroundDestination(Vector3 targetPosition, out Vector3? groundPoint)
         {
             Vector3 rayOrigin = targetPosition + Vector3.up * groundRayHeight;
 
@@ -292,9 +353,11 @@ namespace Project.InGame.Boss
                 float extent = shieldBodyCollider == null
                     ? 0f
                     : shieldBodyCollider.bounds.extents.y;
+                groundPoint = hit.point;
                 return new Vector3(targetPosition.x, hit.point.y + extent, targetPosition.z);
             }
 
+            groundPoint = null;
             return new Vector3(targetPosition.x, shieldBody.position.y, targetPosition.z);
         }
 

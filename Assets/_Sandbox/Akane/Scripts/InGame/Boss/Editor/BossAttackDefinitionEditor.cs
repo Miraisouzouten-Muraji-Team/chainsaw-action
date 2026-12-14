@@ -20,6 +20,8 @@ namespace Project.InGame.Boss.Editor
         private SerializedProperty animatorStateProperty;
         private SerializedProperty noShieldAnimatorStateProperty;
         private SerializedProperty parametersProperty;
+        private SerializedProperty preparationEffectProperty;
+        private SerializedProperty activeEffectProperty;
 
         private void OnEnable()
         {
@@ -52,6 +54,9 @@ namespace Project.InGame.Boss.Editor
 
             parametersProperty =
                 serializedObject.FindProperty("parameters");
+
+            preparationEffectProperty = serializedObject.FindProperty("preparationEffect");
+            activeEffectProperty = serializedObject.FindProperty("activeEffect");
         }
 
         public override void OnInspectorGUI()
@@ -127,6 +132,18 @@ namespace Project.InGame.Boss.Editor
                 "通常ステートが空欄の場合は仮モーションを使用します。\n" +
                 "盾なしステートが空欄の場合は通常ステートを使用します。",
                 MessageType.Info);
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("エフェクト", EditorStyles.boldLabel);
+            EditorGUILayout.PropertyField(preparationEffectProperty, new GUIContent("準備開始"), true);
+            string activeEffectLabel = selectedType switch
+            {
+                BossAttackType.ShieldBash => "落下開始",
+                BossAttackType.ShieldThrow => "盾を放した時",
+                BossAttackType.Laser => "レーザー発射ごと",
+                _ => "攻撃開始"
+            };
+            EditorGUILayout.PropertyField(activeEffectProperty, new GUIContent(activeEffectLabel), true);
 
             if (parametersProperty.managedReferenceValue != null)
             {

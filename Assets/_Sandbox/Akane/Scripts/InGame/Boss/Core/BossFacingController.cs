@@ -10,24 +10,26 @@ namespace Project.InGame.Boss
     public sealed class BossFacingController
     {
         [Tooltip("通常の振り向きを検出しない中心付近の範囲。")]
-        [SerializeField, Min(0f)]
+        [SerializeField, HideInInspector, Min(0f)]
         private float deadZone = 0.5f;
 
         [Tooltip("反対側への連続滞在時間。")]
-        [SerializeField, Min(0f)]
+        [SerializeField, HideInInspector, Min(0f)]
         private float oppositeHoldTime = 0.25f;
 
         [Tooltip("通常の振り向き後のクールダウン。")]
-        [SerializeField, Min(0f)]
+        [SerializeField, HideInInspector, Min(0f)]
         private float turnCooldown = 0.8f;
 
         [Tooltip("1攻撃サイクル内の通常振り向き回数。")]
-        [SerializeField, Min(0)]
+        [SerializeField, HideInInspector, Min(0)]
         private int maxTurnsPerCycle = 1;
 
         [Tooltip("足踏みを再生済みの場合の反転時間。")]
-        [SerializeField, Min(.12f)]
+        [SerializeField, HideInInspector, Min(.12f)]
         private float finalCorrectionTime = 0.2f;
+
+        private BossParameters parameters;
 
         private int direction = 1;
         private int targetDirection = 1;
@@ -57,16 +59,21 @@ namespace Project.InGame.Boss
         public float CooldownRemaining => cooldownRemaining;
 
         public float FinalCorrectionTime =>
-            Mathf.Max(.12f, finalCorrectionTime);
+            parameters != null ? parameters.FinalCorrectionTime : Mathf.Max(0.12f, finalCorrectionTime);
+
+        internal void SetParameters(BossParameters value)
+        {
+            parameters = value;
+        }
 
         public BossStateType ReturnState => returnState;
 
         public bool CanTurn =>
             !isTurning &&
             isPlayerOpposite &&
-            oppositeElapsed >= oppositeHoldTime &&
+            oppositeElapsed >= (parameters != null ? parameters.OppositeHoldTime : oppositeHoldTime) &&
             cooldownRemaining <= 0f &&
-            turnCount < maxTurnsPerCycle;
+            turnCount < (parameters != null ? parameters.MaxTurnsPerCycle : maxTurnsPerCycle);
 
         /// <summary>
         /// モデルの初期方向を設定する。
@@ -103,7 +110,7 @@ namespace Project.InGame.Boss
             }
 
             isPlayerOpposite =
-                playerDeltaX * direction < -deadZone;
+                playerDeltaX * direction < -(parameters != null ? parameters.TurnDeadZone : deadZone);
 
             if (isPlayerOpposite)
             {
@@ -205,7 +212,7 @@ namespace Project.InGame.Boss
 
             isTurning = false;
             IsCorrectionTurn = false;
-            cooldownRemaining = turnCooldown;
+            cooldownRemaining = parameters != null ? parameters.TurnCooldown : turnCooldown;
 
             resumeState = shouldResume
                 ? returnState
@@ -229,7 +236,7 @@ namespace Project.InGame.Boss
             targetDirection = direction;
             resumeState = null;
 
-            cooldownRemaining = turnCooldown;
+            cooldownRemaining = parameters != null ? parameters.TurnCooldown : turnCooldown;
 
             ResetOppositeDetection();
         }

@@ -71,7 +71,7 @@ namespace Project.InGame.Boss
         }
 
         public async UniTask ThrowAsync(
-            Transform target,
+            Vector3 targetPosition,
             BossAttackDefinition definition,
             BossShieldThrowParameters parameters,
             float damage,
@@ -82,7 +82,7 @@ namespace Project.InGame.Boss
             CancelMotion();
 
             if (shieldRoot == null || shieldSocket == null ||
-                shieldBody == null || target == null ||
+                shieldBody == null ||
                 definition == null || parameters == null)
             {
                 Debug.LogError(
@@ -113,7 +113,11 @@ namespace Project.InGame.Boss
                 shieldBody.isKinematic = true;
                 shieldBody.useGravity = false;
 
-                Vector3 destination = ResolveGroundDestination(target.position);
+                // 盾の攻撃・被攻撃・食い込みの判定を、放した時点でプレイヤーの奥行きにそろえる。
+                start.z = targetPosition.z;
+                shieldBody.position = start;
+
+                Vector3 destination = ResolveGroundDestination(targetPosition);
                 Vector3 control = (start + destination) * 0.5f + Vector3.up * parameters.ArcHeight;
 
                 // 往路は1回分の命中履歴を持つ。
@@ -141,7 +145,7 @@ namespace Project.InGame.Boss
                 // 復路は往路と独立した命中履歴を持つ。
                 attackHitbox?.OpenHitWindow(definition, damage);
 
-                await ReturnAlongGroundAsync(parameters, onReturnProgress, token);
+                await ReturnAlongGroundAsync(parameters, destination.z, onReturnProgress, token);
 
                 attackHitbox?.CloseHitWindow();
             }
@@ -194,6 +198,7 @@ namespace Project.InGame.Boss
         /// </summary>
         private async UniTask ReturnAlongGroundAsync(
             BossShieldThrowParameters parameters,
+            float flightDepth,
             Action<float> onReturnProgress,
             CancellationToken cancellationToken)
         {
@@ -228,10 +233,9 @@ namespace Project.InGame.Boss
                     break;
 
                 float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CatchBlendDistance, nextDistance);
-                float nextZ = Mathf.Lerp(shieldBody.position.z, socketPosition.z, catchBlend);
-                float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, nextZ), socketPosition.y, catchBlend);
+                float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, flightDepth), socketPosition.y, catchBlend);
 
-                shieldBody.MovePosition(new Vector3(nextX, nextY, nextZ));
+                shieldBody.MovePosition(new Vector3(nextX, nextY, flightDepth));
                 // 右手が離れる姿勢を経由しても、受け取りモーションは巻き戻さない。
                 returnProgress = Mathf.Min(returnProgress,
                     Mathf.InverseLerp(catchDistance, initialDistance, nextDistance));

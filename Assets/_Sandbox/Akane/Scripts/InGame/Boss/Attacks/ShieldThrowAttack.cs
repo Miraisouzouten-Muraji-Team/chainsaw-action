@@ -42,10 +42,16 @@ namespace Project.InGame.Boss
             }
             context.Boss.Telegraph?.Hide();
 
+            if (context.Player == null)
+                return;
+
+            Vector3 targetPosition = context.Player.position;
+            targetPosition.z = context.Boss.GetPlayerAimPosition().z;
+
             OpenAttackWindow(context);
 
             await context.Boss.ShieldMotion.ThrowAsync(
-                context.Player,
+                targetPosition,
                 Definition,
                 parameters,
                 GetAttackDamage(context),

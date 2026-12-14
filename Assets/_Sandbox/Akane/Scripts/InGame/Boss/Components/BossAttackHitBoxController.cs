@@ -81,12 +81,7 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            hitbox.OpenHitWindow(definition, damage, useScreenSpace: attackType == BossAttackType.VerticalSlash);
-
-            if (attackType == BossAttackType.Thrust || attackType == BossAttackType.VerticalSlash)
-            {
-                weaponHitbox.GetComponent<BossWeaponSweepProbe>()?.CaptureCurrentPose();
-            }
+            hitbox.OpenHitWindow(definition, damage, useScreenSpace: true);
         }
 
         public void CloseHitbox(BossAttackType attackType)
@@ -110,7 +105,7 @@ namespace Project.InGame.Boss
             }
 
             shieldBashHitbox.SetSharedHitHistory(shieldBashHits);
-            shieldBashHitbox.OpenHitWindow(definition, damage);
+            shieldBashHitbox.OpenHitWindow(definition, damage, useScreenSpace: true);
         }
 
         public void EndShieldBash()

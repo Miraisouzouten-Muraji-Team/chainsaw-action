@@ -21,6 +21,10 @@ MonoBehaviour:
   recoveryTime: 0.1
   animatorState: VerticalSlash
   noShieldAnimatorState: VerticalSlash_NoShield
+  activeEffect:
+    prefab: {fileID: 1398397521, guid: 238db80dcf4644e7a92ee218c22ee6f2, type: 3}
+    positionOffset: {x: 0, y: 0, z: 0}
+    lifetime: 1.5
   parameters:
     rid: 6889452243276005461
   references:

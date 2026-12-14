@@ -14,12 +14,34 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 指定した地点にワンショットのエフェクトを生成する。
         /// </summary>
-        internal void Play(Vector3 position, Quaternion rotation)
+        internal void Play(Vector3 position, Quaternion rotation, bool mirrorHorizontally = false)
         {
             if (prefab == null)
                 return;
 
-            GameObject effect = Object.Instantiate(prefab, position + rotation * positionOffset, rotation);
+            Vector3 offset = positionOffset;
+            if (mirrorHorizontally)
+                offset.x = -offset.x;
+
+            GameObject effect = Object.Instantiate(prefab, position + rotation * offset, rotation);
+            if (mirrorHorizontally)
+            {
+                Vector3 scale = effect.transform.localScale;
+                scale.x = -scale.x;
+                effect.transform.localScale = scale;
+
+                // ビルボードはカメラを向くため、子の配置に加えてUVとピボットを反転する。
+                foreach (var renderer in effect.GetComponentsInChildren<ParticleSystemRenderer>(true))
+                {
+                    Vector3 flip = renderer.flip;
+                    flip.x = 1f - flip.x;
+                    renderer.flip = flip;
+
+                    Vector3 pivot = renderer.pivot;
+                    pivot.x = -pivot.x;
+                    renderer.pivot = pivot;
+                }
+            }
             Object.Destroy(effect, Mathf.Max(0.01f, lifetime));
         }
     }

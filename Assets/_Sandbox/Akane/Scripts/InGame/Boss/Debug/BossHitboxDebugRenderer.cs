@@ -387,9 +387,9 @@ namespace Project.InGame.Boss
                     box = hitbox.HitBoxAtContact;
                     return true;
                 case BossHitboxDebugTiming.OnActivation when IsRecent(hitbox.LastOpenedAt):
-                    if (hitbox.LastWindowUsedScreenSpace)
+                    if (hitbox.LastWindowUsedScreenSpace && probe != null)
                     {
-                        if (probe == null || probe.DebugOpeningSweep.OpenedAt != hitbox.LastOpenedAt)
+                        if (probe.DebugOpeningSweep.OpenedAt != hitbox.LastOpenedAt)
                             return false;
                         sweep = probe.DebugOpeningSweep;
                     }
@@ -402,7 +402,7 @@ namespace Project.InGame.Boss
                 sweep = probe.DebugSweep;
                 return true;
             }
-            if (hitbox.UsesScreenSpace)
+            if (hitbox.UsesScreenSpace && probe != null)
                 return false;
 
             box = IsRecent(hitbox.LastInstantCheckAt) ? hitbox.OpenedBox : new BossAttackBox(hitbox.HitCollider);

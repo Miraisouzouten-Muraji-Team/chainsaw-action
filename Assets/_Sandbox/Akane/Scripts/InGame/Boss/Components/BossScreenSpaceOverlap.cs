@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 刃とプレイヤーの判定形状をゲームカメラへ投影して重なりを調べる。
+    /// 攻撃とプレイヤーの判定形状をゲームカメラへ投影して重なりを調べる。
     /// </summary>
     internal sealed class BossScreenSpaceOverlap
     {
@@ -20,6 +20,14 @@ namespace Project.InGame.Boss
         public bool SetBlade(Camera camera, Vector3 center, Vector3 halfExtents, Quaternion rotation)
         {
             return ProjectBox(camera, center, halfExtents, rotation) && SetClippedOutline();
+        }
+
+        internal bool SetSweptBox(Camera camera, BossAttackBox start, BossAttackBox end)
+        {
+            points.Clear();
+            // 始点と終点の箱を含む投影形状で移動区間を判定する。
+            return AppendBox(camera, start.Center, start.HalfExtents, start.Rotation) &&
+                AppendBox(camera, end.Center, end.HalfExtents, end.Rotation) && SetClippedOutline();
         }
 
 #if UNITY_EDITOR
@@ -67,6 +75,11 @@ namespace Project.InGame.Boss
         private bool ProjectBox(Camera camera, Vector3 center, Vector3 halfExtents, Quaternion rotation)
         {
             points.Clear();
+            return AppendBox(camera, center, halfExtents, rotation);
+        }
+
+        private bool AppendBox(Camera camera, Vector3 center, Vector3 halfExtents, Quaternion rotation)
+        {
             for (int i = 0; i < 8; i++)
             {
                 var offset = new Vector3(

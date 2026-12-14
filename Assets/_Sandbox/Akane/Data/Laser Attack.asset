@@ -30,6 +30,10 @@ MonoBehaviour:
       type: {class: BossLaserParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
         shotInterval: 0.25
+        impactEffect:
+          prefab: {fileID: 611251065, guid: bcda155259314965b1fc6a8ec4611f23, type: 3}
+          positionOffset: {x: 0, y: 0, z: 0}
+          lifetime: 1.5
         shielded:
           preparationTime: 0.5
           shotCount: 5

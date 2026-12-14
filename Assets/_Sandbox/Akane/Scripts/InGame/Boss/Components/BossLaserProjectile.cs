@@ -135,7 +135,7 @@ namespace Project.InGame.Boss
                 queryMask,
                 QueryTriggerInteraction.Ignore);
 
-            Collider nearestCollider = null;
+            RaycastHit nearestHit = default;
             float nearestDistance = float.PositiveInfinity;
 
             for (int i = 0; i < hitCount; i++)
@@ -157,24 +157,29 @@ namespace Project.InGame.Boss
                 if (hitBuffer[i].distance < nearestDistance)
                 {
                     nearestDistance = hitBuffer[i].distance;
-                    nearestCollider = candidate;
+                    nearestHit = hitBuffer[i];
                 }
             }
 
-            if (nearestCollider != null)
+            if (nearestHit.collider != null)
             {
-                ResolveHit(nearestCollider);
+                ResolveHit(nearestHit.collider, nearestHit.point);
             }
         }
 
         private void OnTriggerEnter(Collider other)
         {
-            ResolveHit(other);
+            if (other == null)
+                return;
+
+            Vector3 point = other is MeshCollider { convex: false } ? body.position : other.ClosestPoint(body.position);
+            ResolveHit(other, point);
         }
 
         private void OnCollisionEnter(Collision collision)
         {
-            ResolveHit(collision.collider);
+            Vector3 point = collision.contactCount > 0 ? collision.GetContact(0).point : body.position;
+            ResolveHit(collision.collider, point);
         }
 
         /// <summary>
@@ -197,7 +202,7 @@ namespace Project.InGame.Boss
             return stageHit || playerHit;
         }
 
-        private void ResolveHit(Collider other)
+        private void ResolveHit(Collider other, Vector3 point)
         {
             if (!initialized || hitResolved ||
                 !IsValidTarget(other))
@@ -206,6 +211,7 @@ namespace Project.InGame.Boss
             }
 
             hitResolved = true;
+            definition.LaserImpactEffect?.Play(point, Quaternion.LookRotation(direction));
 
             bool playerHit = playerReference.IsPlayerCollider(other);
 

@@ -1827,7 +1827,7 @@ MonoBehaviour:
   shieldMotion: {fileID: 5746588551824421067}
   laserController: {fileID: 5837329782636173046}
   healthBarPrefab: {fileID: 890590750462396345, guid: d9801e0c487f26e43b62e55ef59ce467, type: 3}
-  parameters: {fileID: 11400000, guid: 7d87a4d63b7644cd8ba6b114a0975b73, type: 2}
+  parameters: {fileID: 11400000, guid: 394b249d9263471c9a5442736796bdf8, type: 2}
   rightFacingAngle: 180
   leftFacingAngle: 0
   animationController: {fileID: 8735554094279728835}

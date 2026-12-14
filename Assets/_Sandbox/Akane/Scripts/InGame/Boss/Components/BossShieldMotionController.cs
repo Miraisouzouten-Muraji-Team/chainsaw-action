@@ -126,7 +126,7 @@ namespace Project.InGame.Boss
                 definition.ActiveEffect?.Play(start, shieldBody.rotation);
 
                 // 往路は1回分の命中履歴を持つ。
-                attackHitbox?.OpenHitWindow(definition, damage);
+                attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
 
@@ -156,7 +156,7 @@ namespace Project.InGame.Boss
 
                 // 復路は往路と独立した命中履歴を持つ。
                 parameters.ReturnEffect?.Play(shieldBody.position, shieldBody.rotation);
-                attackHitbox?.OpenHitWindow(definition, damage);
+                attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
 

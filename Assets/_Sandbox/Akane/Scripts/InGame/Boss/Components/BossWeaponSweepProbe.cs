@@ -7,6 +7,7 @@ namespace Project.InGame.Boss
     /// 前回と今回の刃の位置・回転の間を補間し、
     /// 高速回転中の命中漏れを減らす。
     /// </summary>
+    [DefaultExecutionOrder(110)] // PlayerCameraのLateUpdate後に投影する。
     [DisallowMultipleComponent]
     [RequireComponent(typeof(BossAttackHitbox))]
     [RequireComponent(typeof(BoxCollider))]

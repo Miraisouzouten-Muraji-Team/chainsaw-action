@@ -325,13 +325,17 @@ namespace Project.InGame.Boss
 
         private bool TryResolvePlayer()
         {
-            if (player != null)
+            // シーンで子の照準点が指定されている場合も、距離や奥行きはプレイヤー本体から取得する。
+            if (player != null && player.GetComponentInParent<SensorPlayerController>() is { } controller)
             {
+                player = controller.transform;
                 return true;
             }
 
-            return playerReference != null &&
-                playerReference.TryGetPlayerTransform(out player);
+            if (playerReference != null && playerReference.TryGetPlayerTransform(out Transform resolvedPlayer))
+                player = resolvedPlayer;
+
+            return player != null;
         }
 
         private void Update()

@@ -141,7 +141,9 @@ namespace Project.InGame.Boss
         {
             Transform weapon = context.Boss.AttackHitboxes.WeaponRangeSource;
             Vector3 position = weapon != null ? weapon.position : context.Boss.transform.position;
-            Definition.ActiveEffect?.Play(position, GetFacingRotation(context));
+            // 武器エフェクトは画面右向きで作られている。
+            Definition.ActiveEffect?.Play(position, Quaternion.identity,
+                mirrorHorizontally: context.Boss.FacingDirection < 0);
         }
 
         private static Quaternion GetFacingRotation(BossContext context) =>

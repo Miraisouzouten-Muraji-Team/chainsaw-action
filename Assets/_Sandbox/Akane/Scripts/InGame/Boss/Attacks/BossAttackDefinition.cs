@@ -65,6 +65,8 @@ namespace Project.InGame.Boss
         [SerializeReference]
         private BossAttackParameters parameters;
 
+        internal BossAttackEffect LaserImpactEffect => (parameters as BossLaserParameters)?.ImpactEffect;
+
         public BossAttackType Type => type;
         public float Range => Mathf.Max(0.01f, range);
         public bool UsePreferredDistance => usePreferredDistance;

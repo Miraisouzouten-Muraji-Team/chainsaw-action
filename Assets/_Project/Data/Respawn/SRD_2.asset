@@ -14,25 +14,25 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::StageRespawnData
   respawnPoints:
   - areaNumber: 1
-    position: {x: 0, y: 13.09, z: 0}
+    position: {x: -21.05, y: 13.13, z: 0}
     faceRight: 0
   - areaNumber: 2
-    position: {x: 144.69, y: 13.13, z: 0}
+    position: {x: 133.91, y: 13.13, z: 0}
     faceRight: 0
   - areaNumber: 3
-    position: {x: 290.3, y: 46.17, z: 0}
+    position: {x: 290.95, y: 46.17, z: 0}
     faceRight: 0
   - areaNumber: 4
-    position: {x: 442.05, y: 12.15, z: 0}
+    position: {x: 456.05, y: 12.149998, z: 0}
     faceRight: 0
   - areaNumber: 5
-    position: {x: 574.57, y: 12.18, z: 0}
+    position: {x: 584.09, y: 12.179998, z: 0}
     faceRight: 0
   - areaNumber: 6
-    position: {x: 716.2, y: 12.29, z: 0}
+    position: {x: 753.20013, y: 17.29, z: 0}
     faceRight: 0
   - areaNumber: 7
-    position: {x: 869.28, y: 54.2, z: 0}
+    position: {x: 906.2802, y: 59.199997, z: 0}
     faceRight: 0
   fallbackAreaNumber: 1
   deathMotionSeconds: 0.8

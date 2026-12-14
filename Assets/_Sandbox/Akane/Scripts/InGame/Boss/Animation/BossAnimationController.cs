@@ -25,8 +25,6 @@ namespace Project.InGame.Boss
         [SerializeField] private string idleState = "Idle";
         [SerializeField] private string moveForwardState = "MoveForward";
         [SerializeField] private string deadState = "Dead";
-        [Tooltip("振り向きクリップの回転量。正は右回り、負は左回りです。")]
-        [SerializeField] private float turnClipYaw = -220f;
 
         [Header("同期設定")]
         [SerializeField, Min(0.1f)]
@@ -37,10 +35,6 @@ namespace Project.InGame.Boss
 
         private Animator animator;
         private int landingStateHash;
-        private BossAnimationEventReceiver motionReceiver;
-        private bool turnActive;
-        private bool turnStarted;
-        private float turnYaw;
         private bool hasShieldThrowTimeParameter;
         private int activeStateHash;
         private int requestedTriggerHash;
@@ -59,11 +53,7 @@ namespace Project.InGame.Boss
             animator.isActiveAndEnabled &&
             animator.runtimeAnimatorController != null;
 
-        public bool CanPlayTurn => UsesAnimator && motionReceiver != null && motionReceiver.isActiveAndEnabled &&
-            Mathf.Abs(turnClipYaw) > 0.001f && animator.HasState(ANIMATION_LAYER, TurnStateHash);
-
-        public float AuthoredTurnDirection => Mathf.Sign(turnClipYaw);
-        public float TurnProgress => Mathf.Clamp01(turnYaw / turnClipYaw);
+        public bool CanPlayTurn => UsesAnimator && animator.HasState(ANIMATION_LAYER, TurnStateHash);
 
         /// <summary>
         /// BossControllerが保持するAnimatorを登録する。
@@ -74,9 +64,7 @@ namespace Project.InGame.Boss
 
             if (animator != null)
             {
-                motionReceiver = animator.GetComponent<BossAnimationEventReceiver>();
-                // The receiver consumes only the turn's root rotation.
-                animator.applyRootMotion = CanPlayTurn;
+                animator.applyRootMotion = false;
                 foreach (var parameter in animator.parameters)
                 {
                     if (parameter.type == AnimatorControllerParameterType.Float &&
@@ -167,50 +155,31 @@ namespace Project.InGame.Boss
             if (!CanPlayTurn)
                 return false;
 
-            turnYaw = 0f;
-            turnActive = true;
-            turnStarted = false;
-            RequestState("Turn", TurnStateHash, restartIfCurrent: true);
+            ClearRequestedTrigger();
+            animator.speed = 1f;
+            animator.CrossFadeInFixedTime(TurnStateHash, .065f, ANIMATION_LAYER, 0f);
             return true;
         }
 
-        public bool IsTurnFinished()
+        internal bool TryGetTurnProgress(out float progress)
         {
+            progress = 0f;
             if (!CanPlayTurn)
-                return true;
-
-            if (!turnStarted || animator.IsInTransition(ANIMATION_LAYER))
                 return false;
 
-            var state = animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
-            return state.fullPathHash == TurnStateHash && state.normalizedTime >= 1f;
+            var state = animator.IsInTransition(ANIMATION_LAYER)
+                ? animator.GetNextAnimatorStateInfo(ANIMATION_LAYER)
+                : animator.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            if (state.fullPathHash != TurnStateHash)
+                return false;
+
+            progress = Mathf.Clamp01(state.normalizedTime);
+            return true;
         }
 
         public void EndTurn()
         {
-            turnActive = false;
             ClearRequestedTrigger();
-        }
-
-        internal void ReceiveRootMotion(Animator source)
-        {
-            if (!turnActive || source != animator)
-                return;
-
-            var state = source.IsInTransition(ANIMATION_LAYER)
-                ? source.GetNextAnimatorStateInfo(ANIMATION_LAYER)
-                : source.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
-            if (state.fullPathHash != TurnStateHash)
-                return;
-            if (!turnStarted)
-            {
-                if (state.normalizedTime >= 1f)
-                    return;
-                turnStarted = true;
-            }
-
-            Vector3 forward = source.deltaRotation * Vector3.forward;
-            turnYaw += Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
         }
 
         /// <summary>

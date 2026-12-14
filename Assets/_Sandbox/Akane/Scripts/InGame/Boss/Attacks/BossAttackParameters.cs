@@ -65,12 +65,17 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)] private float preparationTime = 0.5f;
         [SerializeField, Min(0f)] private float damageMultiplier = 1f;
         [SerializeField, Min(0.01f)] private float ascentDuration = 1f;
+        [Tooltip("上昇と落下の上下速度の下限（ワールド単位/秒）。0なら元の速度。")]
+        [SerializeField, Min(0f)] private float minVerticalSpeed;
+        [SerializeField] private BossAttackEffect landingEffect;
         [SerializeField, Min(0f)] private float airHoldDuration = 0.5f;
         [SerializeField, Min(0.01f)] private float fallSpeed = 20f;
         [SerializeField, Min(0.01f)] private float shockwaveWidth = 8f;
 
         public override BossAttackType Type => BossAttackType.ShieldBash;
         public float AscentDuration => ascentDuration;
+        public float MinVerticalSpeed => Mathf.Max(0f, minVerticalSpeed);
+        public BossAttackEffect LandingEffect => landingEffect;
         public float AirHoldDuration => airHoldDuration;
         public float FallSpeed => fallSpeed;
         public float ShockwaveWidth => shockwaveWidth;
@@ -95,6 +100,10 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0.01f)] private float returnMaxSpeed = 10f;
         [SerializeField, Min(0f)] private float returnDistance = 0.12f;
         [SerializeField, Min(0f)] private float arcHeight = 4f;
+        [Tooltip("投擲弧で上下に移動する際の速度の下限（ワールド単位/秒）。0なら元の速度。")]
+        [SerializeField, Min(0f)] private float minVerticalSpeed;
+        [SerializeField] private BossAttackEffect landingEffect;
+        [SerializeField] private BossAttackEffect returnEffect;
         [SerializeField, Min(0.01f)] private float accelerationDuration = 2f;
         [SerializeField]
         private AnimationCurve accelerationCurve =
@@ -103,9 +112,12 @@ namespace Project.InGame.Boss
         public override BossAttackType Type => BossAttackType.ShieldThrow;
         public float OutboundDuration => outboundDuration;
         public float ReturnDelay => returnDelay;
-        public float ReturnMaxSpeed => returnMaxSpeed;
+        public float ReturnMaxSpeed => Mathf.Max(0.01f, returnMaxSpeed);
         public float ReturnDistance => returnDistance;
         public float ArcHeight => arcHeight;
+        public float MinVerticalSpeed => Mathf.Max(0f, minVerticalSpeed);
+        public BossAttackEffect LandingEffect => landingEffect;
+        public BossAttackEffect ReturnEffect => returnEffect;
         public float AccelerationDuration => accelerationDuration;
         public AnimationCurve AccelerationCurve => accelerationCurve;
 

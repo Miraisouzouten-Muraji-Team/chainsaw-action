@@ -85,6 +85,7 @@ namespace Project.InGame.Boss
                         Definition,
                         HasShieldAtStart) ?? false;
 
+                Definition.PreparationEffect?.Play(context.Boss.transform.position, GetFacingRotation(context));
                 await ExecuteAsync(context, token);
 
                 if (!token.IsCancellationRequested &&
@@ -135,6 +136,16 @@ namespace Project.InGame.Boss
         protected abstract UniTask ExecuteAsync(
             BossContext context,
             CancellationToken cancellationToken);
+
+        protected void PlayWeaponEffect(BossContext context)
+        {
+            Transform weapon = context.Boss.AttackHitboxes.WeaponRangeSource;
+            Vector3 position = weapon != null ? weapon.position : context.Boss.transform.position;
+            Definition.ActiveEffect?.Play(position, GetFacingRotation(context));
+        }
+
+        private static Quaternion GetFacingRotation(BossContext context) =>
+            Quaternion.LookRotation(Vector3.right * context.Boss.FacingDirection);
 
         /// <summary>
         /// 指定時間経過するまで待機する。

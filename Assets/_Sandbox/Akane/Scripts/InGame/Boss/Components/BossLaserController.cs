@@ -58,7 +58,7 @@ namespace Project.InGame.Boss
 
             if (direction.sqrMagnitude <= 0.0001f)
             {
-                direction = firePoint.right;
+                direction = firePoint.TransformVector(Vector3.left).normalized;
             }
 
             BossLaserProjectile projectile = Instantiate(
@@ -78,6 +78,7 @@ namespace Project.InGame.Boss
             projectile.DebugRenderer = GetComponent<BossHitboxDebugRenderer>();
 #endif
             activeProjectiles.Add(projectile);
+            definition.ActiveEffect?.Play(firePoint.position, Quaternion.LookRotation(direction));
         }
 
         /// <summary>

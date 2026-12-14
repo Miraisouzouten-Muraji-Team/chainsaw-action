@@ -16,8 +16,8 @@ namespace Project.InGame.Boss
         private static readonly int NOISE_OFFSET_ID = Shader.PropertyToID("_NoiseOffset");
 
         [Header("盾の設定")]
-        [SerializeField, Min(1f)] private float maxHealth = 50f;
-        [SerializeField, Min(0f)] private float respawnTime = 20f;
+        [SerializeField, HideInInspector, Min(1f)] private float maxHealth = 50f;
+        [SerializeField, HideInInspector, Min(0f)] private float respawnTime = 20f;
 
         [Header("盾オブジェクト")]
         [SerializeField] private GameObject shieldVisual;
@@ -35,14 +35,18 @@ namespace Project.InGame.Boss
         public bool IsActive { get; private set; }
         public bool IsRestoring { get; private set; }
         public float CurrentHealth => currentHealth;
-        public float MaxHealth => maxHealth;
+        private BossParameters parameters;
+
+        public float MaxHealth => parameters != null ? parameters.ShieldMaxHealth : maxHealth;
+        private float RespawnTime => parameters != null ? parameters.ShieldRespawnTime : respawnTime;
 
         public event Action ShieldBroken;
         public event Action ShieldRestored;
 
         private void Awake()
         {
-            currentHealth = maxHealth;
+            parameters = GetComponent<BossController>()?.Parameters;
+            currentHealth = MaxHealth;
             respawnElapsedTime = 0f;
             IsActive = true;
             IsRestoring = false;
@@ -100,7 +104,7 @@ namespace Project.InGame.Boss
         /// </summary>
         public bool TryRestore()
         {
-            if (!isActiveAndEnabled || IsActive || IsRestoring || respawnElapsedTime < respawnTime)
+            if (!isActiveAndEnabled || IsActive || IsRestoring || respawnElapsedTime < RespawnTime)
             {
                 return false;
             }
@@ -130,7 +134,7 @@ namespace Project.InGame.Boss
 
                 if (!isActiveAndEnabled) { return; }
 
-                currentHealth = maxHealth;
+                currentHealth = MaxHealth;
                 respawnElapsedTime = 0f;
                 IsActive = true;
                 restored = true;
@@ -155,7 +159,7 @@ namespace Project.InGame.Boss
                     SetShieldVisible(false);
 
                     // 中断後も破壊済みのままなら、次の行動区切りで再試行可能。
-                    respawnElapsedTime = respawnTime;
+                    respawnElapsedTime = RespawnTime;
                 }
 
                 IsRestoring = false;
@@ -292,10 +296,12 @@ namespace Project.InGame.Boss
 
             foreach (Collider shieldCollider in shieldColliders)
             {
-                if (shieldCollider != null)
-                {
+                if (shieldCollider == null) { continue; }
+
+                if (shieldCollider.TryGetComponent(out BossWallDiggingDirection wallDirection))
+                    wallDirection.SetAvailable(visible && enableColliders);
+                else
                     shieldCollider.enabled = visible && enableColliders;
-                }
             }
         }
 

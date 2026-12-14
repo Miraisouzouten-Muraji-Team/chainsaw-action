@@ -18,6 +18,9 @@ namespace Project.InGame.Boss
         private EnemyPlayerReference playerReference;
         private BossAttackDefinition activeDefinition;
         private float activeDamage;
+        private bool checksMirroredBox;
+        private readonly Collider[] overlapResults = new Collider[24];
+        private RaycastHit[] sweepResults;
 
         public bool IsWindowOpen { get; private set; }
         internal bool UsesScreenSpace { get; private set; }
@@ -88,7 +91,9 @@ namespace Project.InGame.Boss
             if (UsesScreenSpace)
                 return;
 
-            hitCollider.enabled = true;
+            // 反転したBoxColliderはPhysXが形状を補正するため、反転後の座標で重なりを調べる。
+            checksMirroredBox = hitCollider.transform.localToWorldMatrix.determinant < 0f;
+            hitCollider.enabled = !checksMirroredBox;
             Physics.SyncTransforms();
             CheckCurrentOverlaps();
         }
@@ -100,6 +105,7 @@ namespace Project.InGame.Boss
         {
             IsWindowOpen = false;
             UsesScreenSpace = false;
+            checksMirroredBox = false;
             activeDefinition = null;
             activeDamage = 0f;
             hitPlayers.Clear();
@@ -143,7 +149,16 @@ namespace Project.InGame.Boss
                 TryHitPlayer(other);
         }
 
-        private void TryHitPlayer(Collider other)
+        private void FixedUpdate()
+        {
+            if (checksMirroredBox)
+            {
+                Physics.SyncTransforms();
+                CheckCurrentOverlaps();
+            }
+        }
+
+        private void TryHitPlayer(Collider other, BossAttackBox? contactBox = null)
         {
             if (!IsWindowOpen || activeDefinition == null ||
                 activeDamage <= 0f || other == null || other.isTrigger)
@@ -174,7 +189,7 @@ namespace Project.InGame.Boss
             sharedHitPlayers?.Add(player);
             LastHitAt = Time.realtimeSinceStartup;
 #if UNITY_EDITOR
-            HitBoxAtContact = new BossAttackBox(hitCollider);
+            HitBoxAtContact = contactBox ?? new BossAttackBox(hitCollider);
 #endif
 
             receiver.ReceiveAttackHit(
@@ -190,6 +205,43 @@ namespace Project.InGame.Boss
         }
 
         /// <summary>
+        /// Kinematic Rigidbodyの移動区間を箱で掃引し、Triggerが取りこぼす接触を調べる。
+        /// </summary>
+        internal void CheckSweptMovement(Rigidbody body, Vector3 destination)
+        {
+            if (!IsWindowOpen || activeDamage <= 0f || hitPlayers.Count > 0)
+                return;
+
+            Vector3 displacement = destination - body.position;
+            float distance = displacement.magnitude;
+            if (distance <= Mathf.Epsilon)
+                return;
+
+            var box = new BossAttackBox(hitCollider);
+            // 補間表示中でも物理上の始点を基準にする。
+            Vector3 center = box.Center + body.position - body.transform.position;
+            Vector3 direction = displacement / distance;
+            sweepResults ??= new RaycastHit[24];
+            int count = Physics.BoxCastNonAlloc(center, box.HalfExtents, direction,
+                sweepResults, box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+
+            if (count == sweepResults.Length)
+            {
+                RaycastHit[] allHits = Physics.BoxCastAll(center, box.HalfExtents, direction,
+                    box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                foreach (RaycastHit hit in allHits)
+                    TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+                return;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = sweepResults[i];
+                TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+            }
+        }
+
+        /// <summary>
         /// 現在のBoxColliderと重なっているプレイヤーを調べる。
         /// </summary>
         private void CheckCurrentOverlaps()
@@ -199,15 +251,17 @@ namespace Project.InGame.Boss
                 return;
 
             var box = new BossAttackBox(boxCollider);
-            Collider[] overlaps = Physics.OverlapBox(
-                box.Center,
-                box.HalfExtents,
-                box.Rotation,
-                Physics.AllLayers,
-                QueryTriggerInteraction.Collide);
-
-            foreach (Collider other in overlaps)
-                TryHitPlayer(other);
+            int count = Physics.OverlapBoxNonAlloc(box.Center, box.HalfExtents, overlapResults,
+                box.Rotation, Physics.AllLayers, QueryTriggerInteraction.Collide);
+            if (count == overlapResults.Length)
+            {
+                foreach (Collider other in Physics.OverlapBox(box.Center, box.HalfExtents,
+                             box.Rotation, Physics.AllLayers, QueryTriggerInteraction.Collide))
+                    TryHitPlayer(other);
+                return;
+            }
+            for (int i = 0; i < count; i++)
+                TryHitPlayer(overlapResults[i]);
         }
 
         /// <summary>
@@ -241,11 +295,14 @@ namespace Project.InGame.Boss
         public BossAttackBox(BoxCollider collider)
         {
             Transform target = collider.transform;
-            Vector3 scale = target.lossyScale;
+            Vector3 x = target.TransformVector(Vector3.right);
+            Vector3 y = target.TransformVector(Vector3.up);
+            Vector3 z = target.TransformVector(Vector3.forward);
             Center = target.TransformPoint(collider.center);
             HalfExtents = Vector3.Scale(collider.size * 0.5f,
-                new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-            Rotation = target.rotation;
+                new Vector3(x.magnitude, y.magnitude, z.magnitude));
+            Rotation = z.sqrMagnitude > 0f && y.sqrMagnitude > 0f
+                ? Quaternion.LookRotation(z, y) : target.rotation;
         }
 
         public BossAttackBox(Vector3 center, Vector3 halfExtents, Quaternion rotation)

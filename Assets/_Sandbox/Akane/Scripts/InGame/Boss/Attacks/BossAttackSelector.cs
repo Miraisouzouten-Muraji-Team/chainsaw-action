@@ -42,9 +42,18 @@ namespace Project.InGame.Boss
             return selectedAttack;
         }
 
-        /// <summary>
-        /// 現在使用できる攻撃を集め、順序をシャッフルする。
-        /// </summary>
+        internal IBossAttackStrategy GetAttack(BossAttackType type, bool hasShield)
+        {
+            foreach (IBossAttackStrategy attack in attacks)
+            {
+                if (attack.Definition.Type == type &&
+                    (hasShield || !attack.Definition.RequiresShield))
+                    return attack;
+            }
+
+            return null;
+        }
+
         private void Refill(bool hasShield)
         {
             remainingAttacks.Clear();

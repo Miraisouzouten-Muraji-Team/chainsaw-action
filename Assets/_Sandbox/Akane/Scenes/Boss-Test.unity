@@ -109494,6 +109494,14 @@ PrefabInstance:
       propertyPath: m_LocalPosition.x
       value: -4.03
       objectReference: {fileID: 0}
+    - target: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: parameters
+      value: 
+      objectReference: {fileID: 11400000, guid: 394b249d9263471c9a5442736796bdf8, type: 2}
+    - target: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: debugAttackSelection
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 7895523827098944092, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_IsActive
       value: 1

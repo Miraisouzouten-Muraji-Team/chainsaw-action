@@ -822,7 +822,7 @@ AnimatorState:
   m_MirrorParameterActive: 0
   m_CycleOffsetParameterActive: 0
   m_TimeParameterActive: 0
-  m_Motion: {fileID: 7400000, guid: d1ad415602018a24dbea7a623a347995, type: 2}
+  m_Motion: {fileID: 7400000, guid: b74253d1e2b8abc408e262750c7130e8, type: 2}
   m_Tag: 
   m_SpeedParameter: 
   m_MirrorParameter: 

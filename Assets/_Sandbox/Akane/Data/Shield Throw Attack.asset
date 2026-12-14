@@ -36,6 +36,7 @@ MonoBehaviour:
         returnMaxSpeed: 30
         returnDistance: 0.12
         arcHeight: 7
+        minVerticalSpeed: 1
         accelerationDuration: 5
         accelerationCurve:
           serializedVersion: 2

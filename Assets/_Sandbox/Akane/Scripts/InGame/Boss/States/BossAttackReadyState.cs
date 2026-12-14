@@ -1,5 +1,3 @@
-using UnityEngine;
-
 namespace Project.InGame.Boss
 {
     /// <summary>
@@ -8,11 +6,7 @@ namespace Project.InGame.Boss
     /// </summary>
     public sealed class BossAttackReadyState : IBossState
     {
-        private const float ROTATION_TOLERANCE = 0.1f;
-
         private readonly BossContext context;
-
-        private float correctionElapsed;
 
         public BossStateType Type => BossStateType.AttackReady;
 
@@ -25,15 +19,7 @@ namespace Project.InGame.Boss
         {
             var boss = context.Boss;
 
-            bool resumed =
-                boss.Facing.ConsumeResume(
-                    BossStateType.AttackReady);
-
-            if (!resumed)
-            {
-                correctionElapsed = 0f;
-            }
-
+            boss.Facing.ConsumeResume(BossStateType.AttackReady);
             boss.PhysicsMotor?.StopHorizontal();
         }
 
@@ -53,16 +39,9 @@ namespace Project.InGame.Boss
             int desiredDirection =
                 boss.GetAttackFacingDirection();
 
-            Quaternion targetRotation =
-                boss.GetFacingRotation(desiredDirection);
-
-            float angle = Quaternion.Angle(
-                boss.FacingRotation,
-                targetRotation);
-
             // 既にプレイヤー方向を向いている場合は
             // そのまま攻撃を開始する。
-            if (angle <= ROTATION_TOLERANCE)
+            if (desiredDirection == boss.FacingDirection)
             {
                 BeginAttack();
                 return;
@@ -76,52 +55,9 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            // 最終振り向き中にPlayerが再び移動した場合は、
-            // Turnモーションを繰り返さず短時間で補正する。
-            UpdateFinalCorrection(
-                targetRotation,
-                deltaTime);
-        }
-
-        /// <summary>
-        /// 制限時間内でプレイヤー方向へ回転する。
-        /// </summary>
-        private void UpdateFinalCorrection(
-            Quaternion targetRotation,
-            float deltaTime)
-        {
-            var boss = context.Boss;
-
-            float maxTime =
-                boss.Facing.FinalCorrectionTime;
-
-            correctionElapsed += deltaTime;
-
-            // 補正時間を超えた場合は最終方向を確定する。
-            if (maxTime <= 0f ||
-                correctionElapsed >= maxTime)
-            {
-                BeginAttack();
-                return;
-            }
-
-            // 最大180度の回転を指定時間内に完了させる。
-            float correctionSpeed =
-                180f / maxTime;
-
-            Quaternion rotation =
-                Quaternion.RotateTowards(
-                    boss.FacingRotation,
-                    targetRotation,
-                    correctionSpeed * deltaTime);
-
-            boss.SetFacingRotation(rotation);
-
-            if (Quaternion.Angle(rotation, targetRotation)
-                <= ROTATION_TOLERANCE)
-            {
-                BeginAttack();
-            }
+            // 足踏み済みなら、立て直しの反転だけを一度行う。
+            if (!boss.TryStartFinalFacingCorrection(desiredDirection))
+                CancelAttack();
         }
 
         /// <summary>
@@ -136,8 +72,6 @@ namespace Project.InGame.Boss
                 CancelAttack();
                 return;
             }
-
-            boss.ConfirmAttackFacing();
 
             boss.StateMachine.ChangeState(
                 BossStateType.Attack);

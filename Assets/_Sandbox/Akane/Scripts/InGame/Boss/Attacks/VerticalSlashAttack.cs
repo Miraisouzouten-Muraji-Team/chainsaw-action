@@ -45,6 +45,7 @@ namespace Project.InGame.Boss
             context.Boss.Telegraph?.Hide();
 
             // 2. 半円状の振りと真下切り下ろしを実行する。
+            PlayWeaponEffect(context);
             OpenAttackWindow(context);
 
             hitboxes.OpenHitbox(

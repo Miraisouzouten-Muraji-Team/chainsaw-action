@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// Animation Eventとルート回転をボスのモーション制御へ転送する。
+    /// Animation Eventをボスのモーション制御へ転送する。
     /// Animatorと同じGameObjectに配置する。
     /// </summary>
     [DisallowMultipleComponent]
@@ -37,9 +37,5 @@ namespace Project.InGame.Boss
                 animationEvent);
         }
 
-        private void OnAnimatorMove()
-        {
-            animationController?.ReceiveRootMotion(animator);
-        }
     }
 }

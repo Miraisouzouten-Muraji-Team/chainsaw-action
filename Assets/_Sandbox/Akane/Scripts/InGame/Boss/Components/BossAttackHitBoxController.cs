@@ -25,6 +25,8 @@ namespace Project.InGame.Boss
         [Header("刃の見た目")]
         [SerializeField] private Transform weaponRangeSource;
 
+        internal Vector3 ShieldAttackPosition =>
+            shieldBashHitbox != null ? shieldBashHitbox.transform.position : transform.position;
         public Transform WeaponRangeSource => weaponRangeSource;
         public BossVerticalSlashRange SlashRange => verticalSlashRange;
 

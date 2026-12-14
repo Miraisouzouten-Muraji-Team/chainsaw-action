@@ -30,7 +30,7 @@ namespace Project.InGame.Boss
             await DelayAsync(preparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
 
-            motor.BeginAscentAbove(context.Player, parameters.AscentDuration);
+            motor.BeginAscentAbove(context.Player, parameters.AscentDuration, parameters.MinVerticalSpeed);
 
             float ascentElapsed = 0f;
             while (motor.IsAscending)
@@ -65,7 +65,8 @@ namespace Project.InGame.Boss
             float damage = GetAttackDamage(context);
             hitboxes.BeginShieldBash(Definition, damage);
             OpenAttackWindow(context);
-            motor.BeginFall(parameters.FallSpeed);
+            Definition.ActiveEffect?.Play(hitboxes.ShieldAttackPosition, Quaternion.identity);
+            motor.BeginFall(Mathf.Max(parameters.FallSpeed, parameters.MinVerticalSpeed));
 
             float fallElapsed = 0f;
             while (!motor.IsGrounded)
@@ -87,6 +88,7 @@ namespace Project.InGame.Boss
                 }
             }
 
+            parameters.LandingEffect?.Play(motor.LastLandingPoint, Quaternion.identity);
             hitboxes.EndShieldBash();
             hitboxes.HitShockwaveOnce(
                 Definition, damage, parameters.ShockwaveWidth);

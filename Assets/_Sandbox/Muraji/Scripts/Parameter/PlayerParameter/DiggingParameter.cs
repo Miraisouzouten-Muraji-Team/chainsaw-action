@@ -19,11 +19,11 @@ public class DiggingParameter : ScriptableObject
     [Range(0f, 1f)]
     public float bonusThreshold = 0.8f;
 
-    [Tooltip("ボーナス発動から効果が切れるまでのゲーム内秒数です。時間切れではアクセル値を減らしません。0でボーナスを無効にします。")]
+    [Tooltip("食い込みのボーナス効果が続くゲーム内秒数です。無敵時間は面ごとに設定します。時間切れではアクセル値を減らさず、0でボーナスを無効にします。")]
     [Min(0f)]
     public float bonusActiveSeconds = 3f;
 
-    [Tooltip("ボーナス食い込みが終わってから、敵やダメージ床によるHPダメージを防ぐ猶予です。ゲーム内の秒数で、0にすると無効です。")]
+    [Tooltip("食い込みを続けたまま無敵時間が切れたときに、HPダメージを防ぐ追加の秒数です。食い込みを解除すると猶予も終了します。0で猶予を無効にします。")]
     [Min(0f)]
     public float bonusDamageGraceSeconds = 0.15f;
 
@@ -40,7 +40,7 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float floorDashPower = 10f;
 
-    [Tooltip("ボーナス時の回避時間（秒）")]
+    [Tooltip("床食い込み中にボーナスが発動したときの無敵時間です。0で無敵を無効にします。")]
     [Min(0f)]
     public float floorEvadeTime = 0.5f;
 
@@ -61,7 +61,7 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float bonusWallJumpPower = 15f;
 
-    [Tooltip("ボーナス壁ジャンプの回避時間（秒）")]
+    [Tooltip("壁食い込み中にボーナスが発動したときの無敵時間です。0で無敵を無効にします。")]
     [Min(0f)]
     public float wallEvadeTime = 0.25f;
 
@@ -78,7 +78,7 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)]
     public float ceilingDashPower = 7.5f;
 
-    [Tooltip("ボーナス時の回避時間（秒）")]
+    [Tooltip("天井食い込み中にボーナスが発動したときの無敵時間です。0で無敵を無効にします。")]
     [Min(0f)]
     public float ceilingEvadeTime = 0.35f;
 
@@ -90,6 +90,9 @@ public class DiggingParameter : ScriptableObject
     [Min(0f)] public float wallAndCeilingTipInset = 0.06f;
 
     [Header("敵：消費は攻撃1回ごと")]
+    [Tooltip("敵食い込み中にボーナスが発動したときの無敵時間です。0で無敵を無効にします。")]
+    [Min(0f)] public float enemyEvadeTime = 0.5f;
+
     [Tooltip("床・壁・天井への移動食い込みを開始してから、敵食い込みに派生できる秒数です。0で移動中の敵派生を無効にします。")]
     [Min(0f)] public float movementEnemyDiggingBufferSeconds = 2f;
 

@@ -31,12 +31,11 @@ public sealed class PlayerHealth : MonoBehaviour
     private DamageFloorData floorAccelerationData;
     private double lastFloorAccelerationContactTime = double.NegativeInfinity;
     private double lastFloorAccelerationFixedTime = double.NegativeInfinity;
-    private double lastProtectedFloorFixedTime = double.NegativeInfinity;
     private float floorAccelerationElapsed;
     private float floorAccelerationAppliedLoss;
     private PlayerSoundPlayer playerSound;
 
-    // 敵・床・その他のダメージ経路で、ボーナス食い込み中と終了直後の無敵を共有する。
+    // 敵・床・その他のダメージ経路で、食い込みの無敵と終了猶予を共有する。
     internal bool IsBonusDamageProtected =>
         chainsawDigging != null && chainsawDigging.IsBonusDamageProtected;
     private Collider[] bodyColliders;
@@ -249,7 +248,7 @@ public sealed class PlayerHealth : MonoBehaviour
         return false;
     }
 
-    // 床との接触からダメージを計算し、ボーナス中と猶予中はアクセルだけを減らす。
+    // 床との接触からダメージを計算し、無敵中はアクセルだけを減らす。
     public void ApplyFloorContact(DamageFloorData data)
     {
         if (!initialized || !isActiveAndEnabled || IsDead || data == null) return;
@@ -260,10 +259,9 @@ public sealed class PlayerHealth : MonoBehaviour
             fixedTime - lastFloorAccelerationContactTime <= Time.fixedDeltaTime * 1.5d)
             lastFloorAccelerationContactTime = fixedTime;
 
-        // 先に処理した床の減速で閾値を割ったときも、その物理更新はHPを保護する。
-        if (IsBonusDamageProtected || lastProtectedFloorFixedTime == fixedTime)
+        // 同じ物理更新中でも、離脱後の接触には現在の無敵判定を適用する。
+        if (IsBonusDamageProtected)
         {
-            lastProtectedFloorFixedTime = fixedTime;
             ApplyFloorAccelerationLoss(data, fixedTime);
             return;
         }
@@ -337,8 +335,6 @@ public sealed class PlayerHealth : MonoBehaviour
         float loss = Mathf.Max(floorAccelerationAppliedLoss, data.EvaluateAcceleratorLoss(floorAccelerationElapsed));
         chainsawAccelerator.ApplyFloorDeceleration(loss - floorAccelerationAppliedLoss);
         floorAccelerationAppliedLoss = loss;
-        // ダメ床の減速でボーナス閾値を割った瞬間に、無敵猶予の時間を記録する。
-        chainsawDigging?.RefreshBonusDamageGrace();
     }
 
     // 復活や無効化に備えて、アクセル減速の連続接触履歴を消す。
@@ -347,7 +343,6 @@ public sealed class PlayerHealth : MonoBehaviour
         floorAccelerationData = null;
         lastFloorAccelerationContactTime = double.NegativeInfinity;
         lastFloorAccelerationFixedTime = double.NegativeInfinity;
-        lastProtectedFloorFixedTime = double.NegativeInfinity;
         floorAccelerationElapsed = 0f;
         floorAccelerationAppliedLoss = 0f;
     }
@@ -396,7 +391,7 @@ public sealed class PlayerHealth : MonoBehaviour
 
         exposures.Clear();
         ResetFloorAccelerationContact();
-        chainsawDigging?.ResetBonusDamageGrace();
+        chainsawDigging?.ResetBonusDamageProtection();
         currentHealth = maxHealth;
         ResetRecoveryTimer();
         ClearRecoveryScreen();

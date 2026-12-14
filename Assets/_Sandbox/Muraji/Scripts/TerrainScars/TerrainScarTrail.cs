@@ -74,7 +74,7 @@ namespace Muraji.TerrainScars
             material = new Material(shader) { name = "Terrain scars (runtime)" };
             mesh = new Mesh { name = "Terrain scars (ring)" };
             mesh.MarkDynamic();
-            Allocate(Mathf.Clamp(settings.capacity,16,16000));
+            Allocate(Mathf.Clamp(settings.capacity, 16, 16000));
             view = new GameObject("Terrain scars (runtime)") { layer = gameObject.layer };
             SceneManager.MoveGameObjectToScene(view, gameObject.scene);
             view.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -99,23 +99,23 @@ namespace Muraji.TerrainScars
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 2));
-            mesh.SetVertexBufferData(buffer,0,0,buffer.Length);
+            mesh.SetVertexBufferData(buffer, 0, 0, buffer.Length);
             int[] indices = new int[capacity * 6];
             for (int i = 0; i < capacity; i++)
             {
-                int j = 6*i, v = 4*i;
+                int j = 6 * i, v = 4 * i;
                 indices[j] = v;
-                indices[j+1] = v+1;
-                indices[j+2] = v+2;
-                indices[j+3] = v+2;
-                indices[j+4] = v+1;
-                indices[j+5] = v+3;
+                indices[j + 1] = v + 1;
+                indices[j + 2] = v + 2;
+                indices[j + 3] = v + 2;
+                indices[j + 4] = v + 1;
+                indices[j + 5] = v + 3;
             }
             mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
-            mesh.bounds = new Bounds(transform.position,Vector3.one);
+            mesh.bounds = new Bounds(transform.position, Vector3.one);
         }
 
-        // 共有の色と描画設定を反映する。各区間の発光量などは頂点に保持する。
+        // 共有の色と画素サイズを反映する。各区間の発光量などは頂点に保持する。
         private void ApplyStyle()
         {
             material.SetColor("_Groove", settings.grooveColor);
@@ -123,7 +123,6 @@ namespace Muraji.TerrainScars
             material.SetColor("_Glow", settings.glowColor);
             material.SetColor("_Bonus", settings.bonusColor);
             material.SetFloat("_Pixel", Mathf.Max(0.005f, settings.pixelSize));
-            material.SetFloat("_Test", (float)(settings.useDepthTest ? CompareFunction.LessEqual : CompareFunction.Always));
         }
 
         // アニメーション評価後の先端を使う。停止中の揺れと食い込みの再開を区別する。
@@ -151,7 +150,7 @@ namespace Muraji.TerrainScars
             Vector3 motion = root - lastRoot;
             float travel = Vector2.Distance(lastTip, end);
             if (!tracking || entry != digging.TerrainDiggingEntryVersion ||
-                Vector3.Dot(axis,lastAxis) < MIN_NORMAL_DOT || travel > settings.teleportDistance ||
+                Vector3.Dot(axis, lastAxis) < MIN_NORMAL_DOT || travel > settings.teleportDistance ||
                 motion.sqrMagnitude > settings.teleportDistance * settings.teleportDistance)
             {
                 entry = digging.TerrainDiggingEntryVersion;
@@ -162,32 +161,32 @@ namespace Muraji.TerrainScars
             else if (Mathf.Abs(motion.x * axis.y - motion.y * axis.x) < 0.0001f)
             {
                 // 同じ場所での姿勢変化を次回の移動として描かない。
-                if (travel > 0.0001f || (connected && Mathf.Abs(Vector3.Dot(end-anchor.point, new Vector3(axis.y,-axis.x,0))) > settings.spacing))
+                if (travel > 0.0001f || (connected && Mathf.Abs(Vector3.Dot(end - anchor.point, new Vector3(axis.y, -axis.x, 0))) > settings.spacing))
                     connected = false;
             }
             else
             {
                 if (!connected) connected = Probe(lastTip, lastAxis, out anchor);
-                float step = Mathf.Max(MIN_STEP,settings.spacing);
+                float step = Mathf.Max(MIN_STEP, settings.spacing);
                 int count = Mathf.Max(1, Mathf.CeilToInt(travel / step));
                 for (int i = 1; i <= count; i++)
                 {
                     float t = (float)i / count;
-                    Vector3 normal = Vector3.Lerp(lastAxis,axis,t).normalized;
-                    if (!Probe(Vector3.Lerp(lastTip,end,t),normal,out Sample next))
+                    Vector3 normal = Vector3.Lerp(lastAxis, axis, t).normalized;
+                    if (!Probe(Vector3.Lerp(lastTip, end, t), normal, out Sample next))
                     {
                         connected = false;
                         continue;
                     }
                     if (connected)
                     {
-                        float length = Vector3.Distance(anchor.point,next.point);
+                        float length = Vector3.Distance(anchor.point, next.point);
                         // 短い移動はアンカーを保持し、次のフレームへ持ち越す。
                         if (length < step * 0.5f && i == count && bonus == lastBonus && anchor.surface == next.surface) continue;
-                        if (length > 0.0001f && length <= step * 2.5f && Supported(anchor,next,length))
+                        if (length > 0.0001f && length <= step * 2.5f && Supported(anchor, next, length))
                         {
-                            Append(anchor,next,length,Mathf.Lerp(lastTime, now,t),
-                                Mathf.Lerp(lastRatio,ratio,t), i == count ? bonus : lastBonus);
+                            Append(anchor, next, length, Mathf.Lerp(lastTime, now, t),
+                                Mathf.Lerp(lastRatio, ratio, t), i == count ? bonus : lastBonus);
                         }
                     }
                     anchor = next;
@@ -214,7 +213,7 @@ namespace Muraji.TerrainScars
             Vector3 face = hit.normal;
             face.z = 0;
             face.Normalize();
-            if (Vector3.Dot(face,normal) < MIN_NORMAL_DOT) return false;
+            if (Vector3.Dot(face, normal) < MIN_NORMAL_DOT) return false;
             sample = new Sample { point = hit.point, normal = face, surface = hit.collider };
             return true;
         }
@@ -222,18 +221,18 @@ namespace Muraji.TerrainScars
         // 段差や空隙を跨がないよう、両端に加え画素間隔で区間内部の支持面を検査する。
         private bool Supported(Sample a, Sample b, float length)
         {
-            if (!a.surface || !b.surface || Vector3.Dot(a.normal,b.normal) < MIN_NORMAL_DOT) return false;
+            if (!a.surface || !b.surface || Vector3.Dot(a.normal, b.normal) < MIN_NORMAL_DOT) return false;
             Vector3 normal = (a.normal + b.normal).normalized;
-            if (Mathf.Abs(Vector3.Dot(b.point-a.point,normal)) > length * 0.55f) return false;
-            float pixel = Mathf.Max(0.005f,settings.pixelSize);
-            float margin = Mathf.Max(0.015f, Mathf.Min(pixel,0.04f));
-            int checks = Mathf.Max(2,Mathf.CeilToInt(length / Mathf.Min(pixel,0.05f)));
+            if (Mathf.Abs(Vector3.Dot(b.point - a.point, normal)) > length * 0.55f) return false;
+            float pixel = Mathf.Max(0.005f, settings.pixelSize);
+            float margin = Mathf.Max(0.015f, Mathf.Min(pixel, 0.04f));
+            int checks = Mathf.Max(2, Mathf.CeilToInt(length / Mathf.Min(pixel, 0.05f)));
             for (int i = 1; i < checks; i++)
             {
-                Vector3 p = Vector3.Lerp(a.point,b.point,(float)i/checks);
-                if (!Physics.Raycast(p+normal*margin,-normal,out RaycastHit hit,2f*margin,
-                    digging.TerrainLayerMask,QueryTriggerInteraction.Ignore) ||
-                    Vector3.Dot(hit.normal,normal) < MIN_NORMAL_DOT) return false;
+                Vector3 p = Vector3.Lerp(a.point, b.point, (float)i / checks);
+                if (!Physics.Raycast(p + normal * margin, -normal, out RaycastHit hit, 2f * margin,
+                    digging.TerrainLayerMask, QueryTriggerInteraction.Ignore) ||
+                    Vector3.Dot(hit.normal, normal) < MIN_NORMAL_DOT) return false;
             }
             return true;
         }
@@ -242,26 +241,26 @@ namespace Muraji.TerrainScars
         private void Append(Sample a, Sample b, float length, float birth, float power, bool bonus)
         {
             var s = settings;
-            float width = s.width * (bonus ? s.bonusWidth : Mathf.Max(0,s.widthCurve.Evaluate(power)));
+            float width = s.width * (bonus ? s.bonusWidth : Mathf.Max(0, s.widthCurve.Evaluate(power)));
             float cracks = bonus ? s.bonusCracks : Mathf.Clamp01(s.crackCurve.Evaluate(power));
             float reach = s.crackLength * cracks;
             float extent = width * 2.4f + reach + s.pixelSize * 2;
             var vertex = new Vertex
             {
-                path = new Vector4(distance,0,power,bonus ? 1 : 0),
+                path = new Vector4(distance, 0, power, bonus ? 1 : 0),
                 shape = new Vector4(width, s.depth * (bonus ? 1 : s.depthCurve.Evaluate(power)),
                     bonus ? 1 : s.burnCurve.Evaluate(power), bonus ? s.bonusGlow : s.glow * s.glowCurve.Evaluate(power)),
-                cracks = new Vector4(reach, Mathf.Clamp01(s.crackDensity * cracks),birth,
+                cracks = new Vector4(reach, Mathf.Clamp01(s.crackDensity * cracks), birth,
                     s.cooling * (bonus ? s.bonusCooling : 1)),
-                life = new Vector2(s.retention,s.fade)
+                life = new Vector2(s.retention, s.fade)
             };
-            expiresAt = Mathf.Max(expiresAt,birth + vertex.cracks.w + vertex.life.x + vertex.life.y);
+            expiresAt = Mathf.Max(expiresAt, birth + vertex.cracks.w + vertex.life.x + vertex.life.y);
             if (cursor == 0) currentBounds = new Bounds(a.point, Vector3.one * 0.01f);
-            WriteEdge(a,vertex,extent);
+            WriteEdge(a, vertex, extent);
             distance += length;
             vertex.path.x = distance;
-            WriteEdge(b,vertex,extent);
-            pending = Mathf.Min(buffer.Length,pending+4);
+            WriteEdge(b, vertex, extent);
+            pending = Mathf.Min(buffer.Length, pending + 4);
             if (cursor == buffer.Length)
             {
                 previousBounds = currentBounds;
@@ -275,27 +274,38 @@ namespace Muraji.TerrainScars
         {
             Vector3 inward = -sample.normal;
             float full = extent + settings.inset;
-            if (sample.surface.Raycast(new Ray(sample.point + inward * (full+0.001f),-inward),
-                out RaycastHit back, full + 0.001f) && Vector3.Dot(back.normal,inward) > 0.1f)
-                full = Mathf.Clamp(full+0.001f-back.distance,0,full);
-            float start = Mathf.Min(settings.inset,full);
-            vertex.position = sample.point + inward*start + Vector3.forward * settings.zOffset;
+            if (sample.surface.Raycast(new Ray(sample.point + inward * (full + 0.001f), -inward),
+                out RaycastHit back, full + 0.001f) && Vector3.Dot(back.normal, inward) > 0.1f)
+                full = Mathf.Clamp(full + 0.001f - back.distance, 0, full);
+            float start = Mathf.Min(settings.inset, full);
+            vertex.position = sample.point + inward * start;
+            vertex.position.z = GetSurfaceDrawDepth(sample.surface);
             buffer[cursor++] = vertex;
             currentBounds.Encapsulate(vertex.position);
-            vertex.path.y = full-start;
+            vertex.path.y = full - start;
             vertex.position += inward * vertex.path.y;
             buffer[cursor++] = vertex;
             currentBounds.Encapsulate(vertex.position);
+        }
+
+        // 横視点の地形のカメラ側に重ねる。同じ地形に描画メッシュがあれば、その面を優先する。
+        private float GetSurfaceDrawDepth(Collider surface)
+        {
+            Bounds bounds = surface.bounds;
+            if (surface.TryGetComponent<MeshRenderer>(out var terrainRenderer) && terrainRenderer.enabled)
+                bounds = terrainRenderer.bounds;
+
+            return bounds.min.z + settings.zOffset;
         }
 
         // 変更された範囲だけを転送する。循環した場合も転送は最大2回。
         private void Upload()
         {
             int first = (cursor - pending + buffer.Length) % buffer.Length;
-            int size = Mathf.Min(pending,buffer.Length-first);
-            mesh.SetVertexBufferData(buffer,first,first,size, 0, MeshUpdateFlags.DontRecalculateBounds);
+            int size = Mathf.Min(pending, buffer.Length - first);
+            mesh.SetVertexBufferData(buffer, first, first, size, 0, MeshUpdateFlags.DontRecalculateBounds);
             if (size < pending)
-                mesh.SetVertexBufferData(buffer,0,0,pending-size, 0, MeshUpdateFlags.DontRecalculateBounds);
+                mesh.SetVertexBufferData(buffer, 0, 0, pending - size, 0, MeshUpdateFlags.DontRecalculateBounds);
             Bounds bounds = currentBounds;
             if (hasPreviousBounds) bounds.Encapsulate(previousBounds);
             mesh.bounds = bounds;
@@ -324,15 +334,15 @@ namespace Muraji.TerrainScars
             if (connected)
             {
                 Gizmos.color = Color.cyan;
-                Gizmos.DrawSphere(anchor.point,0.04f);
-                Gizmos.DrawRay(anchor.point,anchor.normal*0.5f);
+                Gizmos.DrawSphere(anchor.point, 0.04f);
+                Gizmos.DrawRay(anchor.point, anchor.normal * 0.5f);
             }
             for (int i = 0; i < buffer.Length; i += 4)
             {
                 Vertex v = buffer[i];
-                if (v.life.y <= 0 || Time.time > v.cracks.z+v.cracks.w+v.life.x+v.life.y) continue;
+                if (v.life.y <= 0 || Time.time > v.cracks.z + v.cracks.w + v.life.x + v.life.y) continue;
                 Gizmos.color = v.path.w > 0 ? Color.magenta : Color.yellow;
-                Gizmos.DrawLine(v.position,buffer[i+2].position);
+                Gizmos.DrawLine(v.position, buffer[i + 2].position);
             }
         }
     }

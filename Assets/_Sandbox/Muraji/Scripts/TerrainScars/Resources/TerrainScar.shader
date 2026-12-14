@@ -7,7 +7,6 @@ Shader "Muraji/Terrain Scar"
         [HDR] _Glow("摩擦光", Color) = (1,0.21,0.04,1)
         [HDR] _Bonus("ボーナス光", Color) = (0.098,0.86,1,1)
         _Pixel("画素の幅", Float) = 0.025
-        [Enum(UnityEngine.Rendering.CompareFunction)] _Test("深度判定", Float) = 8
     }
     SubShader
     {
@@ -18,7 +17,8 @@ Shader "Muraji/Terrain Scar"
             Tags { "LightMode"="SRPDefaultUnlit" }
             Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite Off
-            ZTest [_Test]
+            // 統合された地形・前景の深度を使い、手前に物がある粒子や削り跡は描かない。
+            ZTest LEqual
             Cull Off
             HLSLPROGRAM
             #pragma target 3.5
@@ -28,7 +28,7 @@ Shader "Muraji/Terrain Scar"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _Groove, _Burn, _Glow, _Bonus;
-                float _Pixel, _Test;
+                float _Pixel;
             CBUFFER_END
 
             struct Attributes

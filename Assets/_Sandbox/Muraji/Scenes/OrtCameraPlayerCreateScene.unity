@@ -4794,14 +4794,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::NumberKeyAnimationPlayer
   targetAnimator: {fileID: 0}
   sendAnimationEvents: 0
-  clip1: {fileID: -623603649343465320, guid: d1ecae787a7a9b44a814e7ae46718dbd, type: 3}
-  clip2: {fileID: 1235213234022721315, guid: 8c53ed7e4fc585845b86f1ba85c2a244, type: 3}
-  clip3: {fileID: -623603649343465320, guid: b47bd5cae8b10d34c85671ab14987244, type: 3}
-  clip4: {fileID: -623603649343465320, guid: 2aa56991fa654ff428ea14116167a7de, type: 3}
-  clip5: {fileID: -623603649343465320, guid: eeea03f7b19772e419323cdec3b55d41, type: 3}
-  clip6: {fileID: -623603649343465320, guid: 730f93760e85329419214bd4a4f1c557, type: 3}
+  clip1: {fileID: -623603649343465320, guid: 2aa56991fa654ff428ea14116167a7de, type: 3}
+  clip2: {fileID: -623603649343465320, guid: d1ecae787a7a9b44a814e7ae46718dbd, type: 3}
+  clip3: {fileID: 1235213234022721315, guid: 8c53ed7e4fc585845b86f1ba85c2a244, type: 3}
+  clip4: {fileID: -623603649343465320, guid: bdd821e718665264fac0d2eee05c6101, type: 3}
+  clip5: {fileID: -623603649343465320, guid: 84fc635dd90e2184aa4e59c0f744822b, type: 3}
+  clip6: {fileID: -623603649343465320, guid: b47bd5cae8b10d34c85671ab14987244, type: 3}
   clip7: {fileID: -623603649343465320, guid: 787c2c9a8667a0f4aae32760d9234f62, type: 3}
-  clip8: {fileID: -623603649343465320, guid: 84fc635dd90e2184aa4e59c0f744822b, type: 3}
+  clip8: {fileID: 0}
   clip9: {fileID: 0}
 --- !u!4 &2088050162 stripped
 Transform:

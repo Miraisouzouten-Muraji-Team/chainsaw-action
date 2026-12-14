@@ -1064,6 +1064,21 @@ public sealed class MeshPlaneSplitter
             out failureReason);
     }
 
+    /// <summary>開放された装飾メッシュを、切断面の閉鎖を要求せずに分割する。</summary>
+    internal bool TrySplitOpenSurface(
+        Mesh sourceMesh, Plane cutPlane, out Mesh firstPiece, out Mesh secondPiece)
+    {
+        firstPiece = null;
+        secondPiece = null;
+        if (!ValidateInputs(sourceMesh, cutPlane, 1f, out _))
+            return false;
+
+        return TrySplitMesh(sourceMesh, null, cutPlane, 1f, CalculateGeometryEpsilon(sourceMesh.bounds),
+            null, null, null, null, null, "OpenSurface_FirstPiece", "OpenSurface_SecondPiece",
+            null, false, false, false, out firstPiece, out secondPiece, null,
+            out _, out _, out _, openSurface: true);
+    }
+
     // TryCutが同じ元Mesh（または1回のBake結果）を使う候補試行の間だけBufferを所有する。
     internal sealed class NormalSplitSourceData : IDisposable
     {
@@ -1439,7 +1454,8 @@ public sealed class MeshPlaneSplitter
         (int[] Generations, int Generation, bool[] Referenced) sourcePlaneDistanceCache = default,
         bool useCapFastPath = false,
         List<CutSurfaceEmissionData.CapRegionSource> cutEmissionSources = null,
-        NormalSplitSourceData normalSplitSourceData = null)
+        NormalSplitSourceData normalSplitSourceData = null,
+        bool openSurface = false)
     {
         {
         firstPieceMesh = null;
@@ -2314,6 +2330,22 @@ public sealed class MeshPlaneSplitter
         {
             failureReason = "有効な切断境界が存在しません。";
             return false;
+        }
+
+        if (openSurface)
+        {
+            firstPieceMesh = firstBuilder.BuildMesh(firstPieceMeshName);
+            secondPieceMesh = secondBuilder.BuildMesh(secondPieceMeshName);
+            if (firstPieceMesh == null || secondPieceMesh == null)
+            {
+                DestroyMeshes(new[] { firstPieceMesh, secondPieceMesh });
+                firstPieceMesh = null;
+                secondPieceMesh = null;
+                failureReason = "開放面の両側にMeshを生成できませんでした。";
+                return false;
+            }
+            failureReason = null;
+            return true;
         }
 
         // 切断境界に対する利用側固有の制約は、Mesh分割処理へ持ち込まず呼び出し側で検証する。

@@ -25,8 +25,8 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0)]
         private int maxTurnsPerCycle = 1;
 
-        [Tooltip("最終振り向き後の方向補正に使用できる最大時間。")]
-        [SerializeField, Min(0f)]
+        [Tooltip("足踏みを再生済みの場合の反転時間。")]
+        [SerializeField, Min(.12f)]
         private float finalCorrectionTime = 0.2f;
 
         private int direction = 1;
@@ -35,6 +35,7 @@ namespace Project.InGame.Boss
         private bool isTurning;
         private bool isPlayerOpposite;
         private bool finalTurnUsed;
+        private bool finalCorrectionUsed;
 
         private float oppositeElapsed;
         private float cooldownRemaining;
@@ -49,13 +50,14 @@ namespace Project.InGame.Boss
 
         public bool IsTurning => isTurning;
         public bool FinalTurnUsed => finalTurnUsed;
+        internal bool IsCorrectionTurn { get; private set; }
 
         public int TurnCount => turnCount;
         public float OppositeElapsed => oppositeElapsed;
         public float CooldownRemaining => cooldownRemaining;
 
         public float FinalCorrectionTime =>
-            Mathf.Max(0f, finalCorrectionTime);
+            Mathf.Max(.12f, finalCorrectionTime);
 
         public BossStateType ReturnState => returnState;
 
@@ -164,11 +166,23 @@ namespace Project.InGame.Boss
             return true;
         }
 
+        internal bool TryBeginFinalCorrection(int desiredDirection)
+        {
+            if (isTurning || !finalTurnUsed || finalCorrectionUsed || desiredDirection == direction)
+                return false;
+
+            finalCorrectionUsed = true;
+            BeginTurn(desiredDirection, BossStateType.AttackReady);
+            IsCorrectionTurn = true;
+            return true;
+        }
+
         private void BeginTurn(
             int desiredDirection,
             BossStateType nextState)
         {
             isTurning = true;
+            IsCorrectionTurn = false;
             targetDirection = desiredDirection;
             returnState = nextState;
 
@@ -190,30 +204,12 @@ namespace Project.InGame.Boss
             direction = targetDirection;
 
             isTurning = false;
+            IsCorrectionTurn = false;
             cooldownRemaining = turnCooldown;
 
             resumeState = shouldResume
                 ? returnState
                 : null;
-
-            ResetOppositeDetection();
-        }
-
-        /// <summary>
-        /// 最終方向補正後の正面方向を確定する。
-        /// </summary>
-        public void CommitDirection(int desiredDirection)
-        {
-            int newDirection =
-                desiredDirection < 0 ? -1 : 1;
-
-            if (direction != newDirection)
-            {
-                cooldownRemaining = turnCooldown;
-            }
-
-            direction = newDirection;
-            targetDirection = newDirection;
 
             ResetOppositeDetection();
         }
@@ -229,6 +225,7 @@ namespace Project.InGame.Boss
             }
 
             isTurning = false;
+            IsCorrectionTurn = false;
             targetDirection = direction;
             resumeState = null;
 
@@ -257,6 +254,7 @@ namespace Project.InGame.Boss
         {
             turnCount = 0;
             finalTurnUsed = false;
+            finalCorrectionUsed = false;
             resumeState = null;
 
             ResetOppositeDetection();

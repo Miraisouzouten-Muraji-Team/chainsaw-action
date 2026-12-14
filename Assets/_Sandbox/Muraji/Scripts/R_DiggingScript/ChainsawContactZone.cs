@@ -66,7 +66,7 @@ public sealed class ChainsawContactZone : MonoBehaviour
             return false;
 
         Vector3 direction = useLocalWallNormal
-            ? transform.TransformDirection(localWallNormal)
+            ? transform.TransformVector(localWallNormal)
             : localWallNormal;
         if (Mathf.Abs(direction.x) < 0.001f) return false;
         normal = Vector3.right * Mathf.Sign(direction.x);

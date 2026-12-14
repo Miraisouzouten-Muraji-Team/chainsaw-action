@@ -58,7 +58,7 @@ namespace Project.InGame.Boss
 
             if (direction.sqrMagnitude <= 0.0001f)
             {
-                direction = firePoint.right;
+                direction = firePoint.TransformVector(Vector3.left).normalized;
             }
 
             BossLaserProjectile projectile = Instantiate(

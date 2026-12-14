@@ -3,22 +3,20 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 確定済みの方向へモデルを回転させる。
+    /// 振り向きの姿勢の進捗と、モデルの回転・反転を同期する。
     /// </summary>
     public sealed class BossTurnState : IBossState
     {
-        private const float TURN_TIMEOUT = 2f;
-        private const float ROTATION_TOLERANCE = 0.1f;
+        private const float PivotDuration = 0.22f;
+        private const float TurnTimeout = 1.25f;
+        private const float SettleStart = 0.88f;
+        private const float SettleDuration = 0.15f;
 
         private readonly BossContext context;
-
-        private Quaternion start;
-        private Quaternion target;
-
-        private float turnAngle;
         private float elapsed;
-
         private bool usesAnimation;
+        private float settleElapsed;
+        private bool reachedEndOfRotation;
 
         public BossStateType Type => BossStateType.Turn;
 
@@ -30,121 +28,73 @@ namespace Project.InGame.Boss
         public void Enter()
         {
             var boss = context.Boss;
-
             boss.PhysicsMotor?.StopHorizontal();
 
             if (!boss.Facing.IsTurning)
             {
                 boss.ClearSelectedAttack();
-
-                boss.StateMachine.ChangeState(
-                    BossStateType.Idle);
-
+                boss.StateMachine.ChangeState(BossStateType.Idle);
                 return;
             }
 
             elapsed = 0f;
+            settleElapsed = 0f;
+            reachedEndOfRotation = false;
+            usesAnimation = context.Animation?.TryPlayTurn() == true;
+        }
 
-            start = boss.FacingRotation;
+        public void Tick(float deltaTime) { }
 
-            target = boss.GetFacingRotation(
-                boss.Facing.TargetDirection);
+        internal void UpdatePose(float deltaTime)
+        {
+            if (deltaTime <= 0f)
+                return;
 
-            turnAngle = Mathf.DeltaAngle(
-                start.eulerAngles.y,
-                target.eulerAngles.y);
+            elapsed += deltaTime;
+            var boss = context.Boss;
 
-            if (Quaternion.Angle(start, target)
-                <= ROTATION_TOLERANCE)
+            if (reachedEndOfRotation)
             {
-                Finish();
+                if (settleElapsed == 0f)
+                    boss.BeginFacingSettle();
+
+                settleElapsed += deltaTime;
+                boss.PresentFacingSettle(Mathf.SmoothStep(0f, 1f, settleElapsed / SettleDuration));
+                if (settleElapsed >= SettleDuration)
+                    boss.CompleteFacingTurn();
                 return;
             }
 
-            usesAnimation =
-                context.Animation?.TryPlayTurn() == true;
-
-            if (usesAnimation &&
-                Mathf.Abs(turnAngle) > 179.9f)
+            float progress;
+            if (usesAnimation)
             {
-                turnAngle =
-                    180f *
-                    context.Animation.AuthoredTurnDirection;
-            }
-        }
-
-        public void Tick(float deltaTime)
-        {
-            elapsed += deltaTime;
-
-            if (usesAnimation &&
-                context.Animation?.CanPlayTurn == true)
-            {
-                UpdateAnimationTurn();
+                bool hasProgress = context.Animation.TryGetTurnProgress(out progress);
+                if (elapsed >= TurnTimeout && progress < 1f)
+                {
+                    boss.ClearSelectedAttack();
+                    boss.StateMachine.ChangeState(BossStateType.Idle);
+                    return;
+                }
+                if (!hasProgress)
+                    return;
             }
             else
             {
-                UpdateProceduralTurn(deltaTime);
-            }
-        }
-
-        /// <summary>
-        /// Root Motionの回転進捗を使用する。
-        /// </summary>
-        private void UpdateAnimationTurn()
-        {
-            var boss = context.Boss;
-            var animation = context.Animation;
-
-            if (animation.IsTurnFinished() ||
-                elapsed >= TURN_TIMEOUT)
-            {
-                Finish();
-                return;
+                float duration = boss.Facing.IsCorrectionTurn ? boss.Facing.FinalCorrectionTime : PivotDuration;
+                progress = Mathf.Clamp01(elapsed / duration);
             }
 
-            Quaternion rotation =
-                Quaternion.AngleAxis(
-                    turnAngle * animation.TurnProgress,
-                    Vector3.up) * start;
-
-            boss.SetFacingRotation(rotation);
-        }
-
-        /// <summary>
-        /// Turnモーションがない場合の代替回転。
-        /// </summary>
-        private void UpdateProceduralTurn(float deltaTime)
-        {
-            var boss = context.Boss;
-
-            Quaternion rotation =
-                Quaternion.RotateTowards(
-                    boss.FacingRotation,
-                    target,
-                    boss.FacingRotationSpeed * deltaTime);
-
-            boss.SetFacingRotation(rotation);
-
-            if (Quaternion.Angle(rotation, target)
-                    <= ROTATION_TOLERANCE ||
-                elapsed >= TURN_TIMEOUT)
-            {
-                Finish();
-            }
-        }
-
-        private void Finish()
-        {
-            // Playerの現在方向はここでは再判定しない。
-            context.Boss.CompleteFacingTurn();
+            // 180度の姿勢を一度描画してから、構えに戻る区間で反転後の表示へつなぐ。
+            float rotationEnd = usesAnimation ? SettleStart : 1f;
+            boss.PresentFacingTurn(Mathf.Clamp01(progress / rotationEnd));
+            reachedEndOfRotation = progress >= rotationEnd;
         }
 
         public void Exit()
         {
             context.Animation?.EndTurn();
-
             context.Boss.Facing.CancelTurn();
+            context.Boss.LockAttackFacing();
         }
     }
 }

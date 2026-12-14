@@ -44,6 +44,7 @@ namespace Project.InGame.Boss
         private Sequence currentSequence;
         private bool swordFollowsHand;
 
+
         private void Awake()
         {
             if (weaponPivot == null)
@@ -372,11 +373,11 @@ namespace Project.InGame.Boss
                 return;
 
             Vector3 worldForward =
-                verticalSlashRange.transform.TransformDirection(
+                verticalSlashRange.transform.TransformVector(
                     verticalSlashRange.LocalForward);
 
             Vector3 localForward = weaponPivot.parent != null
-                ? weaponPivot.parent.InverseTransformDirection(
+                ? weaponPivot.parent.InverseTransformVector(
                     worldForward)
                 : worldForward;
 

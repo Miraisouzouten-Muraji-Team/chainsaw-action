@@ -21,6 +21,7 @@ namespace Project.InGame.Boss
 
         [Header("右手への装備")]
         [SerializeField] private bool holdInRightHand;
+        [SerializeField] private Transform heldShieldModel;
         [SerializeField] private Vector3 rightHandSocketPosition;
         [SerializeField] private Quaternion rightHandSocketRotation = Quaternion.identity;
 
@@ -31,6 +32,10 @@ namespace Project.InGame.Boss
 
         private CancellationTokenSource motionCancellation;
         private Vector3 equippedShieldScale;
+
+
+        internal bool IsThrown =>
+            motionCancellation != null && shieldRoot != null && shieldRoot.parent == null;
 
         private void Awake()
         {

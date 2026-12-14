@@ -292,10 +292,12 @@ namespace Project.InGame.Boss
 
             foreach (Collider shieldCollider in shieldColliders)
             {
-                if (shieldCollider != null)
-                {
+                if (shieldCollider == null) { continue; }
+
+                if (shieldCollider.TryGetComponent(out BossWallDiggingDirection wallDirection))
+                    wallDirection.SetAvailable(visible && enableColliders);
+                else
                     shieldCollider.enabled = visible && enableColliders;
-                }
             }
         }
 

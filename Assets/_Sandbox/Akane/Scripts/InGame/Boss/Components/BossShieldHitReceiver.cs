@@ -16,7 +16,6 @@ namespace Project.InGame.Boss
         private MeshRenderer shieldRenderer;
         private Vector3 lastPosition;
         private Vector3 flightVelocity;
-        private MeshPlaneSplitter splitter;
 
         private void Awake()
         {
@@ -88,13 +87,11 @@ namespace Project.InGame.Boss
                 ? new Vector3(-attackDirection.y, attackDirection.x, 0f).normalized
                 : new Vector3(.45f, 1f, 0f).normalized;
             Vector3 normal = source.localToWorldMatrix.transpose.MultiplyVector(worldNormal).normalized;
-            splitter ??= new MeshPlaneSplitter();
             Bounds bounds = mesh.bounds;
             Vector3 majorAxis = bounds.size.y >= Mathf.Max(bounds.size.x, bounds.size.z)
                 ? Vector3.up : bounds.size.x >= bounds.size.z ? Vector3.right : Vector3.forward;
-            // 盾は装飾の外殻に開放辺を含むため、既存の分割器で両側の表面を切り出す。
-            if (!splitter.TrySplitOpenSurface(mesh, new Plane(normal, bounds.center), out Mesh first, out Mesh second) &&
-                !splitter.TrySplitOpenSurface(mesh, new Plane(majorAxis, bounds.center), out first, out second))
+            if (!BossShieldMeshSplit.TrySplit(mesh, new Plane(normal, bounds.center), out Mesh first, out Mesh second) &&
+                !BossShieldMeshSplit.TrySplit(mesh, new Plane(majorAxis, bounds.center), out first, out second))
                 return false;
 
             Vector3 center = source.TransformPoint(bounds.center);

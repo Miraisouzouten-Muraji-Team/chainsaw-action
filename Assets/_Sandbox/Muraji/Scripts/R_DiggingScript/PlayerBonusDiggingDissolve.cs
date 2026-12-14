@@ -5,64 +5,74 @@ using UnityEngine;
 [RequireComponent(typeof(SensorChainsawDigging))]
 public sealed class PlayerBonusDiggingDissolve : MonoBehaviour
 {
-    private const string DefaultDissolveProperty = "_DissolveAmount";
+    private const string DEFAULT_DISSOLVE_PROPERTY = "_Dissolve";
+    // SG_Barrierは1で全表示し、0で全体が消える。
+    private const float VISIBLE_DISSOLVE = 1f;
+    private const float HIDDEN_DISSOLVE = 0f;
+    private const float FADE_OUT_SECONDS = 0.1f;
 
-    [Tooltip("床・壁・天井のボーナス食い込み移動中にプレイヤーの子へ生成するPrefabです。")]
+    [Tooltip("ボーナス食い込みによる無敵中、プレイヤーに表示するバリアのプレハブです。")]
     [SerializeField] private GameObject effectPrefab;
 
     [Tooltip("Prefabの取り付け先です。空欄なら、このコンポーネントのGameObjectに取り付けます。")]
     [SerializeField] private Transform attachPoint;
 
-    [Tooltip("Dissolveを1から0へ変える時間です。0ならすぐに表示します。")]
-    [SerializeField, Min(0f)] private float dissolveSeconds = 0.25f;
-
-    [Tooltip("Shader Graphの黒板に表示されるReference名です。")]
-    [SerializeField] private string dissolveProperty = DefaultDissolveProperty;
+    [Tooltip("バリアの表示を制御するFloatプロパティの参照名です。SG_Barrierの _Dissolve は1で表示、0で非表示になります。")]
+    [SerializeField] private string dissolveProperty = DEFAULT_DISSOLVE_PROPERTY;
 
     private readonly List<(Renderer Renderer, int MaterialIndex)> materialSlots = new();
     private SensorChainsawDigging digging;
     private GameObject effectInstance;
     private MaterialPropertyBlock properties;
     private int dissolveId;
-    private float progress;
+    private double fadeOutStartTime = double.NaN;
     private bool warnedMissingProperty;
 
+    // 食い込みの状態を取得し、バリア用の描画設定を用意する。
     private void Awake()
     {
         digging = GetComponent<SensorChainsawDigging>();
         properties = new MaterialPropertyBlock();
     }
 
+    // 食い込み由来の無敵中に即表示し、無敵が終わった時点でフェードアウトする。
     private void LateUpdate()
     {
-        if (digging == null || !digging.HasBonus || !digging.IsMovementDigging || effectPrefab == null)
+        // 被ダメージ処理と同じ無敵期限を使う。
+        bool isProtected = effectPrefab != null && digging != null &&
+            digging.IsBonusDamageProtected;
+
+        if (isProtected)
         {
+            if (effectInstance == null)
+                SpawnEffect();
+            else if (!double.IsNaN(fadeOutStartTime))
+                ApplyDissolve(VISIBLE_DISSOLVE); // フェードアウト中に再発動したら全表示に戻す。
+
+            fadeOutStartTime = double.NaN;
+            return;
+        }
+
+        if (effectInstance == null) return;
+
+        double now = Time.timeAsDouble;
+        if (double.IsNaN(fadeOutStartTime))
+            fadeOutStartTime = now;
+
+        float progress = Mathf.Clamp01((float)((now - fadeOutStartTime) / FADE_OUT_SECONDS));
+        ApplyDissolve(Mathf.Lerp(VISIBLE_DISSOLVE, HIDDEN_DISSOLVE, progress));
+        if (progress >= 1f)
             RemoveEffect();
-            return;
-        }
-
-        if (effectInstance == null)
-        {
-            SpawnEffect();
-            return;
-        }
-
-        if (progress >= 1f) return;
-
-        progress = dissolveSeconds <= 0f
-            ? 1f
-            : Mathf.Clamp01(progress + Time.deltaTime / dissolveSeconds);
-        ApplyDissolve(1f - progress);
     }
 
+    // プレイヤーの子にバリアを生成し、初回の描画から全表示にする。
     private void SpawnEffect()
     {
         Transform parent = attachPoint != null ? attachPoint : transform;
         effectInstance = Instantiate(effectPrefab, parent, false);
-        effectInstance.SetActive(true);
 
         string propertyName = string.IsNullOrWhiteSpace(dissolveProperty)
-            ? DefaultDissolveProperty : dissolveProperty.Trim();
+            ? DEFAULT_DISSOLVE_PROPERTY : dissolveProperty.Trim();
         dissolveId = Shader.PropertyToID(propertyName);
 
         materialSlots.Clear();
@@ -82,10 +92,11 @@ public sealed class PlayerBonusDiggingDissolve : MonoBehaviour
             Debug.LogWarning($"PrefabのRendererに Float / Range の {propertyName} がありません。Shader GraphのReference名を確認してください。", this);
         }
 
-        progress = dissolveSeconds <= 0f ? 1f : 0f;
-        ApplyDissolve(1f - progress);
+        ApplyDissolve(VISIBLE_DISSOLVE);
+        effectInstance.SetActive(true);
     }
 
+    // 生成したバリアの描画設定にDissolveを反映する。
     private void ApplyDissolve(float value)
     {
         foreach (var slot in materialSlots)
@@ -101,6 +112,7 @@ public sealed class PlayerBonusDiggingDissolve : MonoBehaviour
         }
     }
 
+    // フェード完了時または無効化時にバリアと描画参照を片付ける。
     private void RemoveEffect()
     {
         if (effectInstance != null)
@@ -111,8 +123,10 @@ public sealed class PlayerBonusDiggingDissolve : MonoBehaviour
         }
 
         materialSlots.Clear();
+        fadeOutStartTime = double.NaN;
     }
 
+    // プレイヤーやこのコンポーネントが無効になったら即座にバリアを片付ける。
     private void OnDisable()
     {
         RemoveEffect();

@@ -334,8 +334,13 @@ public class SensorPlayerController : MonoBehaviour
     private float wallTopTimeRemaining;
     private float wallTopUpwardMomentum;
 
+    // 食い込みによる敵攻撃の防止には、専用の無敵期限を使う。
     public bool CanTakeDamage =>
-        chainsawDigging == null || !chainsawDigging.IsEvading;
+        chainsawDigging == null || !chainsawDigging.IsBonusDamageProtected;
+
+    // ボーナスのすり抜けはHPの無敵時間が切れても維持する。
+    internal bool IsEnemyBodyPassThroughActive =>
+        chainsawDigging != null && chainsawDigging.IsEvading;
 
     public bool IsNormalDigging =>
         chainsawDigging != null && chainsawDigging.isActiveAndEnabled &&

@@ -70,11 +70,11 @@ public sealed class PlayerAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
     private readonly HashSet<(Collider, Collider)> registeredEnemyPairs =
         new HashSet<(Collider, Collider)>();
 
-    // 被弾後の無敵と、既存の食い込み回避のどちらでも敵本体との衝突を無効にする。
+    // 被弾後の無敵と、食い込みのすり抜け中は敵本体との物理衝突を無効にする。
     public bool IgnoresEnemyBodyCollisions =>
         isActiveAndEnabled && playerHealth != null && playerHealth.isActiveAndEnabled &&
         !playerHealth.IsDead && playerController != null && playerController.isActiveAndEnabled &&
-        (IsDamageInvulnerable || !playerController.CanTakeDamage);
+        (IsDamageInvulnerable || playerController.IsEnemyBodyPassThroughActive);
 
     private bool warnedDamageCameraShake;
     private bool processingHit;
@@ -368,7 +368,7 @@ public sealed class PlayerAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
         }
     }
 
-    // 無敵中だけ、プレイヤー本体と敵本体の物理Colliderの衝突を無効にする。
+    // すり抜けが有効な間、プレイヤー本体と敵本体の物理Colliderの衝突を無効にする。
     // Triggerや地形のCollider、レイヤー全体の衝突設定は変更しない。
     private void UpdateEnemyCollisionIgnores()
     {

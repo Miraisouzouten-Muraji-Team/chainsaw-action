@@ -3297,6 +3297,9 @@ MonoBehaviour:
   centerScaleDownDuration: 0.6
   arrowScaleMultiplier: 1.4
   arrowAnimationDuration: 0.25
+  navigateAction: {fileID: -8784545083839296357, guid: ca9f5fa95ffab41fb9a615ab714db018, type: 3}
+  submitAction: {fileID: 392368643174621059, guid: ca9f5fa95ffab41fb9a615ab714db018, type: 3}
+  cancelAction: {fileID: 7727032971491509709, guid: ca9f5fa95ffab41fb9a615ab714db018, type: 3}
   stickThreshold: 0.7
   resetThreshold: 0.3
   holdStartDelay: 0.5

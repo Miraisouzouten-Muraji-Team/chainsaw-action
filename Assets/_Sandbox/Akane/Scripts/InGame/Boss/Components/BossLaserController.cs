@@ -17,6 +17,8 @@ namespace Project.InGame.Boss
         private readonly List<BossLaserProjectile> activeProjectiles = new();
         private Collider[] ownerColliders;
 
+        internal Transform FirePoint => firePoint;
+
 #if UNITY_EDITOR
         internal IReadOnlyList<BossLaserProjectile> DebugProjectiles => activeProjectiles;
 #endif

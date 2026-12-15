@@ -33,6 +33,7 @@ namespace Project.InGame.Boss
         private CancellationTokenSource motionCancellation;
         private Vector3 equippedShieldScale;
 
+        internal Transform ShieldRoot => shieldRoot;
 
         internal bool IsThrown =>
             motionCancellation != null && shieldRoot != null && shieldRoot.parent == null;

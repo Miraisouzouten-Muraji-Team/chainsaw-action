@@ -40,7 +40,8 @@ namespace Project.EditorTools
             Orbit,
             Model,
             Pan,
-            Bone
+            Bone,
+            Effect
         }
 
         private readonly List<HumanBodyBones> boneIds = new();
@@ -365,8 +366,13 @@ namespace Project.EditorTools
             {
                 if (input.button == 0)
                 {
+                    if (!input.alt && TryBeginEffectDrag(area, input.mousePosition))
+                    {
+                        dragMode = DragMode.Effect;
+                        repaint?.Invoke();
+                    }
                     // ボーン回転リングを優先する。
-                    if (!input.alt &&
+                    else if (!input.alt &&
                         showBones &&
                         allowEdit &&
                         CanEditSelectedBone() &&
@@ -450,6 +456,9 @@ namespace Project.EditorTools
                             RotateBone(input.delta);
                         }
                         break;
+                    case DragMode.Effect:
+                        DragEffect(input.mousePosition);
+                        break;
                 }
 
                 input.Use();
@@ -460,9 +469,20 @@ namespace Project.EditorTools
             }
 
             // ドラッグ終了。
+            if (dragMode == DragMode.Effect && input.type == EventType.KeyDown && input.keyCode == KeyCode.Escape)
+            {
+                ReleasePreviewControl();
+                input.Use();
+                repaint?.Invoke();
+                return;
+            }
+
             if (type == EventType.MouseUp &&
                 GUIUtility.hotControl == control)
             {
+                if (dragMode == DragMode.Effect)
+                    SaveEffectOffset();
+
                 ReleasePreviewControl();
 
                 input.Use();
@@ -555,6 +575,7 @@ namespace Project.EditorTools
 
             activeControl = 0;
             activeAxis = -1;
+            effectOffsetDraft = null;
 
             dragMode = DragMode.None;
         }

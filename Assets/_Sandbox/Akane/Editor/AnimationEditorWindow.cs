@@ -72,7 +72,9 @@ namespace Project.EditorTools
             ["OnWeakAttackSwing"] = "振り抜き判定",
             ["OnWeakAttackEffect"] = "弱攻撃エフェクト",
             ["PlayAttackTrail"] = "斬撃トレイルを開始",
-            ["StopAttackTrail"] = "斬撃トレイルを終了"
+            ["StopAttackTrail"] = "斬撃トレイルを終了",
+            ["OnBossAnimationEvent"] = "ボスの攻撃タイミング",
+            ["OnBossEffect"] = "ボスのエフェクト"
         };
 
         private static readonly (string field, string label)[] PlayerActions =
@@ -229,6 +231,9 @@ namespace Project.EditorTools
         private void OnUndo()
         {
             float previousTime = time;
+            AnimationClip previousClip = draftClip;
+            AnimationEvent previousEffect = SelectedBossEffect(
+                previousClip != null ? AnimationUtility.GetAnimationEvents(previousClip) : Array.Empty<AnimationEvent>());
 
             bool preserveDraft =
                 HasStateDraft || LoopChanged;
@@ -240,6 +245,13 @@ namespace Project.EditorTools
                 ReloadSelection();
 
                 Seek(previousTime);
+                if (previousEffect != null && draftClip == previousClip)
+                {
+                    selectedEvent = Array.FindIndex(AnimationUtility.GetAnimationEvents(draftClip), marker =>
+                        marker.functionName == previousEffect.functionName &&
+                        marker.objectReferenceParameter == previousEffect.objectReferenceParameter &&
+                        Mathf.Approximately(marker.time, previousEffect.time));
+                }
             }
             else
             {
@@ -721,13 +733,17 @@ namespace Project.EditorTools
             }
 
             var clip = draftClip;
+            var events = clip != null ? AnimationUtility.GetAnimationEvents(clip) : Array.Empty<AnimationEvent>();
+            var effectMarker = SelectedBossEffect(events);
 
             // 3Dプレビューとボーン編集。
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUILayout.VerticalScope())
                 {
-                    DrawPreview(clip);
+                    DrawPreview(clip, effectMarker);
+                    if (effectMarker != null && preview != null && preview.IsBound)
+                        DrawEffectPreviewControls(effectMarker);
                 }
 
                 using (new EditorGUILayout.VerticalScope(
@@ -761,9 +777,6 @@ namespace Project.EditorTools
 
             if (clip != null)
             {
-                var events =
-                    AnimationUtility.GetAnimationEvents(clip);
-
                 DrawTransport(clip);
                 DrawRuler(clip, events);
                 DrawBoneKeyTrack(clip);
@@ -774,9 +787,7 @@ namespace Project.EditorTools
 
             if (clip != null)
             {
-                DrawEvents(
-                    clip,
-                    AnimationUtility.GetAnimationEvents(clip));
+                DrawEvents(clip, events);
             }
 
             if (!string.IsNullOrEmpty(status))
@@ -791,7 +802,16 @@ namespace Project.EditorTools
 
         #region Preview
 
-        private void DrawPreview(AnimationClip clip)
+        private AnimationEvent SelectedBossEffect(AnimationEvent[] events)
+        {
+            return selectedEvent >= 0 && selectedEvent < events.Length &&
+                events[selectedEvent].functionName == "OnBossEffect" &&
+                events[selectedEvent].objectReferenceParameter is BossAnimationEffect
+                ? events[selectedEvent]
+                : null;
+        }
+
+        private void DrawPreview(AnimationClip clip, AnimationEvent effectMarker)
         {
             float height = Mathf.Clamp(
                 position.height * .48f,
@@ -855,6 +875,9 @@ namespace Project.EditorTools
                         _ => 30f
                     };
 
+                    bool canMoveEffect = effectMarker != null && !playing &&
+                        AnimationClipEditing.FrameAt(clip, effectMarker.time) == AnimationClipEditing.FrameAt(clip, time);
+
                     if (!preview.Draw(
                             area,
                             target,
@@ -862,6 +885,8 @@ namespace Project.EditorTools
                             time,
                             angle,
                             !playing,
+                            effectMarker,
+                            canMoveEffect,
                             Repaint))
                     {
                         previewError =
@@ -888,6 +913,50 @@ namespace Project.EditorTools
             }
         }
 
+        private void DrawEffectPreviewControls(AnimationEvent marker)
+        {
+            var effect = (BossAnimationEffect)marker.objectReferenceParameter;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                bool wasFacingRight = !preview.FacingLeft;
+                bool facingRight = GUILayout.Toggle(wasFacingRight, "右向き", EditorStyles.toolbarButton);
+                if (facingRight != wasFacingRight)
+                {
+                    preview.SetEffectFacing(!facingRight);
+                    Repaint();
+                }
+
+                using (new EditorGUI.DisabledScope(!preview.HasEffectAnchor))
+                {
+                    if (GUILayout.Button("発生点を中央に", EditorStyles.toolbarButton))
+                    {
+                        preview.CenterEffect();
+                        Repaint();
+                    }
+                }
+
+                GUILayout.FlexibleSpace();
+
+                using (new EditorGUI.DisabledScope(!preview.HasEffectAnchor || effect.Prefab == null))
+                {
+                    if (GUILayout.Button("エフェクトを試し再生", EditorStyles.toolbarButton) && Seek(marker.time))
+                    {
+                        preview.RequestEffectPreview();
+                        Repaint();
+                    }
+                }
+
+                if (preview.IsEffectPlaying && GUILayout.Button("停止", EditorStyles.toolbarButton))
+                {
+                    preview.StopEffectPreview();
+                    Repaint();
+                }
+            }
+
+            EditorGUILayout.LabelField($"発生位置は「{effect.name}」アセットに保存されます。",
+                EditorStyles.wordWrappedMiniLabel);
+        }
+
         private void DrawTransport(AnimationClip clip)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -904,6 +973,7 @@ namespace Project.EditorTools
                     }
                     else if (CanLeavePose())
                     {
+                        preview?.StopEffectPreview();
                         playing =
                             draftSpeed != 0f &&
                             float.IsFinite(draftSpeed);
@@ -982,6 +1052,9 @@ namespace Project.EditorTools
                 return false;
             }
 
+            if (!Mathf.Approximately(time, nextTime))
+                preview?.StopEffectPreview();
+
             time = nextTime;
             playing = false;
 
@@ -992,6 +1065,9 @@ namespace Project.EditorTools
 
         private void Advance()
         {
+            if (preview?.IsEffectPlaying == true)
+                Repaint();
+
             if (!playing ||
                 draftClip == null ||
                 RangeEnd <= RangeStart)
@@ -2078,6 +2154,19 @@ namespace Project.EditorTools
 
                 if (editable)
                 {
+                    if (selectedEvent >= 0 && selectedEvent < events.Length &&
+                        events[selectedEvent].functionName is "OnBossAnimationEvent" or "OnBossEffect")
+                    {
+                        var marker = events[selectedEvent];
+                        EditorGUI.BeginChangeCheck();
+                        DrawArgument(marker, typeof(AnimationEvent));
+                        if (EditorGUI.EndChangeCheck())
+                        {
+                            SaveEvents(clip, events, marker);
+                            return;
+                        }
+                    }
+
                     if (GUILayout.Button(
                         addingEvent
                             ? "追加をキャンセル"
@@ -2125,8 +2214,7 @@ namespace Project.EditorTools
             var functions =
                 AnimationClipEditing.FindEvents(target)
                     .OrderByDescending(item =>
-                        EventNames.ContainsKey(item.name) ||
-                        item.name == "OnBossAnimationEvent")
+                        EventNames.ContainsKey(item.name))
                     .ToArray();
 
             if (functions.Length == 0)
@@ -2183,6 +2271,8 @@ namespace Project.EditorTools
                     clip,
                     time);
 
+            using var addScope = new EditorGUI.DisabledScope(newEvent.functionName == "OnBossEffect" &&
+                newEvent.objectReferenceParameter == null);
             if (GUILayout.Button($"{frame} F に追加"))
             {
                 newEvent.time =
@@ -2211,17 +2301,26 @@ namespace Project.EditorTools
                         item.intParameter,
                         new[]
                         {
+                            "盾打ち込みで離陸",
                             "攻撃を開始",
                             "当たり判定を終了",
                             "攻撃を終了"
                         },
                         new[]
                         {
+                            (int)BossAnimationEventType.LiftOff,
                             (int)BossAnimationEventType.Action,
                             (int)BossAnimationEventType.HitboxOff,
                             (int)BossAnimationEventType.Finished
                         });
 
+                return;
+            }
+
+            if (item.functionName == "OnBossEffect")
+            {
+                item.objectReferenceParameter = EditorGUILayout.ObjectField(
+                    "ボスのエフェクト", item.objectReferenceParameter, typeof(BossAnimationEffect), false);
                 return;
             }
 
@@ -2330,6 +2429,9 @@ namespace Project.EditorTools
 
         private static string EventName(AnimationEvent marker)
         {
+            if (marker.functionName == "OnBossEffect" && marker.objectReferenceParameter != null)
+                return marker.objectReferenceParameter.name;
+
             if (marker.functionName == "OnBossAnimationEvent" &&
                 Enum.IsDefined(
                     typeof(BossAnimationEventType),
@@ -2338,6 +2440,9 @@ namespace Project.EditorTools
                 return (BossAnimationEventType)
                     marker.intParameter switch
                 {
+                    BossAnimationEventType.LiftOff =>
+                        "盾打ち込みで離陸",
+
                     BossAnimationEventType.Action =>
                         "攻撃を開始",
 

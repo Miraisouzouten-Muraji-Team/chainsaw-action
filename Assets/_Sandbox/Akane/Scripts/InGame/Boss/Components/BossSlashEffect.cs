@@ -4,7 +4,7 @@ namespace Project.InGame.Boss
 {
     [DisallowMultipleComponent]
     [RequireComponent(typeof(ParticleSystem))]
-    internal sealed class BossSlashEffect : MonoBehaviour
+    public sealed class BossSlashEffect : MonoBehaviour
     {
         private static readonly int Progress = Shader.PropertyToID("_Progress");
         private static readonly int GlobalAlpha = Shader.PropertyToID("_GlobalAlpha");
@@ -15,7 +15,9 @@ namespace Project.InGame.Boss
         private MaterialPropertyBlock properties;
         private float elapsed;
 
-        private void Start()
+        private void Start() => BeginEmission();
+
+        private void BeginEmission()
         {
             particleRenderer = GetComponent<ParticleSystemRenderer>();
             properties = new MaterialPropertyBlock();
@@ -31,11 +33,21 @@ namespace Project.InGame.Boss
         private void Update()
         {
             elapsed += Time.deltaTime;
-            float progress = Mathf.Clamp01(elapsed / duration);
+            float progress = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, duration));
             SetProgress(progress);
             if (progress >= 1f)
                 enabled = false;
         }
+
+#if UNITY_EDITOR
+        public void SamplePreview(float seconds, bool restart)
+        {
+            if (restart || properties == null)
+                BeginEmission();
+
+            SetProgress(Mathf.Clamp01(seconds / Mathf.Max(0.01f, duration)));
+        }
+#endif
 
         private void SetProgress(float progress)
         {

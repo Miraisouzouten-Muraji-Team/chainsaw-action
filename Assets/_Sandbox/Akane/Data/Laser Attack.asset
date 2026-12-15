@@ -21,6 +21,7 @@ MonoBehaviour:
   recoveryTime: 0.1
   animatorState: Laser
   noShieldAnimatorState: Laser_NoShield
+  useAnimationEvents: 1
   parameters:
     rid: 6889452243276005457
   references:

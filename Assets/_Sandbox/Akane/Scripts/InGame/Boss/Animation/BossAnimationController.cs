@@ -34,6 +34,7 @@ namespace Project.InGame.Boss
         [SerializeField] private bool weaponAnimationReady;
 
         private Animator animator;
+        private BossController boss;
         private int landingStateHash;
         private bool hasShieldThrowTimeParameter;
         private int activeStateHash;
@@ -43,7 +44,8 @@ namespace Project.InGame.Boss
         private bool requiresHitboxOff;
         private string eventError;
 
-        private BossAnimationEventType lastEvent;
+        private BossAnimationEventType nextEvent;
+        private int receivedEvents;
 
         public BossAnimationMode Mode => animationMode;
 
@@ -61,10 +63,12 @@ namespace Project.InGame.Boss
         public void Initialize(Animator targetAnimator)
         {
             animator = targetAnimator;
+            boss = GetComponent<BossController>();
 
             if (animator != null)
             {
                 animator.applyRootMotion = false;
+                animator.fireEvents = true;
                 foreach (var parameter in animator.parameters)
                 {
                     if (parameter.type == AnimatorControllerParameterType.Float &&
@@ -203,7 +207,7 @@ namespace Project.InGame.Boss
 
         /// <summary>
         /// 指定された攻撃モーションを開始する。
-        /// 戻り値はAnimation Event方式を使用するかどうか。
+        /// 戻り値はAnimatorで攻撃モーションを開始できたかどうか。
         /// </summary>
         public bool BeginAttack(
             BossAttackDefinition definition,
@@ -244,14 +248,15 @@ namespace Project.InGame.Boss
 
             activeStateHash = stateHash;
             requiresHitboxOff = isMelee;
-            lastEvent = default;
-            eventError = null;
-            attackActive = true;
+            attackActive = definition.UseAnimationEvents;
+            nextEvent = definition.Type == BossAttackType.ShieldBash
+                ? BossAnimationEventType.LiftOff
+                : BossAnimationEventType.Action;
 
             if (definition.Type == BossAttackType.ShieldThrow)
                 SetShieldThrowProgress(0f);
 
-            RequestState(stateName, stateHash);
+            RequestState(stateName, stateHash, restartIfCurrent: true);
 
             return true;
         }
@@ -265,52 +270,57 @@ namespace Project.InGame.Boss
             AnimationEvent animationEvent)
         {
             if (!attackActive ||
-                source != animator ||
-                animationEvent == null ||
-                !animationEvent.isFiredByAnimator)
-            {
-                return;
-            }
-
-            if (animationEvent.animatorStateInfo.fullPathHash !=
-                activeStateHash)
+                !CanReceiveEvent(source, animationEvent) ||
+                animationEvent.animatorStateInfo.fullPathHash != activeStateHash)
             {
                 return;
             }
 
             var eventType = (BossAnimationEventType)animationEvent.intParameter;
-
-            // 同じイベントの重複通知は無視する。
-            if ((int)eventType <= (int)lastEvent) { return; }
-
-            BossAnimationEventType expectedEvent = GetNextExpectedEvent();
-
-            if (eventType != expectedEvent)
+            if (!Enum.IsDefined(typeof(BossAnimationEventType), eventType))
             {
-                eventError =
-                    $"イベント順序が不正です。期待値: {expectedEvent}, 受信値: {eventType}";
-
+                eventError = $"未定義の攻撃イベントです: {animationEvent.intParameter}";
                 return;
             }
 
-            lastEvent = eventType;
-        }
+            int receiveMask = 1 << (int)eventType;
+            if ((receivedEvents & receiveMask) != 0)
+                return;
 
-        /// <summary>
-        /// 次に受信すべきイベントを取得する。
-        /// </summary>
-        private BossAnimationEventType GetNextExpectedEvent()
-        {
-            if (lastEvent == default)
-                return BossAnimationEventType.Action;
-
-            if (lastEvent == BossAnimationEventType.Action &&
-                requiresHitboxOff)
+            if (eventType != nextEvent)
             {
-                return BossAnimationEventType.HitboxOff;
+                eventError = $"イベント順序が不正です。期待値: {nextEvent}, 受信値: {eventType}";
+                return;
             }
 
-            return BossAnimationEventType.Finished;
+            receivedEvents |= receiveMask;
+            nextEvent = eventType switch
+            {
+                BossAnimationEventType.LiftOff => BossAnimationEventType.Action,
+                BossAnimationEventType.Action when requiresHitboxOff => BossAnimationEventType.HitboxOff,
+                BossAnimationEventType.Finished => default,
+                _ => BossAnimationEventType.Finished
+            };
+        }
+
+        internal void ReceiveEffectEvent(Animator source, AnimationEvent animationEvent)
+        {
+            if (!CanReceiveEvent(source, animationEvent) || boss == null || !boss.isActiveAndEnabled)
+                return;
+
+            if (animationEvent.objectReferenceParameter is BossAnimationEffect effect)
+                effect.Play(boss);
+        }
+
+        private bool CanReceiveEvent(Animator source, AnimationEvent animationEvent)
+        {
+            if (!UsesAnimator || source != animator || animationEvent == null || !animationEvent.isFiredByAnimator)
+                return false;
+
+            var state = source.IsInTransition(ANIMATION_LAYER)
+                ? source.GetNextAnimatorStateInfo(ANIMATION_LAYER)
+                : source.GetCurrentAnimatorStateInfo(ANIMATION_LAYER);
+            return animationEvent.animatorStateInfo.fullPathHash == state.fullPathHash;
         }
 
         /// <summary>
@@ -341,19 +351,8 @@ namespace Project.InGame.Boss
                     throw new InvalidOperationException(eventError);
                 }
 
-                if ((int)lastEvent >= (int)eventType)
-                {
-                    // 判定開始前に次のイベントまで到達した場合は
-                    // 遅れて攻撃を発生させない。
-                    if (eventType == BossAnimationEventType.Action &&
-                        lastEvent != BossAnimationEventType.Action)
-                    {
-                        throw new InvalidOperationException(
-                            "BossAnimationController: 攻撃開始イベントを処理する前に次の区間へ進みました。");
-                    }
-
+                if ((receivedEvents & (1 << (int)eventType)) != 0)
                     return;
-                }
 
                 if (elapsedTime >= eventTimeout)
                 {
@@ -379,7 +378,8 @@ namespace Project.InGame.Boss
             attackActive = false;
             activeStateHash = 0;
             requiresHitboxOff = false;
-            lastEvent = default;
+            nextEvent = default;
+            receivedEvents = 0;
             eventError = null;
         }
 

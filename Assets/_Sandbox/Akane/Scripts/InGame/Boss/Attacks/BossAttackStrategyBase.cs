@@ -16,6 +16,7 @@ namespace Project.InGame.Boss
         private int attackGeneration;
 
         protected bool HasShieldAtStart { get; private set; }
+        protected bool HasAttackAnimation { get; private set; }
         protected bool UsesAnimationEvents { get; private set; }
         protected bool CompletedSuccessfully { get; private set; }
 
@@ -57,6 +58,7 @@ namespace Project.InGame.Boss
 
             IsFinished = false;
             CompletedSuccessfully = false;
+            HasAttackAnimation = false;
             UsesAnimationEvents = false;
 
             HasShieldAtStart = context.Shield.IsActive;
@@ -80,13 +82,16 @@ namespace Project.InGame.Boss
             try
             {
                 // 攻撃ごとに使用するモーション方式を確定する。
-                UsesAnimationEvents =
+                HasAttackAnimation =
                     context.Animation?.BeginAttack(
                         Definition,
                         HasShieldAtStart) ?? false;
+                UsesAnimationEvents = HasAttackAnimation && Definition.UseAnimationEvents;
 
                 Definition.PreparationEffect?.Play(context.Boss.transform.position, GetFacingRotation(context));
                 await ExecuteAsync(context, token);
+                if (UsesAnimationEvents)
+                    await context.Animation.WaitForEventAsync(BossAnimationEventType.Finished, token);
 
                 if (!token.IsCancellationRequested &&
                     generation == attackGeneration)
@@ -109,6 +114,7 @@ namespace Project.InGame.Boss
                     // イベント設定不備などが発生した場合も
                     // 攻撃判定を残さない。
                     context.Boss.AttackHitboxes?.CloseAll();
+                    context.Animation?.CancelAttack();
 
                     CompletedSuccessfully = false;
                     IsFinished = true;

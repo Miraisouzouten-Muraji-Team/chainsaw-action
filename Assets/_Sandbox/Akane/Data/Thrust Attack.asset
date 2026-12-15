@@ -21,6 +21,7 @@ MonoBehaviour:
   recoveryTime: 0.1
   animatorState: Thrust
   noShieldAnimatorState: Thrust_NoShield
+  useAnimationEvents: 1
   activeEffect:
     prefab: {fileID: 2083864970, guid: 1533fbb900664e6e90c5f7211e63fbcd, type: 3}
     positionOffset: {x: 0, y: 0, z: 0}

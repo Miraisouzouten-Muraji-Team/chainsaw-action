@@ -37,5 +37,12 @@ namespace Project.InGame.Boss
                 animationEvent);
         }
 
+        /// <summary>
+        /// Animation EventのObjectに設定したエフェクトを再生する。
+        /// </summary>
+        public void OnBossEffect(AnimationEvent animationEvent)
+        {
+            animationController?.ReceiveEffectEvent(animator, animationEvent);
+        }
     }
 }

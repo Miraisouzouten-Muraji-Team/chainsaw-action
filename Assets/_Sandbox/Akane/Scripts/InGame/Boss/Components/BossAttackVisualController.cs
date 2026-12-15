@@ -56,10 +56,7 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            hitboxController = GetComponent<BossAttackHitboxController>();
-            bladeCube = hitboxController != null
-                ? hitboxController.WeaponRangeSource
-                : null;
+            ResolveBlade();
 
             initialPosition = weaponPivot.localPosition;
             initialRotation = weaponPivot.localRotation;
@@ -78,6 +75,12 @@ namespace Project.InGame.Boss
             slashBaseRotation = initialRotation;
 
             SetShieldReturnCue(false);
+        }
+
+        private void ResolveBlade()
+        {
+            hitboxController ??= GetComponent<BossAttackHitboxController>();
+            bladeCube = hitboxController != null ? hitboxController.WeaponRangeSource : null;
         }
 
         internal void AttachSwordToLeftHand(Animator animator)
@@ -106,6 +109,7 @@ namespace Project.InGame.Boss
             animatedSword.SetLocalPositionAndRotation(
                 -Vector3.Scale(swordGripPosition, swordScale), Quaternion.identity);
 
+            ResolveBlade();
             if (bladeCube != null)
             {
                 // Scene側で剣の大きさを変更した場合も、刃と判定が一緒に拡縮する。

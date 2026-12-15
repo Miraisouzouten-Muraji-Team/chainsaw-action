@@ -38,9 +38,7 @@ namespace Project.InGame.Boss
                 variant.PreparationTime,
                 parameters.RaiseAngle);
 
-            await DelayAsync(
-                variant.PreparationTime,
-                cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.Action, variant.PreparationTime, cancellationToken);
 
             context.Boss.Telegraph?.Hide();
 
@@ -59,7 +57,7 @@ namespace Project.InGame.Boss
                 parameters.FinishAngle,
                 variant.AnimationSpeed);
 
-            await DelayAsync(variant.ActiveTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.HitboxOff, variant.ActiveTime, cancellationToken);
 
             // 3. すべての攻撃判定を終了する。
             hitboxes.CloseHitbox(Definition.Type);

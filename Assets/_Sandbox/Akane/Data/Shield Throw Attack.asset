@@ -21,6 +21,7 @@ MonoBehaviour:
   recoveryTime: 0.1
   animatorState: ShieldThrow
   noShieldAnimatorState: 
+  useAnimationEvents: 1
   parameters:
     rid: 6889452243276005463
   references:

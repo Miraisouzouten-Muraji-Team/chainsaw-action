@@ -1,4 +1,5 @@
 using System;
+using Project.InGame.Boss;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Animations;
@@ -44,6 +45,8 @@ namespace Project.EditorTools
             float seconds,
             float angle,
             bool allowEdit,
+            AnimationEvent effectMarker,
+            bool allowEffectEdit,
             Action repaint)
         {
             if (source != animator ||
@@ -57,6 +60,8 @@ namespace Project.EditorTools
             {
                 return false;
             }
+
+            SelectEffect(effectMarker, allowEffectEdit);
 
             UpdatePresetAngle(angle);
 
@@ -94,6 +99,7 @@ namespace Project.EditorTools
             SamplePose();
 
             UpdateCamera(area);
+            RevealSelectedEffect(area);
 
             preview.BeginPreview(
                 area,
@@ -122,6 +128,7 @@ namespace Project.EditorTools
             }
 
             DrawBoneOverlay(area, allowEdit);
+            DrawEffectHandle(area);
 
             return true;
         }
@@ -166,10 +173,13 @@ namespace Project.EditorTools
             presentationRoot.hideFlags =
                 HideFlags.HideAndDontSave;
 
+            presentationRoot.SetActive(false);
             preview.AddSingleGO(presentationRoot);
 
+            var boss = animator.GetComponentInParent<BossController>(true);
+            bool isBoss = boss != null && boss.Animator == animator;
             model = Object.Instantiate(
-                animator.gameObject,
+                isBoss ? boss.gameObject : animator.gameObject,
                 presentationRoot.transform);
 
             model.hideFlags =
@@ -182,7 +192,7 @@ namespace Project.EditorTools
                 Quaternion.identity;
 
             model.transform.localScale =
-                Vector3.one;
+                isBoss ? boss.transform.lossyScale : Vector3.one;
 
             foreach (var behaviour in
                 model.GetComponentsInChildren
@@ -214,7 +224,8 @@ namespace Project.EditorTools
                 view.enabled = false;
             }
 
-            rig = model.GetComponent<Animator>();
+            previewBoss = isBoss ? model.GetComponent<BossController>() : null;
+            rig = previewBoss != null ? previewBoss.Animator : model.GetComponent<Animator>();
 
             rig.runtimeAnimatorController = null;
             rig.applyRootMotion = false;
@@ -226,8 +237,10 @@ namespace Project.EditorTools
             rig.enabled = true;
 
             model.SetActive(true);
+            presentationRoot.SetActive(true);
 
             rig.Rebind();
+            previewBoss?.PrepareAnimationPreview();
 
             graph =
                 PlayableGraph.Create("Animation Editor Preview");
@@ -289,6 +302,7 @@ namespace Project.EditorTools
         {
             presentationRoot.transform.rotation =
                 Quaternion.identity;
+            previewBoss?.SetAnimationPreviewFacing(FacingLeft);
 
             float time = PreviewTime(
                 currentClip,
@@ -303,6 +317,8 @@ namespace Project.EditorTools
             // 表示用の回転は最後に適用する。
             presentationRoot.transform.rotation =
                 modelRotation;
+
+            SampleEffectPreview();
         }
 
         private static float PreviewTime(
@@ -326,6 +342,9 @@ namespace Project.EditorTools
         public void Dispose()
         {
             ReleasePreviewControl();
+            StopEffectPreview();
+            selectedEffect = null;
+            previewBoss = null;
 
             if (graph.IsValid())
             {

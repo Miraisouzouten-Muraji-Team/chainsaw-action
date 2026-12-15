@@ -215,6 +215,26 @@ namespace Project.InGame.Boss
             BeginBoss();
         }
 
+#if UNITY_EDITOR
+        // Animation Editorの複製ではAwake/Startを実行せず、表示に必要な参照と装備だけを初期化する。
+        public void PrepareAnimationPreview()
+        {
+            if (visualRoot != null)
+                authoredVisualScale = visualRoot.localScale;
+
+            attackHitboxes ??= GetComponent<BossAttackHitboxController>();
+            attackVisuals ??= GetComponent<BossAttackVisualController>();
+            shieldMotion ??= GetComponent<BossShieldMotionController>();
+            laserController ??= GetComponent<BossLaserController>();
+
+            attackVisuals?.AttachSwordToLeftHand(animator);
+            shieldMotion?.AttachSocketToRightHand(animator);
+            attackTelegraph?.Hide();
+        }
+
+        public void SetAnimationPreviewFacing(bool facingLeft) => ApplyFacing(facingLeft ? -1 : 1);
+#endif
+
         private void OnEnable()
         {
             if (started)

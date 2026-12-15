@@ -27,7 +27,7 @@ namespace Project.InGame.Boss
 
             float preparationTime = parameters.GetPreparationTime(true);
             context.Boss.Telegraph?.Show(preparationTime);
-            await DelayAsync(preparationTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.LiftOff, preparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
 
             motor.BeginAscentAbove(context.Player, parameters.AscentDuration, parameters.MinVerticalSpeed);
@@ -61,6 +61,8 @@ namespace Project.InGame.Boss
             // 正常に上昇できた場合だけ、上空で溜める。
             motor.HoldInAir();
             await DelayAsync(parameters.AirHoldDuration, cancellationToken);
+            if (UsesAnimationEvents)
+                await context.Animation.WaitForEventAsync(BossAnimationEventType.Action, cancellationToken);
 
             float damage = GetAttackDamage(context);
             hitboxes.BeginShieldBash(Definition, damage);

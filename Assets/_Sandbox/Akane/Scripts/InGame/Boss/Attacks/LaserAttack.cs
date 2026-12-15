@@ -21,7 +21,7 @@ namespace Project.InGame.Boss
                 parameters.GetVariant(HasShieldAtStart);
 
             context.Boss.Telegraph?.Show(variant.PreparationTime);
-            await DelayAsync(variant.PreparationTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.Action, variant.PreparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
 
             float damage = GetAttackDamage(context);
@@ -47,7 +47,7 @@ namespace Project.InGame.Boss
 
         protected override void OnExit(BossContext context)
         {
-            if (!IsFinished)
+            if (!CompletedSuccessfully)
             {
                 context.Boss.LaserController?.CancelAll();
             }

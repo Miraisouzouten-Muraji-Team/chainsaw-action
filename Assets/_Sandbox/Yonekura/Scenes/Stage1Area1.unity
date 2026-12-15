@@ -589,7 +589,7 @@ Camera:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 504704711}
-  m_Enabled: 1
+  m_Enabled: 0
   serializedVersion: 2
   m_ClearFlags: 1
   m_BackGroundColor: {r: 0.19215687, g: 0.3019608, b: 0.4745098, a: 0}
@@ -830,7 +830,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 5536155622025955733, guid: abe85545f8096504a91e8c781839c548, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.912
+      value: 0.9
       objectReference: {fileID: 0}
     - target: {fileID: 5536155622025955733, guid: abe85545f8096504a91e8c781839c548, type: 3}
       propertyPath: m_LocalPosition.z
@@ -1191,7 +1191,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &756939395
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1377,6 +1377,7 @@ GameObject:
   m_Component:
   - component: {fileID: 833965622}
   - component: {fileID: 833965621}
+  - component: {fileID: 833965623}
   m_Layer: 0
   m_Name: CameraSpawnPoint
   m_TagString: Untagged
@@ -1400,10 +1401,10 @@ MonoBehaviour:
   arrivalPoint: {fileID: 1794968861}
   moveDuration: 2
   moveEase: 10
-  cameraRenderTexture: {fileID: 8400000, guid: 6847e52704f304d41ad07aa85c813cae, type: 2}
-  warpDisplay: {fileID: 1166431037}
-  radialBlurMaterial: {fileID: 2100000, guid: 5229da2af3570384dadd554f6c534f4b, type: 2}
-  maxBlurStrength: 0.35
+  cameraRenderTexture: {fileID: 0}
+  warpDisplay: {fileID: 0}
+  radialBlurMaterial: {fileID: 0}
+  maxBlurStrength: 0.3
 --- !u!4 &833965622
 Transform:
   m_ObjectHideFlags: 0
@@ -1413,12 +1414,25 @@ Transform:
   m_GameObject: {fileID: 833965620}
   serializedVersion: 2
   m_LocalRotation: {x: 0.27301303, y: -0.2642865, z: 0.07828521, w: 0.9216767}
-  m_LocalPosition: {x: -45, y: 6, z: 2.6}
+  m_LocalPosition: {x: -42.68, y: 8.84, z: -1.11}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 33, y: -32, z: 0}
+--- !u!114 &833965623
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 833965620}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d5ed4b8faf5feb94dbf2572dbf8d7d56, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlaySceneCameraHandoff
+  playerCamera: {fileID: 504704717}
 --- !u!114 &888750116 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 4166513584750343507, guid: f6e059974b8cd3c4187f671a7b892c0f, type: 3}

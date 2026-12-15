@@ -87,7 +87,6 @@
 //}
 
 
-
 Shader "Custom/CubemapInside"
 {
     Properties

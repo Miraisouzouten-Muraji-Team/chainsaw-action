@@ -111,12 +111,24 @@ public class StageSelectController : MonoBehaviour
     [Tooltip("ページインジケーターの開始遅延")]
     [SerializeField] private float pageStartDelay = 0f;
 
-    [Header("ワープ演出")]
-    [Tooltip("ステージ決定後のワープ演出を管理する。")]
-    [SerializeField] private StageWarpController stageWarpController;
+    [Header("カードワープ")]
+    [Tooltip("ステージ決定時のカード拡大演出を管理します。")]
+    [SerializeField]
+    private StageWarpController stageWarpController;
+
+
+    [Header("カメラ遷移")]
+    [Tooltip("ステージ決定後のカメラ遷移を管理する。")]
+    [SerializeField]
+    private StageCameraTransitionController cameraTransitionController;
 
     [Header("エリア・シーン名表示")]
     [SerializeField] private StageInfoTransition stageInfoTransition;
+
+    [Header("Cubemapプレビュー")]
+    [Tooltip("SphereのCubemapと撮影映像を管理するコンポーネント。")]
+    [SerializeField]
+    private CubemapPreviewController cubemapPreviewController;
 
     private Vector3 leftArrowBaseScale;
     private Vector3 rightArrowBaseScale;
@@ -338,6 +350,10 @@ public class StageSelectController : MonoBehaviour
         targetIndex = destinationIndex;
 
         RefreshCardRoles();
+
+        // 選択中のステージのCubemap映像を更新する。
+        UpdateCubemapPreview();
+
         UpdateArrowVisibility();
 
         isAnimating = false;
@@ -423,6 +439,9 @@ public class StageSelectController : MonoBehaviour
         rightArrowBaseScale = rightArrow.localScale;
 
         InitializeCards();
+
+        // 選択中のカードにSphereの映像を設定する。
+        UpdateCubemapPreview();
 
         StageAreaData initialArea = stageDatabase.Areas[currentIndex];
         stageInfoTransition.Initialize(initialArea.displayName);
@@ -736,7 +755,7 @@ public class StageSelectController : MonoBehaviour
     {
         if (stageIndex < 0 || stageIndex >= stageDatabase.Areas.Length)
         {
-            card.SetData("", null, StageAreaStatus.Unplayed);
+            card.SetData("",null, StageAreaStatus.Unplayed);
             return;
         }
 
@@ -776,6 +795,9 @@ public class StageSelectController : MonoBehaviour
         nextCard = FindCard(currentIndex + 1);
 
         RefreshRectReferences();
+
+        // 選択中のカードを最前面に移動する。
+        currentCard.transform.SetAsLastSibling();
     }
 
     // 指定ステージを表示しているカードを取得する。
@@ -824,11 +846,24 @@ public class StageSelectController : MonoBehaviour
     }
 
     /// <summary>
-    /// ステージのシーンを事前読み込みし、読み込み完了後に切り替える。
+    /// ステージを非同期で読み込み、カメラの出発演出が整ったらシーンを切り替える。
     /// </summary>
     private IEnumerator LoadStageScene(string sceneName)
     {
+        Debug.Log($"[Scene] 読み込み開始: {Time.time}");
+
         isLoadingScene = true;
+
+        if (cameraTransitionController == null)
+        {
+            Debug.LogError(
+                "StageCameraTransitionControllerが設定されていません。",
+                this);
+
+            isLoadingScene = false;
+            isAnimating = false;
+            yield break;
+        }
 
         // 遷移先のシーンを非同期で読み込む。
         AsyncOperation operation =
@@ -845,25 +880,33 @@ public class StageSelectController : MonoBehaviour
             yield break;
         }
 
-        // 読み込み完了後もシーンの切り替えを一時停止する。
+        // 読み込み完了後も、カメラ演出が整うまで切り替えを待つ。
         operation.allowSceneActivation = false;
 
-        // 読み込みが90%に達するまで待機する。
-        while (operation.progress < 0.9f)
+        if (!cameraTransitionController.BeginDeparture())
+        {
+            Debug.LogError("カメラの出発演出を開始できませんでした。", this);
+
+            operation.allowSceneActivation = true;
+
+            isLoadingScene = false;
+            isAnimating = false;
+            yield break;
+        }
+
+        // シーンの読み込みとカメラの移動を並行して進める。
+        while (operation.progress < 0.9f ||
+               !cameraTransitionController.IsDepartureReady)
         {
             yield return null;
         }
 
-        // 読み込み完了後、シーンを有効化する。
+        // 読み込みと出発演出の両方が整ったらシーンを切り替える。
         operation.allowSceneActivation = true;
 
-        // シーンの切り替えが完了するまで待機する。
         yield return new WaitUntil(() => operation.isDone);
     }
 
-    /// <summary>
-    /// 中央に表示されているエリアのシーンへ遷移する。
-    /// </summary>
     /// <summary>
     /// 中央に表示されているエリアのシーンへ遷移する。
     /// </summary>
@@ -894,11 +937,10 @@ public class StageSelectController : MonoBehaviour
             return;
         }
 
-        // ワープ演出の設定を確認する。
-        if (stageWarpController == null)
+        if (transitionManager == null)
         {
             Debug.LogError(
-                "StageWarpControllerが設定されていません。",
+                "TransitionManagerが設定されていません。",
                 this);
             return;
         }
@@ -922,13 +964,58 @@ public class StageSelectController : MonoBehaviour
         // 決定後の入力を受け付けない。
         isAnimating = true;
 
-        // CurrentCardのワープ演出を開始する。
-        stageWarpController.PlayWarp(
-            currentCard.GetComponent<RectTransform>(),
-            () =>
-            {
-                // 拡大完了後にステージの読み込みを開始する。
-                StartCoroutine(LoadStageScene(sceneName));
-            });
+        //// カメラ遷移とステージの読み込みを開始する。
+        //StartCoroutine(LoadStageScene(sceneName));
+
+        // 選択中のカードを拡大する。
+        if (stageWarpController != null)
+        {
+            stageWarpController.PlayWarp(
+                // currentCard.GetComponent<RectTransform>(),
+                currentCard,
+                () =>
+                {
+                    StartCoroutine(LoadStageScene(sceneName));
+                });
+        }
+        else
+        {
+            Debug.LogError("StageWarpControllerが設定されていません。", this);
+            isAnimating = false;
+        }
+    }
+
+    /// <summary>
+    /// 選択中のカードだけSphereの映像を表示する。
+    /// </summary>
+    private void UpdateCubemapPreview()
+    {
+        if (cubemapPreviewController == null)
+            return;
+
+        // まず、すべてのカードを通常画像表示にする。
+        foreach (StageCardView card in cards)
+        {
+            card.SetPreviewActive(false);
+        }
+
+        // 選択中のステージ情報を取得する。
+        StageAreaData area = stageDatabase.Areas[currentIndex];
+
+        // 選択中のカードを取得する。
+        StageCardView selectedCard = FindCard(currentIndex);
+
+        if (selectedCard == null || area.cubemap == null)
+            return;
+
+        // Sphereに選択中のステージのCubemapを適用する。
+        cubemapPreviewController.SetCubemap(area.cubemap);
+
+        // 撮影映像を選択中のカードに設定する。
+        selectedCard.SetPreviewTexture(
+            cubemapPreviewController.PreviewTexture);
+
+        // 選択中のカードだけSphereの映像に切り替える。
+        selectedCard.SetPreviewActive(true);
     }
 }

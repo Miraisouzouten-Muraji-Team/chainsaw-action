@@ -9,6 +9,7 @@ public class StageCardView : MonoBehaviour
 {
     [Header("表示設定")]
     [SerializeField] private Image screenshotImage;
+    [SerializeField] private RawImage previewImage;
     [SerializeField] private TMP_Text stageNameText;
     [SerializeField] private CanvasGroup canvasGroup;
 
@@ -19,15 +20,19 @@ public class StageCardView : MonoBehaviour
     [Header("ロック時の画像色")]
     [SerializeField] private Color lockedColor = Color.gray;
 
+    [Header("ワープ演出用")]
+    [SerializeField] private RectTransform stageViewRect;
+    [SerializeField] private RectTransform frameRect;
+
     /// <summary>
     /// カードの透明度を制御するCanvasGroup。
     /// </summary>
     public CanvasGroup Group => canvasGroup;
 
-    /// <summary>
-    /// カードに表示しているスクリーンショット画像を取得する。
-    /// </summary>
-    public Image ScreenshotImage => screenshotImage;
+    public RectTransform StageViewRect => stageViewRect;
+    public RectTransform FrameRect => frameRect;
+
+    public RectTransform ScreenshotRect => screenshotImage.rectTransform;
 
     /// <summary>
     /// ステージ情報と進行状態をカードに反映する。
@@ -42,10 +47,17 @@ public class StageCardView : MonoBehaviour
         if (screenshotImage != null)
         {
             screenshotImage.sprite = screenshot;
-            screenshotImage.enabled = hasStage;
-
-            // ロック中は画像を暗くする。
+            screenshotImage.enabled = hasStage && screenshot != null;
             screenshotImage.color =
+                status == StageAreaStatus.Locked
+                    ? lockedColor
+                    : Color.white;
+        }
+
+        if (previewImage != null)
+        {
+            previewImage.enabled = false;
+            previewImage.color =
                 status == StageAreaStatus.Locked
                     ? lockedColor
                     : Color.white;
@@ -72,5 +84,28 @@ public class StageCardView : MonoBehaviour
             canvasGroup.alpha = alpha;
 
         transform.localScale = Vector3.one * scale;
+    }
+
+    /// <summary>
+    /// Sphereを撮影した映像をカードに表示する。
+    /// </summary>
+    public void SetPreviewTexture(Texture texture)
+    {
+        if (previewImage == null)
+            return;
+
+        previewImage.texture = texture;
+    }
+
+    /// <summary>
+    /// 通常画像とSphereの映像を切り替える。
+    /// </summary>
+    public void SetPreviewActive(bool isActive)
+    {
+        if (previewImage != null)
+            previewImage.enabled = isActive && previewImage.texture != null;
+
+        if (screenshotImage != null)
+            screenshotImage.enabled = !isActive && screenshotImage.sprite != null;
     }
 }

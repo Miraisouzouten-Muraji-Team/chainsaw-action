@@ -12,8 +12,11 @@ public class StageAreaData
     [TextArea(1, 4)]
     public string displayName;
 
-    [Tooltip("カードに表示するステージのスクリーンショット。")]
+    [Tooltip("未選択時などにカードへ表示する通常画像。")]
     public Sprite screenshot;
+
+    [Tooltip("選択時にSphereへ適用する環境Cubemap。")]
+    public Cubemap cubemap;
 
     [Header("遷移後のシーン")]
     [Tooltip("ステージ決定時に読み込む遷移先のシーン名。")]

@@ -148,6 +148,9 @@ public class StageSelectController : MonoBehaviour
     // 長押しによる連続入力中かどうか。
     private bool isHoldRepeating;
 
+    // LTが押されている状態かどうか。
+    private bool wasLeftTriggerPressed;
+
     // 現在のカード移動に使用する時間。
     private float currentSlideDuration;
 
@@ -485,6 +488,10 @@ public class StageSelectController : MonoBehaviour
 
     private void Update()
     {
+        // 戻る入力を最優先で確認する。
+        if (ReadBackInput())
+            return;
+
         // カード移動中も左右入力は読み取る。
         ReadDirectionInput();
 
@@ -676,6 +683,38 @@ public class StageSelectController : MonoBehaviour
             PlayArrowAnimation(rightArrow, rightArrowBaseScale);
 
         PlayCardSlide(destinationIndex, direction);
+    }
+
+    /// <summary>
+    /// 戻るボタンの入力を読み取る。
+    /// </summary>
+    private bool ReadBackInput()
+    {
+        Gamepad gamepad = Gamepad.current;
+
+        if (gamepad == null || isAnimating || isLoadingScene)
+            return false;
+
+        // Y・X・LBの押下を確認する。
+        bool gamepadBack =
+            gamepad.buttonNorth.wasPressedThisFrame ||
+            gamepad.buttonWest.wasPressedThisFrame ||
+            gamepad.leftShoulder.wasPressedThisFrame;
+
+        // LTの押下を確認する。
+        float triggerValue = gamepad.leftTrigger.ReadValue();
+
+        bool triggerPressed =
+            triggerValue >= 0.5f && !wasLeftTriggerPressed;
+
+        wasLeftTriggerPressed = triggerValue >= 0.5f;
+
+        if (gamepadBack || triggerPressed)
+        {
+            ReturnToTitle();
+            return true;
+        }
+        return false;
     }
 
     // 決定ボタンを読み取る。
@@ -1017,5 +1056,23 @@ public class StageSelectController : MonoBehaviour
 
         // 選択中のカードだけSphereの映像に切り替える。
         selectedCard.SetPreviewActive(true);
+    }
+
+    /// <summary>
+    /// タイトル画面へFade演出で遷移する。
+    /// </summary>
+    private void ReturnToTitle()
+    {
+        if (transitionManager == null)
+        {
+            Debug.LogError("TransitionManagerが設定されていません。", this);
+            return;
+        }
+
+        isAnimating = true;
+
+        transitionManager.TransitionToScene(
+            "TitleScene",
+            TransitionManager.TransitionType.Fade);
     }
 }

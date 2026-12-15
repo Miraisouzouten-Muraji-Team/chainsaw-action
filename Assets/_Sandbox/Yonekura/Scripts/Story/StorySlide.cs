@@ -1,3 +1,4 @@
+
 using System;
 
 /// <summary>
@@ -7,11 +8,13 @@ using System;
 public class StorySlide
 {
     public string backgroundPath;
-    public string message;
 
-    public StorySlide(string backgroundPath, string message)
+    // 1つの要素が1回分の文章表示になる。
+    public string[] messages;
+
+    public StorySlide(string backgroundPath, params string[] messages)
     {
         this.backgroundPath = backgroundPath;
-        this.message = message;
+        this.messages = messages;
     }
 }

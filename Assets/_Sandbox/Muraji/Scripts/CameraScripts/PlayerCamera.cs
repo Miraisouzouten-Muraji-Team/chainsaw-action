@@ -46,6 +46,8 @@ public class PlayerCamera : MonoBehaviour
 
     private Camera targetCamera;
     private Rigidbody playerBody;
+    private bool beforeFirstCameraStart;
+    private PlayerInputHandler arrivalInput;
     private float normalOrthographicSize;
     private enum DiggingZoomMode { Normal, Accelerator, Enemy, WeakHit }
 
@@ -151,7 +153,11 @@ public class PlayerCamera : MonoBehaviour
 
         // 初期位置のみ即座に設定する。
         transform.position = initialPosition;
+        beforeFirstCameraStart = true;
     }
+
+    // 最初に通常の追従を開始した後は、別の用途の無効化を到着演出として扱わない。
+    private void Start() => beforeFirstCameraStart = false;
 
     // ピクセル描画用カメラがLateUpdateで投影設定をコピーする前に、画角を更新する。
     private void Update()
@@ -306,6 +312,9 @@ public class PlayerCamera : MonoBehaviour
     private void OnEnable()
     {
         ChainsawAttack.WeakAttackHit += OnWeakAttackHit;
+        // CameraSpawnControllerは到着Tween完了後にこのカメラを有効に戻す。
+        if (arrivalInput != null) arrivalInput.ReleaseStageArrivalInput(this);
+        arrivalInput = null;
     }
 
     // 追従先の弱攻撃が当たったときに寄り始め、連続ヒットなら今の寄りを保つ。
@@ -324,6 +333,23 @@ public class PlayerCamera : MonoBehaviour
     {
         ChainsawAttack.WeakAttackHit -= OnWeakAttackHit;
         ResetDiggingZoom();
+        LockInputForStageArrival();
+    }
+
+    // 到着演出が初期化中の追従カメラを停止した時点で、対応するプレイヤーの操作を止める。
+    private void LockInputForStageArrival()
+    {
+        if (!beforeFirstCameraStart || !gameObject.activeInHierarchy || playerController == null ||
+            !playerController.TryGetComponent(out PlayerInputHandler playerInput))
+            return;
+
+        foreach (CameraSpawnController arrival in FindObjectsByType<CameraSpawnController>(FindObjectsSortMode.None))
+        {
+            if (!arrival.isActiveAndEnabled || arrival.gameObject.scene != gameObject.scene) continue;
+            arrivalInput = playerInput;
+            arrivalInput.LockStageArrivalInput(this, arrival);
+            return;
+        }
     }
 
     // 描画前にプレイヤーの表示位置へ追従する。パララックスカメラはこの後に更新する。

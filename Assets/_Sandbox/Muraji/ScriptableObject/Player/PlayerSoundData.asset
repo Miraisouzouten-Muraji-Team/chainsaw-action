@@ -77,10 +77,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: fc5c163c3aa9bc74fb5d874546ddf46e, type: 3}
     volume: 1
   floorBiteWallCrash:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: b9504b4426d9ee54198e4afb2fabe2d2, type: 3}
     volume: 1
   wallTopCeilingHit:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: ab2c8bb57f310df40840a20119093dc3, type: 3}
     volume: 1
   floorBiteLoop:
     clip: {fileID: 8300000, guid: 4824927061ff1b048b474ffba42d2648, type: 3}
@@ -95,7 +95,7 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: bd8dbac8e266b5d4dabf04347a75840b, type: 3}
     volume: 1
   biteRelease:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 164ae936ade54ae4c9e2e4ec6025a10c, type: 3}
     volume: 1
   biteReleaseFadeSeconds: 0.5
   biteBonus:
@@ -130,10 +130,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 4edce845bf6b5424fb03e870713e64f4, type: 3}
     volume: 1
   lowHP:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 67bd124afcbec414287e2d632ccba026, type: 3}
     volume: 1
   autoHealStart:
-    clip: {fileID: 0}
+    clip: {fileID: 8300000, guid: 0ff8984852f809b49a04df4d2fffbeb5, type: 3}
     volume: 1
   death:
     clip: {fileID: 8300000, guid: c893d65b326ac244da3a54cdd12f1c47, type: 3}

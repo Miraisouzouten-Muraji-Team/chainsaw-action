@@ -19,6 +19,10 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private PlayerAnimator playerAnimator;
     private ChainsawAccelerator accelerator;
     private AudioSource oneShotSource;
+    private AudioSource autoHealSource;
+    private PlayerSoundTransitionFilter autoHealFilter;
+    private PlayerSoundTransitionFilter.Ramp autoHealFade;
+    private const float AUTO_HEAL_FADE_OUT_SECONDS = 0.25f;
     private AudioSource idleEngineSource;
     private AudioSource revEngineSource;
     private AudioSource diggingSource;
@@ -86,6 +90,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         playerAnimator = GetComponent<PlayerAnimator>();
         accelerator = GetComponentInChildren<ChainsawAccelerator>(true);
         oneShotSource = CreateSource(false, "単発SE");
+        autoHealSource = CreateSource(false, "自動回復SE");
+        autoHealFilter = autoHealSource.GetComponent<PlayerSoundTransitionFilter>();
         idleEngineSource = CreateSource(true, "待機エンジン");
         revEngineSource = CreateSource(true, "加速エンジン");
         diggingSource = CreateSource(true, "食い込みループ");
@@ -99,6 +105,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     // 場面切り替えの音量を進めてから、操作再開後の突入音とループ音を処理する。
     private void LateUpdate()
     {
+        UpdateAutoHealSound();
         UpdateTransitionFade();
         UpdateBattleAreaEntrySound();
         if (IsGameplaySoundSuppressed)
@@ -433,9 +440,48 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (soundData != null) TryPlayOneShot(soundData.LightAttackSwing);
     }
 
+    // HPの回復開始時に、途中で停止できる専用音源から一度だけ再生する。
     internal void PlayAutoHealStart()
     {
-        if (soundData != null) TryPlayOneShot(soundData.AutoHealStart);
+        if (soundData == null || !isActiveAndEnabled || IsGameplaySoundSuppressed ||
+            health == null || !health.IsAutoRecovering) return;
+
+        // フェード途中で次の回復が始まっても、前回の減衰を新しい再生に引き継がない。
+        StopAutoHealSound();
+        SetPlayback(autoHealSource, soundData.AutoHealStart, 1f, 1f);
+    }
+
+    // 回復が終わった時点の再生位置から、専用音源の音量を下げる。
+    internal void FadeOutAutoHealSound()
+    {
+        if (autoHealFade != null || autoHealSource == null || !autoHealSource.isPlaying) return;
+
+        autoHealFade = new PlayerSoundTransitionFilter.Ramp(
+            AudioSettings.dspTime, AUTO_HEAL_FADE_OUT_SECONDS, 1f, 0f);
+        autoHealFilter.SetCueRamp(autoHealFade);
+    }
+
+    // フェードが完了したら止める。音源が先に終わった場合も片付ける。
+    private void UpdateAutoHealSound()
+    {
+        if (autoHealSource == null || autoHealSource.clip == null) return;
+        if (!autoHealSource.isPlaying ||
+            (autoHealFade != null && AudioSettings.dspTime >= autoHealFade.EndsAt))
+        {
+            StopAutoHealSound();
+            return;
+        }
+
+        if (health == null || !health.IsAutoRecovering || controller == null || !controller.isActiveAndEnabled)
+            FadeOutAutoHealSound();
+    }
+
+    // 自動回復SEと専用フェードを解除する。
+    private void StopAutoHealSound()
+    {
+        SetPlayback(autoHealSource, default, 0f, 1f);
+        autoHealFade = null;
+        if (autoHealFilter != null) autoHealFilter.SetCueRamp(null);
     }
 
     // 死亡時は突入音の予約を解除し、通常プレイ中だけ死亡音へ切り替える。
@@ -610,6 +656,7 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private void StopGameplaySounds()
     {
         StopContinuousSounds();
+        StopAutoHealSound();
         if (oneShotSource != null && oneShotSource.isPlaying) oneShotSource.Stop();
         nextFootstepTime = 0d;
         nextDamageTime = 0d;

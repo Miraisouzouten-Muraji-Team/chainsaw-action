@@ -180,12 +180,14 @@ public sealed class PlayerHealth : MonoBehaviour
             return;
         }
 
-        if (!recoveryStarted)
-        {
-            recoveryStarted = true;
-            playerSound?.PlayAutoHealStart();
-        }
+        bool firstRecovery = !recoveryStarted;
         currentHealth = recoveredHealth;
+        recoveryStarted = currentHealth < maxHealth;
+        if (!recoveryStarted)
+            playerSound?.FadeOutAutoHealSound();
+        else if (firstRecovery)
+            playerSound?.PlayAutoHealStart();
+
         SetRecoveryScreenVisible(IsAutoRecovering);
         HealthChanged?.Invoke(currentHealth, maxHealth);
     }
@@ -195,6 +197,7 @@ public sealed class PlayerHealth : MonoBehaviour
     {
         recoveryStarted = false;
         nextRecoveryTime = Time.timeAsDouble + healthData.RecoveryDelay;
+        playerSound?.FadeOutAutoHealSound();
     }
     // 有効なプレイヤーを床の照会対象へ登録する。HPはリセットしない。
     private void OnEnable()
@@ -206,6 +209,7 @@ public sealed class PlayerHealth : MonoBehaviour
     private void OnDisable()
     {
         activePlayers.Remove(this);
+        playerSound?.FadeOutAutoHealSound();
         ClearRecoveryScreen();
         ResetFloorAccelerationContact();
     }

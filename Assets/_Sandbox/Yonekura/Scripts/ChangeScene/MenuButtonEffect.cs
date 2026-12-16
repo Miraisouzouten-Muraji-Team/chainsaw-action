@@ -1,8 +1,10 @@
+
 using R3;
 using R3.Triggers;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Events;
 using DG.Tweening;
 
 /// <summary>
@@ -49,6 +51,10 @@ public class MenuButtonEffect : MonoBehaviour
     [Tooltip("マークオブジェクトを設定してください。")]
     [SerializeField] private GameObject selectMark;
 
+    [Header("SE設定")]
+    [Tooltip("ボタン選択時に実行するイベント")]
+    [SerializeField] private UnityEvent onSelectSE;
+
     // 初期設定
     private void Start()
     {
@@ -88,6 +94,9 @@ public class MenuButtonEffect : MonoBehaviour
     // ボタンが選択されたとき
     private void OnSelect()
     {
+        // 選択移動SEを再生
+        onSelectSE?.Invoke();
+
         // 再生中のアニメーションを停止
         scaleTween?.Kill();
         alphaTween?.Kill();

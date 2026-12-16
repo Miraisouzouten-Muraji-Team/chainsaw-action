@@ -836,6 +836,17 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1446214186}
   m_CullTransparentMesh: 1
+--- !u!114 &1774802517 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 4355460400308087626, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+  m_PrefabInstance: {fileID: 7410164984038034399}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ed381151057ff434d9b9685f53e9a2d6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TitleSEController
 --- !u!1001 &879400000000000010
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -977,6 +988,38 @@ PrefabInstance:
       propertyPath: targetSceneName
       value: Stage1
       objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: titleSEController
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 308783592264134111, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
+      objectReference: {fileID: 0}
     - target: {fileID: 1056142040764566641, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_Name
       value: TitleCanvas
@@ -984,6 +1027,34 @@ PrefabInstance:
     - target: {fileID: 1063624627281010962, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_text
       value: "\u3044\u3044\u3048"
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 1077566397163375311, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
       objectReference: {fileID: 0}
     - target: {fileID: 1122853866804993186, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_OnClick.m_PersistentCalls.m_Calls.Array.size
@@ -1013,6 +1084,102 @@ PrefabInstance:
       propertyPath: targetSceneName
       value: 
       objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: titleSEController
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 2225372005909047402, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: titleSEController
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 7409905155442927054, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: titleSEController
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 7757443126872547179, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
+      objectReference: {fileID: 0}
     - target: {fileID: 7834716836156120017, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_Camera
       value: 
@@ -1028,6 +1195,18 @@ PrefabInstance:
     - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: targetSceneName
       value: StoryScene
+      objectReference: {fileID: 0}
+    - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onButtonPressed.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onButtonPressed.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8276194161340384690, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onButtonPressed.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 8300118027031147031, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_Pivot.x
@@ -1120,6 +1299,38 @@ PrefabInstance:
     - target: {fileID: 8901124515849246227, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
       propertyPath: m_text
       value: "\u306F\u3044"
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: titleSEController
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.size
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Mode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Target
+      value: 
+      objectReference: {fileID: 1774802517}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
+      value: PlaySelectMove
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
+      value: TitleSEController, Assembly-CSharp
+      objectReference: {fileID: 0}
+    - target: {fileID: 9155932508767210834, guid: 59edaf0840d741442967404dfe50da9f, type: 3}
+      propertyPath: onSelectSE.m_PersistentCalls.m_Calls.Array.data[0].m_Arguments.m_ObjectArgumentAssemblyTypeName
+      value: UnityEngine.Object, UnityEngine
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

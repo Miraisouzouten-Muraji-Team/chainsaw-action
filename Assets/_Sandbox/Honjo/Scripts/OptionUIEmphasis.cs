@@ -2,6 +2,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.Events;
 using TMPro;
 
 /// <summary>
@@ -22,12 +23,16 @@ public class OptionUIEmphasis : MonoBehaviour
         public TextMeshProUGUI textMeshProUGUI;
     }
 
-
-    [SerializeField] SelectButton[] list;
+    [Header("選択対象")]
+    [SerializeField] private SelectButton[] list;
 
     [Header("拡大倍率")]
-    [SerializeField] float scaleMult = 1.1f;
-    [SerializeField] float scaleFontMult = 1.1f;
+    [SerializeField] private float scaleMult = 1.1f;
+    [SerializeField] private float scaleFontMult = 1.1f;
+
+    [Header("イベント設定")]
+    [Tooltip("UIが選択されたときに一度だけ実行するイベント。")]
+    [SerializeField] private UnityEvent onSelected;
 
     // 元のサイズを保存
     private Vector3[] originalScales;
@@ -73,8 +78,15 @@ public class OptionUIEmphasis : MonoBehaviour
         // 新しい選択対象を設定
         CurrentSelectedUI = currentSelected;
 
-        // 新しい選択対象を拡大
-        EmphasisUI(CurrentSelectedUI);
+        // 新しい選択対象が存在する場合
+        if (CurrentSelectedUI != null)
+        {
+            // 選択イベントを実行
+            onSelected?.Invoke();
+
+            // 新しい選択対象を拡大
+            EmphasisUI(CurrentSelectedUI);
+        }
     }
 
     /// <summary>

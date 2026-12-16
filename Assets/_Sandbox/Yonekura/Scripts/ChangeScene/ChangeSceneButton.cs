@@ -1,6 +1,8 @@
+
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.Events;
 using Cysharp.Threading.Tasks;
 using R3;
 
@@ -47,6 +49,17 @@ public class ChangeSceneButton : MonoBehaviour
     [Tooltip("終了確認パネルの「はい」ボタンを設定してください。")]
     [SerializeField] private Button yesButton;
 
+    [Header("イベント設定")]
+    [Tooltip("メインボタンが押されたときに実行するイベント。")]
+    [SerializeField] private UnityEvent onButtonPressed;
+
+    [Tooltip("「いいえ」ボタンが押されたときに実行するイベント。")]
+    [SerializeField] private UnityEvent onNoButtonPressed;
+
+    [Tooltip("「はい」ボタンが押されたときに実行するイベント。")]
+    [SerializeField] private UnityEvent onYesButtonPressed;
+
+    // ボタン
     private Button button;
 
     // 初期化
@@ -71,7 +84,8 @@ public class ChangeSceneButton : MonoBehaviour
                 .Subscribe(_ => NoButton().Forget())
                 .AddTo(this);
         }
-        //「はい」ボタンが押された時の処理
+
+        // 「はい」ボタンが押された時の処理
         if (yesButton != null)
         {
             yesButton
@@ -81,15 +95,17 @@ public class ChangeSceneButton : MonoBehaviour
         }
     }
 
-    // ボタンが押されたときの処理
+    // メインボタンが押されたときの処理
     private void ChangeScene()
     {
+        // ボタン押下イベントを実行
+        onButtonPressed?.Invoke();
+
         // シーン変更の場合
         if (action == ButtonAction.ChangeScene)
         {
             ChangeToScene();
         }
-
         // ゲーム終了の場合
         else if (action == ButtonAction.QuitGame)
         {
@@ -100,7 +116,7 @@ public class ChangeSceneButton : MonoBehaviour
     // シーン切り替え
     private void ChangeToScene()
     {
-        if (targetSceneName == null)
+        if (string.IsNullOrEmpty(targetSceneName))
         {
             Debug.LogError("遷移先のシーンが設定されていません！");
             return;
@@ -127,28 +143,49 @@ public class ChangeSceneButton : MonoBehaviour
             return;
         }
 
+        if (noButton == null)
+        {
+            Debug.LogError("NoButtonが設定されていません！");
+            return;
+        }
+
         confirmPanel.SetActive(true);
 
         await UniTask.Yield();
 
         // 「いいえ」を選択状態にする
-        EventSystem.current.SetSelectedGameObject(noButton.gameObject);
+        if (EventSystem.current != null)
+        {
+            EventSystem.current.SetSelectedGameObject(noButton.gameObject);
+        }
     }
 
     // 「いいえ」を押したとき
     private async UniTask NoButton()
     {
+        // ボタン押下イベントを実行
+        onNoButtonPressed?.Invoke();
+
+        if (confirmPanel == null)
+            return;
+
         confirmPanel.SetActive(false);
 
         await UniTask.Yield();
 
         // 「閉じる」を選択状態にする
-        EventSystem.current.SetSelectedGameObject(closeButton.gameObject);
+        if (closeButton != null && EventSystem.current != null)
+        {
+            EventSystem.current.SetSelectedGameObject(closeButton.gameObject);
+        }
     }
 
-    // ゲーム終了
+    // 「はい」を押したとき
     public void QuitGame()
     {
+        // ボタン押下イベントを実行
+        onYesButtonPressed?.Invoke();
+
         Debug.Log("ゲームを終了します");
 
 #if UNITY_EDITOR

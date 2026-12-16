@@ -12,6 +12,7 @@ public sealed class GimmickSoundPlayer : MonoBehaviour
     private static readonly Dictionary<int, GimmickSoundData> sceneSettings = new();
     private static readonly Dictionary<int, GimmickSoundPlayer> scenePlayers = new();
     private static readonly HashSet<int> warnedScenes = new();
+    private static AudioSource stageAmbienceSource;
 
 #if UNITY_EDITOR
     private static readonly HashSet<GimmickSoundData.Event> reportedEvents = new();
@@ -26,6 +27,11 @@ public sealed class GimmickSoundPlayer : MonoBehaviour
         sceneSettings.Clear();
         scenePlayers.Clear();
         warnedScenes.Clear();
+        stageAmbienceSource = null;
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+        SceneManager.activeSceneChanged += OnActiveSceneChanged;
         SceneManager.sceneUnloaded -= ForgetScene;
         SceneManager.sceneUnloaded += ForgetScene;
 #if UNITY_EDITOR
@@ -44,6 +50,63 @@ public sealed class GimmickSoundPlayer : MonoBehaviour
         }
         sceneSettings[scene.handle] = data;
         warnedScenes.Remove(scene.handle);
+        RefreshStageAmbience(SceneManager.GetActiveScene());
+    }
+
+    // シーン内のAwakeが揃った後で、環境音に使うステージと設定を確認する。
+    private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        RefreshStageAmbience(mode == LoadSceneMode.Single ? scene : SceneManager.GetActiveScene());
+    }
+
+    // 加算ロードしたシーンをアクティブにした場合も、環境音を切り替える。
+    private static void OnActiveSceneChanged(Scene previous, Scene current)
+    {
+        RefreshStageAmbience(current);
+    }
+
+    // 対象ステージにループ専用音源を一つ置き、重複した登録では再生位置を維持する。
+    private static void RefreshStageAmbience(Scene scene)
+    {
+        if (stageAmbienceSource != null && stageAmbienceSource.gameObject.scene != scene)
+            StopStageAmbience();
+
+        if (!scene.isLoaded || scene.name is not ("Stage1" or "Stage2" or "BossStage") ||
+            !TryGetData(scene, out var data, warnOnMissing: false))
+        {
+            StopStageAmbience();
+            return;
+        }
+
+        var cue = data.StageAmbienceLoop;
+        if (cue.Clip == null || cue.Volume <= 0f)
+        {
+            StopStageAmbience();
+            return;
+        }
+
+        if (stageAmbienceSource == null)
+        {
+            stageAmbienceSource = CreateSourceForScene(scene, data.OutputMixerGroup, "Stage Ambience SE");
+            stageAmbienceSource.loop = true;
+        }
+
+        stageAmbienceSource.volume = cue.Volume;
+        stageAmbienceSource.outputAudioMixerGroup = data.OutputMixerGroup;
+        if (stageAmbienceSource.clip == cue.Clip) return;
+
+        stageAmbienceSource.Stop();
+        stageAmbienceSource.clip = cue.Clip;
+        stageAmbienceSource.Play();
+    }
+
+    // ステージを離れたら音を止め、シーンに置いた環境音源を片付ける。
+    private static void StopStageAmbience()
+    {
+        if (stageAmbienceSource == null) return;
+        stageAmbienceSource.Stop();
+        Destroy(stageAmbienceSource.gameObject);
+        stageAmbienceSource = null;
     }
 
     // プレイヤーを破棄しても設定はシーンのアンロードまで保持する。
@@ -75,7 +138,7 @@ public sealed class GimmickSoundPlayer : MonoBehaviour
     }
 
     // 対象シーンを優先し、加算ロードでは全プレイヤーが同一設定の場合に共有する。
-    internal static bool TryGetData(Scene scene, out GimmickSoundData data)
+    internal static bool TryGetData(Scene scene, out GimmickSoundData data, bool warnOnMissing = true)
     {
         if (sceneSettings.TryGetValue(scene.handle, out data) && data) return true;
         data = null;
@@ -91,23 +154,31 @@ public sealed class GimmickSoundPlayer : MonoBehaviour
         }
 
         if (data) return true;
-        if (warnedScenes.Add(scene.handle))
+        if (warnOnMissing && warnedScenes.Add(scene.handle))
             Debug.LogWarning($"[GimmickSE] {scene.name} の設定を取得できません。使用中のプレイヤーのPlayerSoundPlayerでGimmick Sound Dataを確認してください。");
         return false;
     }
 
-    // シーンに所属する2D音源を作る。プレイヤーのフェードから独立させる。
+    // ギミックの単発音を鳴らすシーン共用の再生元を作る。
     private static GimmickSoundPlayer CreateForScene(Scene scene, AudioMixerGroup group)
     {
-        var owner = new GameObject("Gimmick SE");
-        SceneManager.MoveGameObjectToScene(owner, scene);
-        var player = owner.AddComponent<GimmickSoundPlayer>();
+        var audioSource = CreateSourceForScene(scene, group, "Gimmick SE");
+        var player = audioSource.gameObject.AddComponent<GimmickSoundPlayer>();
         player.sceneHandle = scene.handle;
-        player.source = owner.AddComponent<AudioSource>();
-        player.source.playOnAwake = false;
-        player.source.spatialBlend = 0f;
-        player.source.outputAudioMixerGroup = group;
+        player.source = audioSource;
         return player;
+    }
+
+    // シーンに所属する2D音源を作る。プレイヤーのフェードから独立させる。
+    private static AudioSource CreateSourceForScene(Scene scene, AudioMixerGroup group, string objectName)
+    {
+        var owner = new GameObject(objectName);
+        SceneManager.MoveGameObjectToScene(owner, scene);
+        var audioSource = owner.AddComponent<AudioSource>();
+        audioSource.playOnAwake = false;
+        audioSource.spatialBlend = 0f;
+        audioSource.outputAudioMixerGroup = group;
+        return audioSource;
     }
 
 #if UNITY_EDITOR

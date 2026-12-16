@@ -568,8 +568,23 @@ public partial class ChainsawAttack : MonoBehaviour
         // 被弾処理が確定した左右方向を再利用する。敵が死亡済みならEnemyStateMachineが無視する。
         stateMachine.RequestDamageState(
             receiver.LastHitSourceDirectionSign,
-            knockbackData.attackVector,
+            ResolveSurvivingEnemyKnockback(receiver, knockbackData.attackVector),
             knockbackData);
+    }
+
+    // 飛行中のドローンが被弾で落ちないよう、下向きの初速だけを取り除く。
+    private static Vector2 ResolveSurvivingEnemyKnockback(
+        EnemyAttackHitReceiver receiver,
+        Vector2 attackVector)
+    {
+        if (attackVector.y < 0f &&
+            receiver.TryGetComponent(out EnemyDataReference dataReference) &&
+            (dataReference.Data is NewDroneEnemyData || dataReference.Data is OldDroneEnemyData))
+        {
+            attackVector.y = 0f;
+        }
+
+        return attackVector;
     }
 
     /// <summary>
@@ -761,11 +776,16 @@ public partial class ChainsawAttack : MonoBehaviour
     {
         if (!weakDigHolding || Time.timeScale <= 0f) return;
         if (!attackPrepared || weakAttackAnimator == null || !weakAttackAnimator.IsWeakAttackHeld ||
-            weakAttackDigging == null || !weakAttackDigging.IsWeakEnemyAttack ||
-            weakDigTarget == null || !weakDigTarget.isActiveAndEnabled || weakDigCollider == null)
+            weakAttackDigging == null || !weakAttackDigging.IsWeakEnemyAttack)
         {
             FinishWeakDigHold();
+            return;
         }
+
+        // 撃破時だけ、相手が先に消えても食い込み側が姿勢の保持を終えるまで待つ。
+        if (!weakAttackDigging.IsEnemyDefeatTransitionPending &&
+            (weakDigTarget == null || !weakDigTarget.isActiveAndEnabled || weakDigCollider == null))
+            FinishWeakDigHold();
     }
 
     // 食い込みダメージが成立した分だけ、振り抜きまでの残り回数を減らす。
@@ -1072,6 +1092,7 @@ public partial class ChainsawAttack : MonoBehaviour
     /// <returns>
     /// 命中情報を送信した場合はtrue。実際のHP変更は受信側が担当する。
     /// </returns>
+    // 敵へ今回の命中情報を送り、成立したダメージを集計して数字を表示する。
     private bool SendAttackHit(
         EnemyAttackHitReceiver target,
         AttackData attackData,
@@ -1095,6 +1116,11 @@ public partial class ChainsawAttack : MonoBehaviour
 
         // 撃破時も攻撃のダメージを表示するため、倍率反映済みの値を送信前に保存する。
         int popupDamage = attackData.damage;
+        // 撃破時の切断片には従来の初速を渡し、生存する敵のノックバックだけを補正する。
+        Vector2 originalVector = attackData.attackVector;
+        Vector2 hitVector = enemyHealth.CurrentHealth > popupDamage
+            ? ResolveSurvivingEnemyKnockback(target, originalVector)
+            : originalVector;
         // 受信側の命中処理や撃破通知で状態が変わる前に、今回の表示色を確定する。
         bool useBonusColor = MeetsAcceleratorBonusThreshold(attackData);
         // HP変更通知を受信中だけ読み、無効な命中や0ダメージでは数字を出さない。
@@ -1113,7 +1139,10 @@ public partial class ChainsawAttack : MonoBehaviour
         {
             // 敵の受信実装を、既存の共通インターフェース経由で呼び出す。
             IAttackHitReceiver receiver = target;
-            receiver.ReceiveAttackHit(new PlayerAttackHitData(attackData));
+            PlayerAttackHitData hitData = hitVector.Equals(originalVector)
+                ? new PlayerAttackHitData(attackData)
+                : new PlayerAttackHitData(attackData, popupDamage, hitVector);
+            receiver.ReceiveAttackHit(hitData);
         }
         finally
         {

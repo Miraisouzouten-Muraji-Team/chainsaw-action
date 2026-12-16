@@ -29,7 +29,8 @@ public class SensorPlayerController : MonoBehaviour
         impactFrameRotation = body.transform.rotation;
         impactFrameConstraints = body.constraints;
         impactFrameInterpolation = body.interpolation;
-        impactFrameVelocity = body.linearVelocity;
+        impactFrameVelocity = airWeakFollowVelocityApplied ? Vector3.zero : body.linearVelocity;
+        airWeakFollowVelocityApplied = false;
         impactFrameAngularVelocity = body.angularVelocity;
         impactFramePendingHurt = 0f;
         body.interpolation = RigidbodyInterpolation.None;
@@ -38,6 +39,7 @@ public class SensorPlayerController : MonoBehaviour
             impactFrameAnimators.Add((animator, animator.speed));
 
         HoldImpactFramePose();
+        RefreshAttackTrailPause();
         return true;
     }
 
@@ -86,6 +88,7 @@ public class SensorPlayerController : MonoBehaviour
         foreach (var entry in impactFrameAnimators)
             if (entry.animator != null && entry.animator.speed == 0f) entry.animator.speed = entry.speed;
         impactFrameAnimators.Clear();
+        RefreshAttackTrailPause();
         float pendingHurt = impactFramePendingHurt;
         impactFramePendingHurt = 0f;
         if (isActiveAndEnabled && pendingHurt > 0f) BeginDamageStun(pendingHurt);
@@ -1039,18 +1042,21 @@ public class SensorPlayerController : MonoBehaviour
         {
             ClearEnemyReleaseFlight();
             playerRigidbody.linearVelocity = Vector3.zero;
+            airWeakFollowVelocityApplied = false;
             if (chainsawAccelerator.isActiveAndEnabled)
             {
                 chainsawAccelerator.Tick(deltaTime, chainsawDigging.IsDigging);
                 if (chainsawAudioSource != null) chainsawAudioSource.pitch = chainsawAccelerator.CurrentPitch;
             }
-            // 初回の重なりだけ横方向に解消する。以後の位置は本体の物理衝突に任せる。
+            // 初回の本体同士の重なりを解消してから、空中弱攻撃の追従を処理する。
             if (weakAttackSeparationPending && !recoveredFromWall)
             {
                 weakAttackSeparationPending = false;
                 SeparateWeakAttackBodies();
             }
             chainsawDigging.Tick(deltaTime, facingDirection);
+            if (weakAttackHoldActive && !IsImpactFrameFrozen && !recoveredFromWall)
+                FollowAirWeakAttackTarget(deltaTime);
             return;
         }
 
@@ -3952,8 +3958,6 @@ public class SensorPlayerController : MonoBehaviour
     {
         if (IsImpactFrameFrozen) HoldImpactFramePose();
         else UpdateFloorDiggingVisual();
-        if (weakStartEffect != null && !weakEffectPaused && Time.time >= weakEffectExpiresAt)
-            ReleaseWeakStartEffect();
         FollowAttackTrails();
     }
 
@@ -4068,64 +4072,19 @@ public class SensorPlayerController : MonoBehaviour
 
     private bool weakAttackHoldActive;
     private bool weakAttackSeparationPending;
+    private bool airWeakFollowVelocityApplied;
     private bool postAttackDiggingPressed;
     private float postAttackDiggingMove;
 
-    private GameObject weakStartEffect;
-    private float weakEffectExpiresAt;
-    private float weakEffectPausedAt;
-    private bool weakEffectPaused;
-    private readonly List<(ParticleSystem particles, float speed)> pausedWeakParticles =
-        new List<(ParticleSystem, float)>();
-    private readonly List<(Animator animator, float speed)> pausedWeakAnimators =
-        new List<(Animator, float)>();
+    private AttackTrail weakStartTrail;
 
-    // 今回の攻撃開始演出で再生中の粒子とアニメーションだけを現在位置で止める。
-    private void PauseWeakStartEffect()
-    {
-        if (weakStartEffect == null || weakEffectPaused) return;
-        weakEffectPaused = true;
-        weakEffectPausedAt = Time.time;
-        foreach (var particles in weakStartEffect.GetComponentsInChildren<ParticleSystem>())
-        {
-            // Stop後にEmitした粒子も寿命が進まないよう、シミュレーション速度を保持する。
-            var main = particles.main;
-            pausedWeakParticles.Add((particles, main.simulationSpeed));
-            main.simulationSpeed = 0f;
-        }
-        foreach (var animator in weakStartEffect.GetComponentsInChildren<Animator>())
-        {
-            if (!animator.isActiveAndEnabled) continue;
-            pausedWeakAnimators.Add((animator, animator.speed));
-            animator.speed = 0f;
-        }
-    }
-
-    // 食い込み中の時間を寿命から除外し、止めた演出だけを続きから再生する。
-    private void ResumeWeakStartEffect()
-    {
-        if (!weakEffectPaused) return;
-        weakEffectPaused = false;
-        weakEffectExpiresAt += Time.time - weakEffectPausedAt;
-        foreach (var entry in pausedWeakParticles)
-        {
-            if (entry.particles == null) continue;
-            var main = entry.particles.main;
-            main.simulationSpeed = entry.speed;
-        }
-        foreach (var entry in pausedWeakAnimators)
-            if (entry.animator != null) entry.animator.speed = entry.speed;
-        pausedWeakParticles.Clear();
-        pausedWeakAnimators.Clear();
-    }
-
-    // 攻撃が終了した演出は残りの表示時間だけ再生し、次の攻撃の停止対象から外す。
+    // 攻撃が終了した斬撃は、残り時間だけ再生しながら次の食い込み停止の対象から外す。
     private void ReleaseWeakStartEffect()
     {
-        ResumeWeakStartEffect();
-        if (weakStartEffect != null)
-            Destroy(weakStartEffect, Mathf.Max(0f, weakEffectExpiresAt - Time.time));
-        weakStartEffect = null;
+        if (weakStartTrail == null) return;
+
+        weakStartTrail.SetPaused(IsImpactFrameFrozen, Time.timeAsDouble);
+        weakStartTrail = null;
     }
 
     // 初段命中後の食い込み中は、踏み込みと入力による移動を止める。
@@ -4134,7 +4093,7 @@ public class SensorPlayerController : MonoBehaviour
         ClearCeilingJumpRelease();
         weakAttackHoldActive = true;
         weakAttackSeparationPending = true;
-        PauseWeakStartEffect();
+        RefreshAttackTrailPause();
         ClearAttackMovement();
         playerRigidbody.linearVelocity = Vector3.zero;
     }
@@ -4169,14 +4128,59 @@ public class SensorPlayerController : MonoBehaviour
             return;
 
         playerRigidbody.position = destination;
+        chainsawDigging.OffsetAirWeakEnemyFollow(destination - currentPosition);
+    }
+
+    // 敵の移動に合わせ、プレイヤー本体が地形や別のColliderに入らない範囲で追従速度を設定する。
+    private void FollowAirWeakAttackTarget(float deltaTime)
+    {
+        if (deltaTime <= 0f || !chainsawDigging.TryGetAirWeakEnemyFollowPosition(out Vector3 target))
+            return;
+
+        Vector3 current = playerRigidbody.position;
+        Vector3 requested = target - current;
+        requested.z = 0f;
+        RigidbodyConstraints constraints = playerRigidbody.constraints;
+        if ((constraints & RigidbodyConstraints.FreezePositionX) != 0) requested.x = 0f;
+        if ((constraints & RigidbodyConstraints.FreezePositionY) != 0) requested.y = 0f;
+        if (requested.sqrMagnitude <= 0f) return;
+
+        int terrainLayers = strictStageLayers | playerParameter.groundRayLayers.value;
+        Vector3 allowed = chainsawDigging.LimitEnemyDiggingDisplacement(requested,
+            stopAtEnemyBody: false, additionalTerrainLayers: terrainLayers);
+        bool checkedDestination = false;
+
+        // 下降が床に止められた場合、元の位置から下方向を制限して横移動を照会し直す。
+        if (requested.y < allowed.y && Mathf.Abs(requested.x) > Mathf.Abs(allowed.x))
+        {
+            Vector3 floorFollow = new Vector3(requested.x, allowed.y, 0f);
+            Vector3 floorAllowed = chainsawDigging.LimitEnemyDiggingDisplacement(floorFollow,
+                stopAtEnemyBody: false, additionalTerrainLayers: terrainLayers);
+            if (Mathf.Abs(floorAllowed.x) > Mathf.Abs(allowed.x) &&
+                IsPlayerBodyDestinationClear(current + floorAllowed))
+            {
+                allowed = floorAllowed;
+                checkedDestination = true;
+            }
+        }
+
+        if (allowed.sqrMagnitude <= 0f ||
+            (!checkedDestination && !IsPlayerBodyDestinationClear(current + allowed))) return;
+
+        playerRigidbody.linearVelocity = allowed / deltaTime;
+        airWeakFollowVelocityApplied = true;
     }
 
     // 弱攻撃の食い込み停止を解除し、通常の物理制御へ戻す。
     public void EndWeakAttackHold()
     {
+        // 接続を終えたら追従速度を残さず、振り抜きや落下の制御へ戻す。
+        if (airWeakFollowVelocityApplied && playerRigidbody != null && !playerRigidbody.isKinematic)
+            playerRigidbody.linearVelocity = Vector3.zero;
+        airWeakFollowVelocityApplied = false;
         weakAttackHoldActive = false;
         weakAttackSeparationPending = false;
-        ResumeWeakStartEffect();
+        RefreshAttackTrailPause();
     }
 
     // 弱攻撃は1回のアニメーションだけ実行し、連打で次段を予約しない。
@@ -4967,8 +4971,9 @@ public class SensorPlayerController : MonoBehaviour
         enemyReboundInputPending = false;
         ClearEnemyReleaseFlight();
         foreach (var trail in attackTrails)
-            if (trail.effect != null) Destroy(trail.effect.gameObject);
+            if (trail.Effect != null) Destroy(trail.Effect.gameObject);
         attackTrails.Clear();
+        weakStartTrail = null;
         ClearWallTopClimb();
         ClearCeilingJumpRelease();
         ResetCeilingTravelImpact();
@@ -5070,28 +5075,100 @@ public class SensorPlayerController : MonoBehaviour
         }
     }
 
-    private readonly List<(Transform effect, Transform tip, Quaternion offset, Vector3 scale, ParticleSystemRenderer[] renderers, float progress, bool reverse)> attackTrails =
-        new List<(Transform, Transform, Quaternion, Vector3, ParticleSystemRenderer[], float, bool)>();
+    private sealed class AttackTrail
+    {
+        internal Transform Effect;
+        internal Transform Tip;
+        internal Quaternion Offset;
+        internal Vector3 Scale;
+        internal ParticleSystemRenderer[] Renderers;
+        internal float Progress;
+        internal bool Reverse;
+        internal double ExpiresAt;
+        internal double LastProgressTime;
+        private double pausedAt = double.NaN;
+        private readonly List<(ParticleSystem particles, float speed)> pausedParticles = new();
+        private readonly List<(Animator animator, float speed)> pausedAnimators = new();
 
-    // アニメーション後の刃先の位置と回転を、生成済みの放出口に反映する。
+        internal bool IsPaused => !double.IsNaN(pausedAt);
+
+        // 一時停止した粒子とAnimatorを、そのフレームの見た目のまま維持して続きから再開する。
+        internal void SetPaused(bool paused, double now)
+        {
+            if (IsPaused == paused || Effect == null) return;
+
+            if (paused)
+            {
+                pausedAt = now;
+                foreach (var particles in Effect.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    // Stop後にEmitした粒子も保持するため、シミュレーション速度を止める。
+                    var main = particles.main;
+                    pausedParticles.Add((particles, main.simulationSpeed));
+                    main.simulationSpeed = 0f;
+                }
+
+                foreach (var animator in Effect.GetComponentsInChildren<Animator>(true))
+                {
+                    pausedAnimators.Add((animator, animator.speed));
+                    animator.speed = 0f;
+                }
+                return;
+            }
+
+            ExpiresAt += now - pausedAt;
+            LastProgressTime = now;
+            pausedAt = double.NaN;
+            foreach (var entry in pausedParticles)
+            {
+                if (entry.particles == null) continue;
+                var main = entry.particles.main;
+                main.simulationSpeed = entry.speed;
+            }
+            foreach (var entry in pausedAnimators)
+                if (entry.animator != null) entry.animator.speed = entry.speed;
+            pausedParticles.Clear();
+            pausedAnimators.Clear();
+        }
+    }
+
+    private readonly List<AttackTrail> attackTrails = new();
+
+    // インパクトフレームでは全斬撃を止め、弱攻撃の食い込みでは開始演出だけを止める。
+    private void RefreshAttackTrailPause()
+    {
+        double now = Time.timeAsDouble;
+        foreach (AttackTrail trail in attackTrails)
+        {
+            if (trail.Effect != null)
+                trail.SetPaused(IsImpactFrameFrozen || (weakAttackHoldActive && trail == weakStartTrail), now);
+        }
+    }
+
+    // 寿命とシェーダーの進行を更新し、インパクトフレーム中は放出口の姿勢も固定する。
     private void FollowAttackTrails()
     {
+        double now = Time.timeAsDouble;
         for (int i = attackTrails.Count - 1; i >= 0; i--)
         {
             var trail = attackTrails[i];
-            if (trail.effect == null || trail.tip == null)
+            if (trail.Effect == null || trail.Tip == null || (!trail.IsPaused && now >= trail.ExpiresAt))
             {
-                if (trail.effect != null) Destroy(trail.effect.gameObject);
+                if (trail.Effect != null) Destroy(trail.Effect.gameObject);
+                if (trail == weakStartTrail) weakStartTrail = null;
                 attackTrails.RemoveAt(i);
                 continue;
             }
-            if (trail.progress < 1f && !(weakEffectPaused && trail.effect.gameObject == weakStartEffect))
+            if (IsImpactFrameFrozen) continue;
+
+            if (trail.Progress < 1f && !trail.IsPaused)
             {
-                trail.progress = Mathf.Min(1f, trail.progress + Time.deltaTime / Mathf.Max(0.01f, playerParameter.slashEffectDuration));
-                SetSlashProgress(trail.renderers, trail.reverse ? 1f - trail.progress : trail.progress);
-                attackTrails[i] = trail;
+                float elapsed = (float)(now - trail.LastProgressTime);
+                trail.Progress = Mathf.Min(1f, trail.Progress + elapsed / Mathf.Max(0.01f, playerParameter.slashEffectDuration));
+                trail.LastProgressTime = now;
+                SetSlashProgress(trail.Renderers, trail.Reverse ? 1f - trail.Progress : trail.Progress);
             }
-            ApplyAttackTrailPose(trail.effect, trail.tip, trail.offset, trail.scale);
+            ApplyAttackTrailPose(trail.Effect, trail.Tip, trail.Offset, trail.Scale);
         }
     }
 
@@ -5134,6 +5211,8 @@ public class SensorPlayerController : MonoBehaviour
 
         GameObject instance = Instantiate(setting.Prefab, setting.SpawnPoint.position,
             setting.SpawnPoint.rotation * setting.Prefab.transform.rotation);
+        float lifetime = Mathf.Max(0.01f, GetMovementEffectLifetime(setting));
+        AttackTrail attackTrail = null;
         if (followSpawnPoint)
         {
             Quaternion offset = setting.Prefab.transform.rotation;
@@ -5143,7 +5222,18 @@ public class SensorPlayerController : MonoBehaviour
             // 攻撃開始時に選ばれた地上用の演出は、シェーダーの終端から再生する。
             bool reverse = setting == groundAttackEffect || setting == groundSwingEffect;
             SetSlashProgress(slashRenderers, reverse ? 1f : 0f);
-            attackTrails.Add((instance.transform, setting.SpawnPoint, offset, scale, slashRenderers, 0f, reverse));
+            double now = Time.timeAsDouble;
+            attackTrail = new AttackTrail
+            {
+                Effect = instance.transform,
+                Tip = setting.SpawnPoint,
+                Offset = offset,
+                Scale = scale,
+                Renderers = slashRenderers,
+                Reverse = reverse,
+                ExpiresAt = now + lifetime,
+                LastProgressTime = now - Time.deltaTime
+            };
             // 地上・空中とも放出済みの斬撃を放出口へ追従させ、高速移動中の置き去りを防ぐ。
             foreach (var particles in instance.GetComponentsInChildren<ParticleSystem>(true))
             {
@@ -5178,18 +5268,19 @@ public class SensorPlayerController : MonoBehaviour
         {
             if (!particles.isPlaying) particles.Play(false);
         }
-        float lifetime = Mathf.Max(0.01f, GetMovementEffectLifetime(setting));
+        if (attackTrail == null)
+        {
+            Destroy(instance, lifetime);
+            return;
+        }
+
         if (setting == groundAttackEffect || setting == airAttackEffect)
         {
             ReleaseWeakStartEffect();
-            weakStartEffect = instance;
-            weakEffectExpiresAt = Time.time + lifetime;
-            if (weakAttackHoldActive) PauseWeakStartEffect();
+            weakStartTrail = attackTrail;
         }
-        else
-        {
-            Destroy(instance, lifetime);
-        }
+        attackTrails.Add(attackTrail);
+        attackTrail.SetPaused(IsImpactFrameFrozen || (weakAttackHoldActive && attackTrail == weakStartTrail), Time.timeAsDouble);
     }
 
     // 接地移動中の足音を鳴らし、歩行クリップ登録時は従来の視覚効果も生成する。

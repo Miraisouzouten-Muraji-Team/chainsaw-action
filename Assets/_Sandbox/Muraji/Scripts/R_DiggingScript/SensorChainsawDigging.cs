@@ -87,6 +87,8 @@ public class SensorChainsawDigging : MonoBehaviour
     private AttackData activeWeakAttackDiggingData;
 
     private MonoBehaviour weakTarget;
+    private Rigidbody airWeakTargetBody;
+    private bool followAirWeakTarget;
 
     // 通常敵以外の受信先を、敵用レイヤーの当たり判定に限定する。
     public bool IsEnemyHitLayer(Collider other)
@@ -124,6 +126,12 @@ public class SensorChainsawDigging : MonoBehaviour
             Normal = Vector3.up
         };
         enemyLocalHitPoint = enemy.transform.InverseTransformPoint(point);
+        followAirWeakTarget = isAirAttack && movementBody != null;
+        if (followAirWeakTarget)
+        {
+            airWeakTargetBody = enemyCollider != null ? enemyCollider.attachedRigidbody : null;
+            enemyFollowOffset = movementBody.position - GetAirWeakTargetPosition();
+        }
         enemyPushApplied = true; // 吹き飛ばしは振り抜きまで待つ。
         timer = 0f;
         UpdateBonusWindow();
@@ -140,6 +148,8 @@ public class SensorChainsawDigging : MonoBehaviour
         if (isActiveAndEnabled) playerSound?.PlayBiteRelease();
         IsWeakEnemyAttack = false;
         weakTarget = null;
+        airWeakTargetBody = null;
+        followAirWeakTarget = false;
         activeWeakAttackDiggingData = null;
         IsRequested = false;
         Surface = ChainsawSurface.None;
@@ -453,19 +463,21 @@ public class SensorChainsawDigging : MonoBehaviour
     }
 
     // 地形に当たる手前まで移動量を制限し、追加の刺入では敵本体への物理衝突も尊重する。
-    private Vector3 LimitEnemyDiggingDisplacement(Vector3 displacement, bool stopAtEnemyBody)
+    internal Vector3 LimitEnemyDiggingDisplacement(Vector3 displacement, bool stopAtEnemyBody,
+        int additionalTerrainLayers = 0)
     {
         float distance = displacement.magnitude;
         if (distance <= 0f) return Vector3.zero;
 
         Vector3 direction = displacement / distance;
         float allowed = distance;
+        int terrainLayers = TerrainLayerMask | additionalTerrainLayers;
         foreach (RaycastHit hit in movementBody.SweepTestAll(direction, distance, QueryTriggerInteraction.Ignore))
         {
             Collider obstacle = hit.collider;
             if (obstacle == null || Vector3.Dot(direction, hit.normal) >= 0f) continue;
 
-            bool isTerrain = (TerrainLayerMask & (1 << obstacle.gameObject.layer)) != 0;
+            bool isTerrain = (terrainLayers & (1 << obstacle.gameObject.layer)) != 0;
             bool isEnemyBody = stopAtEnemyBody &&
                 SensorChainsawContactDetector.FindAttackReceiver(obstacle) == contact.Enemy;
             if (isTerrain || isEnemyBody)
@@ -518,6 +530,27 @@ public class SensorChainsawDigging : MonoBehaviour
         targetBounds = target.bounds;
         gap = Mathf.Max(0f, diggingParameter.weakAttackSeparationGap);
         return true;
+    }
+
+    // Rigidbodyを持つ敵は表示の補間を除いた物理座標で追従する。
+    private Vector3 GetAirWeakTargetPosition() =>
+        airWeakTargetBody != null ? airWeakTargetBody.position : weakTarget.transform.position;
+
+    // 空中弱攻撃の食い込み中だけ、命中時の位置差を保つ追従先を返す。
+    internal bool TryGetAirWeakEnemyFollowPosition(out Vector3 position)
+    {
+        position = default;
+        if (!isActiveAndEnabled || !IsWeakEnemyAttack || !followAirWeakTarget || !HasActiveEnemyTarget())
+            return false;
+
+        position = GetAirWeakTargetPosition() + enemyFollowOffset;
+        return true;
+    }
+
+    // 初回の本体同士の押し出しを追従先にも反映する。
+    internal void OffsetAirWeakEnemyFollow(Vector3 separation)
+    {
+        if (followAirWeakTarget) enemyFollowOffset += separation;
     }
 
     // 通常の敵食い込みでは、開始時の位置差と刺入の深さを使って追従する。

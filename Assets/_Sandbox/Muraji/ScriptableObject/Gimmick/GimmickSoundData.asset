@@ -22,6 +22,9 @@ MonoBehaviour:
   doorClose:
     clip: {fileID: 8300000, guid: 809bc62f258d374428c4730dace3edc3, type: 3}
     volume: 1
+  stageAmbienceLoop:
+    clip: {fileID: 8300000, guid: b2c5fbae2e40ee241acbc55d89d71add, type: 3}
+    volume: 1
   damageFloorContact:
     clip: {fileID: 8300000, guid: c39aa6f471361f44f8334d21821dc6d7, type: 3}
     volume: 0.8

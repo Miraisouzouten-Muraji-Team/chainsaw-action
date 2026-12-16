@@ -311,9 +311,14 @@ public class TitleMovieController : MonoBehaviour
         // 動画へのフェードを開始
         m_currentState = TitleState.FadingToMovie;
 
+        // BGMをフェードアウト
+        if (BGMManager.instance != null)
+        {
+            BGMManager.instance.FadeOutBGM();
+        }
+
         m_transitionCoroutine =
             StartCoroutine(FadeToMovie());
-
     }
 
     /// <summary>
@@ -493,6 +498,12 @@ public class TitleMovieController : MonoBehaviour
         m_idleTimer = 0f;
 
         m_transitionCoroutine = null;
+
+        // タイトルBGMを再開
+        if (BGMManager.instance != null)
+        {
+            BGMManager.instance.ResumeBGM();
+        }
     }
 
     private void OnDestroy()

@@ -25,8 +25,6 @@ namespace Project.InGame.Boss
         [Header("刃の見た目")]
         [SerializeField] private Transform weaponRangeSource;
 
-        internal Vector3 ShieldAttackPosition =>
-            shieldBashHitbox != null ? shieldBashHitbox.transform.position : transform.position;
         public Transform WeaponRangeSource => weaponRangeSource;
         public BossVerticalSlashRange SlashRange => verticalSlashRange;
 
@@ -119,7 +117,8 @@ namespace Project.InGame.Boss
         public void HitShockwaveOnce(
             BossAttackDefinition definition,
             float damage,
-            float width)
+            float width,
+            Vector3 groundPoint)
         {
             if (shockwaveHitbox == null)
             {
@@ -127,13 +126,13 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            if (shockwaveHitbox.TryGetComponent(
-                out BoxCollider boxCollider))
-            {
-                Vector3 size = boxCollider.size;
-                size.x = Mathf.Max(0.01f, width);
-                boxCollider.size = size;
-            }
+            BoxCollider boxCollider = shockwaveHitbox.HitCollider;
+            Vector3 originalCenter = boxCollider.center;
+            Vector3 size = boxCollider.size;
+            size.x = Mathf.Max(0.01f, width);
+            boxCollider.size = size;
+            boxCollider.center = boxCollider.transform.InverseTransformPoint(groundPoint) +
+                Vector3.up * (size.y * 0.5f);
 
             shockwaveHitbox.SetSharedHitHistory(shieldBashHits);
 
@@ -143,6 +142,7 @@ namespace Project.InGame.Boss
             }
             finally
             {
+                boxCollider.center = originalCenter;
                 ClearShieldBashHistory();
             }
         }

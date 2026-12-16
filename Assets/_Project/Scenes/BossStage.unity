@@ -2823,6 +2823,17 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+--- !u!114 &1438884990 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+  m_PrefabInstance: {fileID: 1438884989}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 345e7cce80c6a6b4eb66905f14d2ca27, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossController
 --- !u!1001 &1453000934
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -3217,11 +3228,36 @@ PrefabInstance:
       propertyPath: openOffset.y
       value: 5
       objectReference: {fileID: 0}
+    - target: {fileID: 9148029908813143474, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+      propertyPath: 'conditions.Array.data[0]'
+      value:
+      objectReference: {fileID: 1569397301}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 7034486915302646862, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1569397301}
   m_SourcePrefab: {fileID: 100100000, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+--- !u!1 &1569397300 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 7034486915302646862, guid: 6cd9063e49bfc25498afe2bf92412489, type: 3}
+  m_PrefabInstance: {fileID: 1569397299}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1569397301
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1569397300}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3815d1067ad7436bb438c49e7d821126, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossDefeatedCondition
+  boss: {fileID: 1438884990}
 --- !u!1 &1570808660
 GameObject:
   m_ObjectHideFlags: 0

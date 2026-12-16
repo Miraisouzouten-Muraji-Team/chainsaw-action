@@ -24,6 +24,7 @@ namespace Project.InGame.Boss
 
             BossPhysicsMotor motor = context.Boss.PhysicsMotor;
             BossAttackHitboxController hitboxes = context.Boss.AttackHitboxes;
+            BossShieldMotionController shield = context.Boss.ShieldMotion;
 
             float preparationTime = parameters.GetPreparationTime(true);
             context.Boss.Telegraph?.Show(preparationTime);
@@ -67,7 +68,7 @@ namespace Project.InGame.Boss
             float damage = GetAttackDamage(context);
             hitboxes.BeginShieldBash(Definition, damage);
             OpenAttackWindow(context);
-            Definition.ActiveEffect?.Play(hitboxes.ShieldAttackPosition, Quaternion.identity);
+            Definition.ActiveEffect?.Play(shield.BashImpactAnchorPosition, Quaternion.identity);
             motor.BeginFall(Mathf.Max(parameters.FallSpeed, parameters.MinVerticalSpeed));
 
             float fallElapsed = 0f;
@@ -90,10 +91,12 @@ namespace Project.InGame.Boss
                 }
             }
 
-            parameters.LandingEffect?.Play(motor.LastLandingPoint, Quaternion.identity);
+            // PhysXの接触点はボス外周の端に寄るため、盾の直下の地面を使う。
+            Vector3 impact = motor.ResolveGroundPoint(shield.BashImpactAnchorPosition, motor.LastLandingPoint);
+            parameters.LandingEffect?.Play(impact, Quaternion.identity);
             hitboxes.EndShieldBash();
             hitboxes.HitShockwaveOnce(
-                Definition, damage, parameters.ShockwaveWidth);
+                Definition, damage, parameters.ShockwaveWidth, impact);
             CloseAttackWindow(context);
 
             await DelayAsync(Definition.RecoveryTime, cancellationToken);

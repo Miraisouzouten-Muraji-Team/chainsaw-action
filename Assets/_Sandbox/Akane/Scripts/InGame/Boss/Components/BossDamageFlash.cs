@@ -1,119 +1,132 @@
-using System;
-using System.Threading;
-using Cysharp.Threading.Tasks;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 本体または盾のRendererだけを短時間点滅させる。
+    /// 本体または盾の材質を、白と通常表示の間で短時間切り替える。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class BossDamageFlash : MonoBehaviour
     {
+        [SerializeField] private Transform modelRoot;
         [SerializeField] private Renderer[] targetRenderers;
-        [SerializeField, Min(0f)] private float duration = 0.1f;
-        [SerializeField, Min(0.01f)] private float interval = 0.025f;
+        [SerializeField] private Material whiteMaterial;
+        [SerializeField, InspectorName("点滅の総時間（秒）"), Min(0f)] private float duration = 0.15f;
+        [SerializeField, InspectorName("点滅間隔（秒）"), Min(0.01f)]
+        [Tooltip("白と通常の材質を切り替えるまでの時間です。")]
+        private float interval = 0.04f;
 
-        private CancellationTokenSource flashCancellation;
-        private bool[] originalEnabledStates;
+        private readonly List<FlashPart> activeParts = new();
+        private float remaining;
+        private float elapsed;
+        private bool showingWhite;
 
-        /// <summary>
-        /// 現在の点滅を最初から再生する。
-        /// </summary>
+        private sealed class FlashPart
+        {
+            public Renderer Renderer;
+            public Material[] OriginalMaterials;
+            public Material[] WhiteMaterials;
+            public MaterialPropertyBlock RendererBlock;
+            public MaterialPropertyBlock[] SlotBlocks;
+        }
+
+        private void Awake()
+        {
+            // 本体モデルのRendererは盾と剣が手ボーンに移る前に取得する。
+            if (modelRoot != null)
+                targetRenderers = modelRoot.GetComponentsInChildren<Renderer>(true);
+        }
+
         public void Play()
         {
-            Stop();
+            if (!isActiveAndEnabled || whiteMaterial == null || targetRenderers == null || duration <= 0f)
+                return;
 
-            if (!isActiveAndEnabled || targetRenderers == null ||
-                targetRenderers.Length == 0 || duration <= 0f)
+            // 連続被弾では点滅の間隔を保ち、終了時刻を延ばす。
+            if (activeParts.Count == 0)
             {
+                foreach (Renderer target in targetRenderers)
+                {
+                    if (target == null || !target.enabled || !target.gameObject.activeInHierarchy)
+                        continue;
+
+                    Material[] original = target.sharedMaterials;
+                    if (original.Length == 0)
+                        continue;
+
+                    var part = new FlashPart
+                    {
+                        Renderer = target,
+                        OriginalMaterials = original,
+                        WhiteMaterials = new Material[original.Length],
+                        RendererBlock = new MaterialPropertyBlock(),
+                        SlotBlocks = new MaterialPropertyBlock[original.Length]
+                    };
+                    target.GetPropertyBlock(part.RendererBlock);
+                    for (int i = 0; i < original.Length; i++)
+                    {
+                        part.WhiteMaterials[i] = whiteMaterial;
+                        part.SlotBlocks[i] = new MaterialPropertyBlock();
+                        target.GetPropertyBlock(part.SlotBlocks[i], i);
+                    }
+                    activeParts.Add(part);
+                }
+
+                if (activeParts.Count == 0)
+                    return;
+
+                SetWhite(true);
+            }
+            remaining = duration;
+        }
+
+        private void Update()
+        {
+            if (remaining <= 0f)
+                return;
+
+            remaining -= Time.deltaTime;
+            if (remaining <= 0f)
+            {
+                Stop();
                 return;
             }
 
-            originalEnabledStates = new bool[targetRenderers.Length];
-
-            for (int i = 0; i < targetRenderers.Length; i++)
-            {
-                if (targetRenderers[i] != null)
-                {
-                    originalEnabledStates[i] = targetRenderers[i].enabled;
-                }
-            }
-
-            flashCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-                destroyCancellationToken);
-            PlayAsync(flashCancellation.Token).Forget();
+            elapsed += Time.deltaTime;
+            SetWhite(Mathf.FloorToInt(elapsed / Mathf.Max(0.01f, interval)) % 2 == 0);
         }
 
-        private async UniTaskVoid PlayAsync(CancellationToken cancellationToken)
+        private void SetWhite(bool white)
         {
-            try
-            {
-                float elapsed = 0f;
-                bool visible = false;
+            if (showingWhite == white)
+                return;
 
-                while (elapsed < duration)
+            showingWhite = white;
+            foreach (FlashPart part in activeParts)
+            {
+                Renderer target = part.Renderer;
+                if (target == null)
+                    continue;
+
+                target.sharedMaterials = white ? part.WhiteMaterials : part.OriginalMaterials;
+                target.SetPropertyBlock(white || part.RendererBlock.isEmpty ? null : part.RendererBlock);
+                for (int i = 0; i < part.SlotBlocks.Length; i++)
                 {
-                    SetVisible(visible);
-                    visible = !visible;
-                    float waitTime = Mathf.Min(interval, duration - elapsed);
-                    elapsed += waitTime;
-
-                    await UniTask.Delay(
-                        TimeSpan.FromSeconds(waitTime),
-                        cancellationToken: cancellationToken);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // 再被弾や無効化による正常な中断。
-            }
-            finally
-            {
-                Restore();
-            }
-        }
-
-        private void SetVisible(bool visible)
-        {
-            for (int i = 0; i < targetRenderers.Length; i++)
-            {
-                Renderer target = targetRenderers[i];
-
-                if (target != null && originalEnabledStates[i])
-                {
-                    target.enabled = visible;
+                    MaterialPropertyBlock block = part.SlotBlocks[i];
+                    target.SetPropertyBlock(white || block.isEmpty ? null : block, i);
                 }
             }
         }
 
         public void Stop()
         {
-            flashCancellation?.Cancel();
-            flashCancellation?.Dispose();
-            flashCancellation = null;
-            Restore();
+            SetWhite(false);
+            activeParts.Clear();
+            remaining = 0f;
+            elapsed = 0f;
         }
 
-        private void Restore()
-        {
-            if (targetRenderers == null || originalEnabledStates == null) { return; }
-
-            int count = Mathf.Min(targetRenderers.Length, originalEnabledStates.Length);
-
-            for (int i = 0; i < count; i++)
-            {
-                if (targetRenderers[i] != null)
-                {
-                    targetRenderers[i].enabled = originalEnabledStates[i];
-                }
-            }
-        }
-
-        private void OnDisable()
-        {
-            Stop();
-        }
+        private void OnDisable() => Stop();
     }
 }

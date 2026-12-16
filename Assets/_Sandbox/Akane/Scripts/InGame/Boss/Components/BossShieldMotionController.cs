@@ -16,6 +16,8 @@ namespace Project.InGame.Boss
         [SerializeField] private Transform shieldSocket;
         [SerializeField] private Rigidbody shieldBody;
         [SerializeField] private Collider shieldBodyCollider;
+        [SerializeField] private BoxCollider airDiggingCollider;
+        [SerializeField] private BoxCollider[] wallDiggingColliders = Array.Empty<BoxCollider>();
         [SerializeField] private BossAttackHitbox attackHitbox;
         [SerializeField] private BossAttackVisualController attackVisuals;
 
@@ -32,8 +34,38 @@ namespace Project.InGame.Boss
 
         private CancellationTokenSource motionCancellation;
         private Vector3 equippedShieldScale;
+        private Renderer heldShieldRenderer;
 
         internal Transform ShieldRoot => shieldRoot;
+        internal BoxCollider AirDiggingCollider => airDiggingCollider;
+
+        internal Vector3 BashImpactAnchorPosition
+        {
+            get
+            {
+                if (heldShieldRenderer != null && heldShieldRenderer.gameObject.activeInHierarchy)
+                {
+                    Bounds shieldBounds = heldShieldRenderer.bounds;
+                    return new Vector3(shieldBounds.center.x, shieldBounds.min.y, shieldBounds.center.z);
+                }
+
+                return shieldRoot != null ? shieldRoot.position : transform.position;
+            }
+        }
+
+        internal Vector3 HealthBarAnchorPosition
+        {
+            get
+            {
+                if (heldShieldRenderer != null && heldShieldRenderer.gameObject.activeInHierarchy)
+                {
+                    Bounds shieldBounds = heldShieldRenderer.bounds;
+                    return new Vector3(shieldBounds.center.x, shieldBounds.max.y, shieldBounds.center.z);
+                }
+
+                return (shieldRoot != null ? shieldRoot.position : transform.position) + Vector3.up;
+            }
+        }
 
         internal bool IsThrown =>
             motionCancellation != null && shieldRoot != null && shieldRoot.parent == null;
@@ -42,6 +74,9 @@ namespace Project.InGame.Boss
         {
             if (shieldRoot != null)
                 equippedShieldScale = shieldRoot.localScale;
+
+            if (heldShieldModel != null)
+                heldShieldRenderer = heldShieldModel.GetComponentInChildren<Renderer>();
 
             if (shieldBody == null && shieldRoot != null)
             {
@@ -53,8 +88,50 @@ namespace Project.InGame.Boss
                 shieldBodyCollider = shieldRoot.GetComponent<Collider>();
             }
 
+            FitShieldColliders();
             attackVisuals ??= GetComponent<BossAttackVisualController>();
             SnapToSocket();
+        }
+
+        private void FitShieldColliders()
+        {
+            if (heldShieldRenderer == null ||
+                !heldShieldRenderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+                return;
+
+            FitBox(shieldBodyCollider as BoxCollider);
+            FitBox(airDiggingCollider);
+            FitBox(attackHitbox != null ? attackHitbox.HitCollider : null);
+
+            foreach (BoxCollider wall in wallDiggingColliders)
+                FitBox(wall);
+
+            void FitBox(BoxCollider collider)
+            {
+                if (collider == null)
+                    return;
+
+                Bounds fitted = GetMeshBoundsIn(filter, collider.transform);
+                collider.center = fitted.center;
+                collider.size = fitted.size;
+            }
+        }
+
+        private static Bounds GetMeshBoundsIn(MeshFilter filter, Transform target)
+        {
+            Bounds meshBounds = filter.sharedMesh.bounds;
+            Matrix4x4 meshToTarget = target.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+            var bounds = new Bounds(meshToTarget.MultiplyPoint3x4(meshBounds.center), Vector3.zero);
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3(
+                    (i & 1) == 0 ? meshBounds.min.x : meshBounds.max.x,
+                    (i & 2) == 0 ? meshBounds.min.y : meshBounds.max.y,
+                    (i & 4) == 0 ? meshBounds.min.z : meshBounds.max.z);
+                bounds.Encapsulate(meshToTarget.MultiplyPoint3x4(corner));
+            }
+
+            return bounds;
         }
 
         internal void AttachSocketToRightHand(Animator animator)
@@ -332,11 +409,7 @@ namespace Project.InGame.Boss
                 return currentY;
             }
 
-            float extent = shieldBodyCollider != null
-                ? shieldBodyCollider.bounds.extents.y
-                : 0f;
-
-            return hit.point.y + extent;
+            return hit.point.y + GetShieldBottomOffset();
         }
 
         private Vector3 ResolveGroundDestination(Vector3 targetPosition, out Vector3? groundPoint)
@@ -351,16 +424,15 @@ namespace Project.InGame.Boss
                     stageMask,
                     QueryTriggerInteraction.Ignore))
             {
-                float extent = shieldBodyCollider == null
-                    ? 0f
-                    : shieldBodyCollider.bounds.extents.y;
                 groundPoint = hit.point;
-                return new Vector3(targetPosition.x, hit.point.y + extent, targetPosition.z);
+                return new Vector3(targetPosition.x, hit.point.y + GetShieldBottomOffset(), targetPosition.z);
             }
 
             groundPoint = null;
             return new Vector3(targetPosition.x, shieldBody.position.y, targetPosition.z);
         }
+
+        private float GetShieldBottomOffset() => shieldRoot.position.y - BashImpactAnchorPosition.y;
 
         private static async UniTask DelayAsync(
             float seconds,

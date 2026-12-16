@@ -19,6 +19,11 @@ namespace Project.InGame.Boss
         [SerializeField] private LayerMask playerLayers;
         [SerializeField] private Camera projectionCamera;
 
+        [Header("投影する形状")]
+        [SerializeField] private MeshFilter thrustMesh;
+        [SerializeField] private Transform thrustOrigin;
+        [SerializeField] private BossVerticalSlashRange slashShape;
+
         [Header("補間精度")]
         [SerializeField, Range(2, 12)]
         private int sampleCount = 6;
@@ -34,30 +39,64 @@ namespace Project.InGame.Boss
 
         private BossAttackBox previousBox;
         private bool hasPreviousPose;
+        private BossAttackType activeAttack;
+        private readonly List<Vector3> thrustVertices = new();
+        private Renderer thrustRenderer;
+        private Vector3 thrustOffset;
+        private Matrix4x4 previousThrustPose;
 
 #if UNITY_EDITOR
         internal readonly BossWeaponSweepSnapshot DebugSweep = new();
         internal readonly BossWeaponSweepSnapshot DebugOpeningSweep = new();
         internal readonly BossWeaponSweepSnapshot DebugHitSweep = new();
         internal float DebugSweepHitAt { get; private set; } = -1f;
+        internal bool HasAuthoredShapes => thrustMesh != null || slashShape != null;
 #endif
 
         private void Awake()
         {
             hitbox = GetComponent<BossAttackHitbox>();
             bladeCollider = GetComponent<BoxCollider>();
+            if (thrustMesh != null)
+            {
+                thrustRenderer = thrustMesh.GetComponent<Renderer>();
+                thrustOffset = thrustMesh.transform.localPosition;
+                if (thrustMesh.sharedMesh is { isReadable: true } mesh)
+                    mesh.GetVertices(thrustVertices);
+            }
+            EndWindow();
         }
 
         /// <summary>
         /// 攻撃開始時点の刃の姿勢を記録する。
         /// </summary>
-        public void CaptureCurrentPose()
+        internal void BeginWindow(BossAttackType attackType)
         {
-            if (bladeCollider == null)
-                return;
-
+            activeAttack = attackType;
             previousBox = new BossAttackBox(bladeCollider);
             hasPreviousPose = true;
+            if (activeAttack == BossAttackType.Thrust && thrustVertices.Count > 0)
+            {
+                previousThrustPose = UpdateThrustPose();
+                if (thrustRenderer != null)
+                    thrustRenderer.enabled = true;
+            }
+        }
+
+        internal void EndWindow()
+        {
+            hasPreviousPose = false;
+            if (thrustRenderer != null)
+                thrustRenderer.enabled = false;
+        }
+
+        private Matrix4x4 UpdateThrustPose()
+        {
+            Transform mesh = thrustMesh.transform;
+            // 手の移動を追従し、細い先端の向きはVisualRootと一緒に反転する。
+            if (thrustOrigin != null)
+                mesh.position = thrustOrigin.position + mesh.parent.TransformVector(thrustOffset);
+            return mesh.localToWorldMatrix;
         }
 
         private void FixedUpdate()
@@ -73,7 +112,7 @@ namespace Project.InGame.Boss
 
             // Animatorが手と刃を更新した後の姿勢を、描画カメラと同じ方向から判定する。
             Camera camera = projectionCamera != null ? projectionCamera : Camera.main;
-            if (camera == null || !playerReference.TryGetPlayerColliders(playerColliders))
+            if (camera == null)
             {
                 hasPreviousPose = false;
 #if UNITY_EDITOR
@@ -82,6 +121,7 @@ namespace Project.InGame.Boss
                 return;
             }
 
+            playerReference.TryGetPlayerColliders(playerColliders);
             Sweep(camera);
         }
 
@@ -94,18 +134,34 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            var current = new BossAttackBox(bladeCollider);
-
-            if (!hasPreviousPose)
-            {
-                previousBox = current;
-                hasPreviousPose = true;
-            }
-
 #if UNITY_EDITOR
             float hitBeforeSweep = hitbox.LastHitAt;
             DebugSweep.Begin(camera, hitbox.LastOpenedAt);
 #endif
+            if (camera != null && activeAttack == BossAttackType.Thrust && thrustVertices.Count > 0)
+                SweepThrust(camera);
+            else if (camera != null && activeAttack == BossAttackType.VerticalSlash && slashShape != null)
+                HitVerticalSlash(camera);
+            else
+                SweepBlade(camera);
+
+#if UNITY_EDITOR
+            if (DebugOpeningSweep.OpenedAt != DebugSweep.OpenedAt)
+                DebugOpeningSweep.CopyFrom(DebugSweep);
+            if (hitbox.LastHitAt != hitBeforeSweep)
+            {
+                DebugSweepHitAt = hitbox.LastHitAt;
+                DebugHitSweep.CopyFrom(DebugSweep);
+            }
+#endif
+        }
+
+        private void SweepBlade(Camera camera)
+        {
+            var current = new BossAttackBox(bladeCollider);
+            if (!hasPreviousPose)
+                previousBox = current;
+
             // 直前の姿勢から現在の姿勢までの中間形状を調べる。
             for (int i = 0; i <= sampleCount; i++)
             {
@@ -123,13 +179,46 @@ namespace Project.InGame.Boss
             }
 
             previousBox = current;
-#if UNITY_EDITOR
-            if (DebugOpeningSweep.OpenedAt != DebugSweep.OpenedAt)
-                DebugOpeningSweep.CopyFrom(DebugSweep);
-            if (hitbox.LastHitAt != hitBeforeSweep)
+            hasPreviousPose = true;
+        }
+
+        private void SweepThrust(Camera camera)
+        {
+            Matrix4x4 current = UpdateThrustPose();
+            if (!hasPreviousPose)
+                previousThrustPose = current;
+
+            if (screenOverlap.SetSweptPolygon(camera, thrustVertices, previousThrustPose, current))
             {
-                DebugSweepHitAt = hitbox.LastHitAt;
-                DebugHitSweep.CopyFrom(DebugSweep);
+#if UNITY_EDITOR
+                DebugSweep.AddOutline(screenOverlap.BladeOutline,
+                    camera.WorldToViewportPoint(thrustMesh.transform.position).z);
+#endif
+                HitProjectedPlayers(camera);
+            }
+
+            previousThrustPose = current;
+            hasPreviousPose = true;
+        }
+
+        private void HitVerticalSlash(Camera camera)
+        {
+            slashShape.UpdateShape();
+            Matrix4x4 pose = slashShape.transform.localToWorldMatrix;
+            // 半円と長方形を別々に判定し、切り下ろしの外側にある凹みを保つ。
+            if (screenOverlap.SetPolygon(camera, slashShape.Arc, pose))
+                HitProjectedPlayers(camera);
+            if (screenOverlap.SetPolygon(camera, slashShape.Drop, pose))
+                HitProjectedPlayers(camera);
+
+#if UNITY_EDITOR
+            Vector3[] outline = slashShape.Outline;
+            for (int i = 0; i < outline.Length; i++)
+            {
+                Vector3 a = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(outline[i]));
+                Vector3 b = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(outline[(i + 1) % outline.Length]));
+                if (BossHitboxDebugRenderer.ClipViewportLine(camera, ref a, ref b))
+                    DebugSweep.ViewportEdges.Add((a, b));
             }
 #endif
         }
@@ -142,6 +231,11 @@ namespace Project.InGame.Boss
 #if UNITY_EDITOR
             DebugSweep.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(sample.Center).z);
 #endif
+            HitProjectedPlayers(camera);
+        }
+
+        private void HitProjectedPlayers(Camera camera)
+        {
             foreach (Collider target in playerColliders)
             {
                 if (target == null || target.isTrigger || !target.enabled || !target.gameObject.activeInHierarchy ||
@@ -174,7 +268,7 @@ namespace Project.InGame.Boss
 
         private void OnDisable()
         {
-            hasPreviousPose = false;
+            EndWindow();
         }
     }
 

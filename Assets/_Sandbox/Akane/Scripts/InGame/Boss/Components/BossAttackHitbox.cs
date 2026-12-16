@@ -97,7 +97,7 @@ namespace Project.InGame.Boss
             {
                 previousScreenBox = new BossAttackBox(hitCollider);
                 if (weaponSweep != null && weaponSweep.isActiveAndEnabled)
-                    weaponSweep.CaptureCurrentPose();
+                    weaponSweep.BeginWindow(definition.Type);
                 else
                     CheckScreenOverlap(previousScreenBox, previousScreenBox);
                 return;
@@ -121,6 +121,7 @@ namespace Project.InGame.Boss
             activeDefinition = null;
             activeDamage = 0f;
             hitPlayers.Clear();
+            weaponSweep?.EndWindow();
 
             if (hitCollider != null)
                 hitCollider.enabled = false;

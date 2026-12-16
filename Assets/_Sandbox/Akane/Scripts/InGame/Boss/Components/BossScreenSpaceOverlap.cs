@@ -30,13 +30,36 @@ namespace Project.InGame.Boss
                 AppendBox(camera, end.Center, end.HalfExtents, end.Rotation) && SetClippedOutline();
         }
 
-#if UNITY_EDITOR
         internal bool SetSweepCapsule(Camera camera, Vector3 start, Vector3 end, float radius)
         {
             points.Clear();
             return ProjectCircle(camera, start, radius) && ProjectCircle(camera, end, radius) && SetClippedOutline();
         }
-#endif
+
+        internal bool SetPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 pose)
+        {
+            points.Clear();
+            return AppendPolygon(camera, vertices, pose) && SetClippedOutline();
+        }
+
+        internal bool SetSweptPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 start, Matrix4x4 end)
+        {
+            points.Clear();
+            return (AppendPolygon(camera, vertices, start) && AppendPolygon(camera, vertices, end) && SetClippedOutline()) ||
+                SetPolygon(camera, vertices, end) || SetPolygon(camera, vertices, start);
+        }
+
+        private bool AppendPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 pose)
+        {
+            for (int i = 0; i < vertices.Count; i++)
+            {
+                Vector3 point = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(vertices[i]));
+                if (!HasVisibleDepth(camera, point))
+                    return false;
+                points.Add(point);
+            }
+            return true;
+        }
 
         private bool SetClippedOutline()
         {

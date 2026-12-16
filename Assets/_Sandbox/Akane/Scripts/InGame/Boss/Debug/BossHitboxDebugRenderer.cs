@@ -195,25 +195,8 @@ namespace Project.InGame.Boss
 
         private void DrawPreviewGizmos()
         {
-            const int SEGMENTS = 32;
-
-            for (int i = 0; i < SEGMENTS; i++)
-            {
-                Vector3 a = slashPreview.transform.TransformPoint(
-                    slashPreview.GetArcPoint((float)i / SEGMENTS));
-
-                Vector3 b = slashPreview.transform.TransformPoint(
-                    slashPreview.GetArcPoint((float)(i + 1) / SEGMENTS));
-
-                Gizmos.DrawLine(a, b);
-            }
-
             foreach ((Vector3 a, Vector3 b) in GetPreviewEdges())
-            {
-                Gizmos.DrawLine(
-                    slashPreview.transform.TransformPoint(a),
-                    slashPreview.transform.TransformPoint(b));
-            }
+                Gizmos.DrawLine(a, b);
         }
 
 
@@ -404,6 +387,8 @@ namespace Project.InGame.Boss
             }
             if (hitbox.UsesScreenSpace && probe != null)
                 return false;
+            if (probe != null && probe.HasAuthoredShapes)
+                return false;
 
             box = IsRecent(hitbox.LastInstantCheckAt) ? hitbox.OpenedBox : new BossAttackBox(hitbox.HitCollider);
             return true;
@@ -430,27 +415,33 @@ namespace Project.InGame.Boss
 
         private void DrawPreviewGUI(Camera camera)
         {
-            const int SEGMENTS = 32;
-
-            for (int i = 0; i < SEGMENTS; i++)
-            {
-                Vector3 a = slashPreview.transform.TransformPoint(
-                    slashPreview.GetArcPoint((float)i / SEGMENTS));
-
-                Vector3 b = slashPreview.transform.TransformPoint(
-                    slashPreview.GetArcPoint((float)(i + 1) / SEGMENTS));
-
-                DrawScreenLine(camera, a, b, settings.PreviewColor);
-            }
-
+            if (camera == null)
+                return;
             foreach ((Vector3 a, Vector3 b) in GetPreviewEdges())
             {
-                DrawScreenLine(
-                    camera,
-                    slashPreview.transform.TransformPoint(a),
-                    slashPreview.transform.TransformPoint(b),
-                    settings.PreviewColor);
+                Vector3 from = camera.WorldToViewportPoint(a);
+                Vector3 to = camera.WorldToViewportPoint(b);
+                if (ClipViewportLine(camera, ref from, ref to))
+                    DrawViewportLine(camera, from, to, settings.PreviewColor);
             }
+        }
+
+        internal static bool ClipViewportLine(Camera camera, ref Vector3 a, ref Vector3 b)
+        {
+            if (a.z < camera.nearClipPlane || b.z < camera.nearClipPlane ||
+                a.z > camera.farClipPlane || b.z > camera.farClipPlane)
+                return false;
+
+            for (int axis = 0; axis < 2; axis++)
+            {
+                if ((a[axis] < 0f && b[axis] < 0f) || (a[axis] > 1f && b[axis] > 1f))
+                    return false;
+                if (a[axis] < 0f || a[axis] > 1f)
+                    a = Vector3.Lerp(a, b, (Mathf.Clamp01(a[axis]) - a[axis]) / (b[axis] - a[axis]));
+                if (b[axis] < 0f || b[axis] > 1f)
+                    b = Vector3.Lerp(b, a, (Mathf.Clamp01(b[axis]) - b[axis]) / (a[axis] - b[axis]));
+            }
+            return true;
         }
 
         private void DrawScreenLine(
@@ -505,34 +496,14 @@ namespace Project.InGame.Boss
             GUI.matrix = previousMatrix;
             GUI.color = previousColor;
         }
-#endif
-
-
-        /// <summary>
-        /// 半円の中心から真下へ続く切り下ろし範囲を取得する。
-        /// </summary>
         private IEnumerable<(Vector3, Vector3)> GetPreviewEdges()
         {
-            if (slashPreview == null)
-                yield break;
-
-            Vector3 forward = slashPreview.LocalForward;
-
-            // 左右の幅は中心線からの距離。
-            float halfWidth = slashPreview.RectangleWidthPadding;
-
-            // 半円の半径分を切り下ろした後、さらに下へ移動する。
-            float totalDepth = slashPreview.Radius + slashPreview.DropDistance;
-
-            Vector3 topLeft = forward * halfWidth;
-            Vector3 topRight = -forward * halfWidth;
-            Vector3 bottomLeft = topLeft + Vector3.down * totalDepth;
-            Vector3 bottomRight = topRight + Vector3.down * totalDepth;
-
-            yield return (topLeft, topRight);
-            yield return (topRight, bottomRight);
-            yield return (bottomRight, bottomLeft);
-            yield return (bottomLeft, topLeft);
+            slashPreview.UpdateShape();
+            Vector3[] outline = slashPreview.Outline;
+            for (int i = 0; i < outline.Length; i++)
+                yield return (slashPreview.transform.TransformPoint(outline[i]),
+                    slashPreview.transform.TransformPoint(outline[(i + 1) % outline.Length]));
         }
+#endif
     }
 }

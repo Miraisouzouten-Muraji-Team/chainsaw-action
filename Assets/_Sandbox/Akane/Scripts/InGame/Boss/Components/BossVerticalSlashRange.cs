@@ -3,12 +3,13 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 縦切りの表示範囲と仮モーションの寸法を管理する。
-    /// 実際のダメージ判定はWeaponHitboxが担当する。
+    /// 縦切りの半円と、前方へ続く切り下ろし範囲を定義する。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class BossVerticalSlashRange : MonoBehaviour
     {
+        private const int ArcSegments = 32;
+
         [Header("半円部分")]
         [SerializeField, Min(0.01f)] private float radius = 4f;
         [SerializeField] private Vector3 localForward = Vector3.left;
@@ -16,10 +17,14 @@ namespace Project.InGame.Boss
         [Header("真下への切り下ろし部分")]
         [SerializeField, Min(0f)] private float dropDistance = 2f;
         [SerializeField, Min(0f)] private float rectangleWidthPadding = 0.5f;
+        [SerializeField] private Transform dropEndAnchor;
+
+        internal Vector3[] Arc { get; } = new Vector3[ArcSegments + 1];
+        internal Vector3[] Drop { get; } = new Vector3[4];
+        internal Vector3[] Outline { get; } = new Vector3[ArcSegments + 4];
 
         public float Radius => radius;
         public float DropDistance => dropDistance;
-        public float RectangleWidthPadding => rectangleWidthPadding;
 
         public Vector3 LocalForward
         {
@@ -42,12 +47,31 @@ namespace Project.InGame.Boss
         }
 
 
-        public Vector3 GetArcPoint(float t)
+        internal void UpdateShape()
         {
-            float angle = Mathf.PI * Mathf.Clamp01(t);
+            Vector3 forward = LocalForward;
+            for (int i = 0; i <= ArcSegments; i++)
+            {
+                float angle = Mathf.PI * i / ArcSegments;
+                Arc[i] = forward * (Mathf.Cos(angle) * radius) +
+                    Vector3.up * (Mathf.Sin(angle) * radius);
+            }
+            // 半円の直径と長方形の上辺を正確にそろえる。
+            Arc[0] = forward * radius;
+            Arc[^1] = -Arc[0];
 
-            return LocalForward * Mathf.Cos(angle) * radius +
-                Vector3.up * Mathf.Sin(angle) * radius;
+            float dropY = dropEndAnchor != null
+                ? Mathf.Min(0f, transform.InverseTransformPoint(dropEndAnchor.position).y)
+                : -dropDistance;
+            Drop[0] = -forward * Mathf.Min(rectangleWidthPadding, radius);
+            Drop[1] = Drop[0] + Vector3.up * dropY;
+            Drop[2] = Arc[0] + Vector3.up * dropY;
+            Drop[3] = Arc[0];
+
+            Arc.CopyTo(Outline, 0);
+            Outline[^3] = Drop[0];
+            Outline[^2] = Drop[1];
+            Outline[^1] = Drop[2];
         }
     }
 }

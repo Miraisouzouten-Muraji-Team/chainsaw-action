@@ -4,6 +4,9 @@ using UnityEngine.InputSystem;
 public class PlayerInputHandler : MonoBehaviour
 {
     private PlayerInputSystem inputSystem;
+    private PlayerCamera stageArrivalCamera;
+    private CameraSpawnController stageArrivalController;
+    private bool stageArrivalInputLocked;
 
     public InputActionAsset SharedInputActions => inputSystem?.asset;
 
@@ -41,14 +44,59 @@ public class PlayerInputHandler : MonoBehaviour
 
     private void OnEnable()
     {
-        inputSystem.Enable();
+        // ポーズなどから先に戻っても、到着演出中は補助操作だけを有効にする。
+        if (stageArrivalInputLocked)
+            inputSystem.Tutorial.Enable();
+        else
+            inputSystem.Enable();
     }
 
     private void OnDisable()
     {
         // チュートリアルの操作はプレイヤー操作の停止中も受け付ける。
-        inputSystem.Player.Disable();
+        DisablePlayerActions();
+    }
 
+    // 到着演出が中断された場合も、対象がなくなったら入力を解放する。
+    private void Update()
+    {
+        if (stageArrivalInputLocked &&
+            (stageArrivalCamera == null || !stageArrivalCamera.gameObject.activeInHierarchy ||
+             stageArrivalController == null || !stageArrivalController.isActiveAndEnabled))
+            EndStageArrivalInputLock();
+    }
+
+    // カメラ演出中はPlayerマップだけを停止し、既に入った操作も破棄する。
+    internal void LockStageArrivalInput(PlayerCamera camera, CameraSpawnController controller)
+    {
+        stageArrivalCamera = camera;
+        stageArrivalController = controller;
+        stageArrivalInputLocked = true;
+        DisablePlayerActions();
+    }
+
+    // 同じカメラが通常の追従へ戻ったときに入力を解放する。
+    internal void ReleaseStageArrivalInput(PlayerCamera camera)
+    {
+        if (stageArrivalInputLocked && stageArrivalCamera == camera)
+            EndStageArrivalInputLock();
+    }
+
+    // ポーズやチュートリアルで無効化されていたら、そちらが有効に戻すまで待つ。
+    private void EndStageArrivalInputLock()
+    {
+        stageArrivalCamera = null;
+        stageArrivalController = null;
+        stageArrivalInputLocked = false;
+        MoveInput = 0f;
+        ResetInput();
+        if (isActiveAndEnabled) inputSystem.Player.Enable();
+    }
+
+    // 入力マップを止めてから、前の更新に残った移動と押下を消す。
+    private void DisablePlayerActions()
+    {
+        inputSystem.Player.Disable();
         MoveInput = 0f;
         ResetInput();
     }

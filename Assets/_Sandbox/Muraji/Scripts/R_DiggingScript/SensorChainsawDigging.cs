@@ -106,8 +106,7 @@ public class SensorChainsawDigging : MonoBehaviour
     private AttackData activeWeakAttackDiggingData;
 
     private MonoBehaviour weakTarget;
-    private Rigidbody airWeakTargetBody;
-    private bool followAirWeakTarget;
+    private Rigidbody weakTargetBody;
 
     // 通常敵以外の受信先を、敵用レイヤーの当たり判定に限定する。
     public bool IsEnemyHitLayer(Collider other)
@@ -146,12 +145,10 @@ public class SensorChainsawDigging : MonoBehaviour
             Normal = Vector3.up
         };
         enemyLocalHitPoint = enemy.transform.InverseTransformPoint(point);
-        followAirWeakTarget = isAirAttack && movementBody != null;
-        if (followAirWeakTarget)
-        {
-            airWeakTargetBody = enemyCollider != null ? enemyCollider.attachedRigidbody : null;
-            enemyFollowOffset = movementBody.position - GetAirWeakTargetPosition();
-        }
+        // 地上・空中とも、命中時の本体同士の位置差を追従の基準にする。
+        weakTargetBody = enemyCollider != null ? enemyCollider.attachedRigidbody : null;
+        if (movementBody != null)
+            enemyFollowOffset = movementBody.position - GetWeakTargetPosition();
         enemyPushApplied = true; // 吹き飛ばしは振り抜きまで待つ。
         timer = 0f;
         UpdateBonusWindow();
@@ -170,8 +167,7 @@ public class SensorChainsawDigging : MonoBehaviour
         if (isActiveAndEnabled) playerSound?.PlayBiteRelease();
         IsWeakEnemyAttack = false;
         weakTarget = null;
-        airWeakTargetBody = null;
-        followAirWeakTarget = false;
+        weakTargetBody = null;
         activeWeakAttackDiggingData = null;
         IsRequested = false;
         Surface = ChainsawSurface.None;
@@ -561,24 +557,24 @@ public class SensorChainsawDigging : MonoBehaviour
     }
 
     // Rigidbodyを持つ敵は表示の補間を除いた物理座標で追従する。
-    private Vector3 GetAirWeakTargetPosition() =>
-        airWeakTargetBody != null ? airWeakTargetBody.position : weakTarget.transform.position;
+    private Vector3 GetWeakTargetPosition() =>
+        weakTargetBody != null ? weakTargetBody.position : weakTarget.transform.position;
 
-    // 空中弱攻撃の食い込み中だけ、命中時の位置差を保つ追従先を返す。
-    internal bool TryGetAirWeakEnemyFollowPosition(out Vector3 position)
+    // 弱攻撃が食い込んでいる間、命中時の位置差を保つ追従先を返す。
+    internal bool TryGetWeakEnemyFollowPosition(out Vector3 position)
     {
         position = default;
-        if (!isActiveAndEnabled || !IsWeakEnemyAttack || !followAirWeakTarget || !HasActiveEnemyTarget())
+        if (!isActiveAndEnabled || !IsWeakEnemyAttack || movementBody == null || !HasActiveEnemyTarget())
             return false;
 
-        position = GetAirWeakTargetPosition() + enemyFollowOffset;
+        position = GetWeakTargetPosition() + enemyFollowOffset;
         return true;
     }
 
     // 初回の本体同士の押し出しを追従先にも反映する。
-    internal void OffsetAirWeakEnemyFollow(Vector3 separation)
+    internal void OffsetWeakEnemyFollow(Vector3 separation)
     {
-        if (followAirWeakTarget) enemyFollowOffset += separation;
+        if (IsWeakEnemyAttack && movementBody != null) enemyFollowOffset += separation;
     }
 
     // 通常の敵食い込みでは、開始時の位置差と刺入の深さを使って追従する。

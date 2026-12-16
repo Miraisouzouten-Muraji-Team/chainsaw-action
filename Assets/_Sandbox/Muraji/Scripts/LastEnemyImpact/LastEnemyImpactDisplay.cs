@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Project.InGame.Boss;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -188,11 +189,15 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         overlay.enabled = false;
     }
 
+    // BossStageの初期化が終わってから、既存の表示担当にボスの撃破監視をつなぐ。
+    private void Start() => LastEnemyImpactArea.EnsureBossStageTracker(this);
+
     // 撃破時の姿勢と再生設定を保存し、カメラ更新後の描画を準備する。
-    public bool CaptureHit(LastEnemyImpactArea area, EnemyHealth victim)
+    public bool CaptureHit(LastEnemyImpactArea area, Component victim)
     {
         Step[] configuredSequence = settings != null ? settings.Sequence : sequence;
-        if (!isActiveAndEnabled || overlay == null || configuredSequence == null || configuredSequence.Length == 0) return false;
+        if (victim == null || !isActiveAndEnabled || overlay == null ||
+            configuredSequence == null || configuredSequence.Length == 0) return false;
         if (owner != null && owner != area && hitFrame == Time.frameCount) return false;
         StopPlayback();
         // 演出の途中で共有アセットを編集しても、開始時の設定で最後まで再生する。
@@ -257,20 +262,23 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
             if (!needsSnapshot) return true;
 
             // 撃破直後に消える敵だけは、カメラの更新を待たずに姿勢を確保する。
-            CollectEnemy(victim);
+            CollectEnemy(victim.transform);
             foreach (Renderer renderer in subjects.Keys)
                 victimPose.Capture(renderer, cameraAtHit, maskShader, activeOpacityThreshold);
             subjects.Clear();
             Collect(player, Subjects.Player);
             foreach (EnemyHealth enemy in FindObjectsByType<EnemyHealth>(FindObjectsSortMode.None))
-                if (enemy != victim && enemy.gameObject.scene == hitScene && !enemy.IsDead) CollectEnemy(enemy);
+                if (enemy != victim && enemy.gameObject.scene == hitScene && !enemy.IsDead &&
+                    enemy.GetComponentInParent<BossHealth>() == null) CollectEnemy(enemy.transform);
+            foreach (BossHealth boss in FindObjectsByType<BossHealth>(FindObjectsSortMode.None))
+                if (boss != victim && boss.gameObject.scene == hitScene && !boss.IsDead) CollectEnemy(boss.transform);
             foreach (Transform extra in extraSubjects) Collect(extra, Subjects.Extras);
             if (Array.Exists(activeSequence, step => UsesSubjects(step.kind) && step.selectSubjects && (step.subjects & Subjects.Scenery) != 0))
             {
                 foreach (Renderer renderer in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
                     if (renderer.gameObject.scene == hitScene && !subjects.ContainsKey(renderer) &&
                         !renderer.transform.IsChildOf(victim.transform) && !LastEnemyImpactMask.IsEffect(renderer) &&
-                        renderer.GetComponentInParent<Canvas>() == null && renderer.GetComponentInParent<EnemyHealth>() == null &&
+                        renderer.GetComponentInParent<Canvas>() == null && !IsEnemyRenderer(renderer) &&
                         renderer.GetComponentInParent<SensorPlayerController>() == null)
                         subjects.Add(renderer, Subjects.Scenery);
             }
@@ -301,9 +309,9 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     }
 
     // 敵の見た目の階層に絞り、照準線・デバッグ・攻撃補助オブジェクトを巻き込まない。
-    private void CollectEnemy(EnemyHealth enemy)
+    private void CollectEnemy(Transform enemy)
     {
-        Transform visual = enemy.transform.Find(ENEMY_VISUAL_ROOT_NAME);
+        Transform visual = enemy.Find(ENEMY_VISUAL_ROOT_NAME);
         if (visual != null)
         {
             Collect(visual, Subjects.Enemies);
@@ -314,7 +322,7 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
         foreach (Renderer renderer in enemy.GetComponents<Renderer>())
             Register(renderer, Subjects.Enemies);
         Animator animator = enemy.GetComponentInChildren<Animator>();
-        if (animator != null && animator.transform != enemy.transform) Collect(animator.transform, Subjects.Enemies);
+        if (animator != null && animator.transform != enemy) Collect(animator.transform, Subjects.Enemies);
     }
 
     // 致死打が生成した独立エフェクトを描画直前まで保持する。
@@ -453,8 +461,12 @@ public sealed class LastEnemyImpactDisplay : MonoBehaviour
     {
         return renderer.gameObject.scene == hitScene &&
                renderer.GetComponentInParent<SensorPlayerController>() == null &&
-               renderer.GetComponentInParent<EnemyHealth>() == null;
+               !IsEnemyRenderer(renderer);
     }
+
+    // 通常敵とボスのモデルや子エフェクトを、背景や独立エフェクトと区別する。
+    private static bool IsEnemyRenderer(Renderer renderer) =>
+        renderer.GetComponentInParent<EnemyHealth>() != null || renderer.GetComponentInParent<BossHealth>() != null;
 
     // シルエットの撮影を必要とする画面効果を判定する。
     public static bool UsesSubjects(FrameKind kind) =>

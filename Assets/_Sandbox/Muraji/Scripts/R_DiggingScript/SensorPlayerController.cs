@@ -29,8 +29,8 @@ public class SensorPlayerController : MonoBehaviour
         impactFrameRotation = body.transform.rotation;
         impactFrameConstraints = body.constraints;
         impactFrameInterpolation = body.interpolation;
-        impactFrameVelocity = airWeakFollowVelocityApplied ? Vector3.zero : body.linearVelocity;
-        airWeakFollowVelocityApplied = false;
+        impactFrameVelocity = weakFollowVelocityApplied ? Vector3.zero : body.linearVelocity;
+        weakFollowVelocityApplied = false;
         impactFrameAngularVelocity = body.angularVelocity;
         impactFramePendingHurt = 0f;
         body.interpolation = RigidbodyInterpolation.None;
@@ -1042,13 +1042,13 @@ public class SensorPlayerController : MonoBehaviour
         {
             ClearEnemyReleaseFlight();
             playerRigidbody.linearVelocity = Vector3.zero;
-            airWeakFollowVelocityApplied = false;
+            weakFollowVelocityApplied = false;
             if (chainsawAccelerator.isActiveAndEnabled)
             {
                 chainsawAccelerator.Tick(deltaTime, chainsawDigging.IsDigging);
                 if (chainsawAudioSource != null) chainsawAudioSource.pitch = chainsawAccelerator.CurrentPitch;
             }
-            // 初回の本体同士の重なりを解消してから、空中弱攻撃の追従を処理する。
+            // 初回の本体同士の重なりを解消してから、弱攻撃の追従を処理する。
             if (weakAttackSeparationPending && !recoveredFromWall)
             {
                 weakAttackSeparationPending = false;
@@ -1056,7 +1056,7 @@ public class SensorPlayerController : MonoBehaviour
             }
             chainsawDigging.Tick(deltaTime, facingDirection);
             if (weakAttackHoldActive && !IsImpactFrameFrozen && !recoveredFromWall)
-                FollowAirWeakAttackTarget(deltaTime);
+                FollowWeakAttackTarget(deltaTime);
             return;
         }
 
@@ -4072,7 +4072,7 @@ public class SensorPlayerController : MonoBehaviour
 
     private bool weakAttackHoldActive;
     private bool weakAttackSeparationPending;
-    private bool airWeakFollowVelocityApplied;
+    private bool weakFollowVelocityApplied;
     private bool postAttackDiggingPressed;
     private float postAttackDiggingMove;
 
@@ -4128,13 +4128,13 @@ public class SensorPlayerController : MonoBehaviour
             return;
 
         playerRigidbody.position = destination;
-        chainsawDigging.OffsetAirWeakEnemyFollow(destination - currentPosition);
+        chainsawDigging.OffsetWeakEnemyFollow(destination - currentPosition);
     }
 
     // 敵の移動に合わせ、プレイヤー本体が地形や別のColliderに入らない範囲で追従速度を設定する。
-    private void FollowAirWeakAttackTarget(float deltaTime)
+    private void FollowWeakAttackTarget(float deltaTime)
     {
-        if (deltaTime <= 0f || !chainsawDigging.TryGetAirWeakEnemyFollowPosition(out Vector3 target))
+        if (deltaTime <= 0f || !chainsawDigging.TryGetWeakEnemyFollowPosition(out Vector3 target))
             return;
 
         Vector3 current = playerRigidbody.position;
@@ -4145,7 +4145,7 @@ public class SensorPlayerController : MonoBehaviour
         if ((constraints & RigidbodyConstraints.FreezePositionY) != 0) requested.y = 0f;
         if (requested.sqrMagnitude <= 0f) return;
 
-        int terrainLayers = strictStageLayers | playerParameter.groundRayLayers.value;
+        int terrainLayers = strictStageLayers | playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers;
         Vector3 allowed = chainsawDigging.LimitEnemyDiggingDisplacement(requested,
             stopAtEnemyBody: false, additionalTerrainLayers: terrainLayers);
         bool checkedDestination = false;
@@ -4168,16 +4168,16 @@ public class SensorPlayerController : MonoBehaviour
             (!checkedDestination && !IsPlayerBodyDestinationClear(current + allowed))) return;
 
         playerRigidbody.linearVelocity = allowed / deltaTime;
-        airWeakFollowVelocityApplied = true;
+        weakFollowVelocityApplied = true;
     }
 
     // 弱攻撃の食い込み停止を解除し、通常の物理制御へ戻す。
     public void EndWeakAttackHold()
     {
         // 接続を終えたら追従速度を残さず、振り抜きや落下の制御へ戻す。
-        if (airWeakFollowVelocityApplied && playerRigidbody != null && !playerRigidbody.isKinematic)
+        if (weakFollowVelocityApplied && playerRigidbody != null && !playerRigidbody.isKinematic)
             playerRigidbody.linearVelocity = Vector3.zero;
-        airWeakFollowVelocityApplied = false;
+        weakFollowVelocityApplied = false;
         weakAttackHoldActive = false;
         weakAttackSeparationPending = false;
         RefreshAttackTrailPause();

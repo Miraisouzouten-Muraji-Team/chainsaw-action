@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Project.InGame.Boss;
 using UnityEngine;
 
 // 敵の通常更新後に、弱攻撃の進行と接触無視の残り時間を更新する。
@@ -460,10 +461,10 @@ public partial class ChainsawAttack : MonoBehaviour
 
         bool isWeakDiggingHit = weakDigHolding;
         AttackData sendData = GetScaledDiggingData(data, scaledDamage, isWeakDiggingHit || receiver == null);
-        // 専用ReceiverにはHP取得APIがないため、有効な接続先への送信を1撃として数える。
+        // 専用Receiverへの送信は、従来どおり弱攻撃の進行で1撃として扱う。
         if (receiver == null)
         {
-            ((IAttackHitReceiver)enemy).ReceiveAttackHit(new PlayerAttackHitData(sendData));
+            SendSpecialAttackHit(enemy, sendData, point);
             lastHitDealtDamage = true;
         }
         else if (!SendAttackHit(receiver, sendData, point))
@@ -531,7 +532,7 @@ public partial class ChainsawAttack : MonoBehaviour
         AttackData sendData = GetScaledDiggingData(data, scaledDamage, receiver == null);
         if (receiver == null)
         {
-            ((IAttackHitReceiver)enemy).ReceiveAttackHit(new PlayerAttackHitData(sendData));
+            SendSpecialAttackHit(enemy, sendData, point);
         }
         else if (!SendAttackHit(receiver, sendData, point))
         {
@@ -696,7 +697,7 @@ public partial class ChainsawAttack : MonoBehaviour
         if (regular == null)
         {
             // 専用Receiverの反動は、従来どおり敵固有の処理に任せる。
-            ((IAttackHitReceiver)receiver).ReceiveAttackHit(new PlayerAttackHitData(attackData));
+            SendSpecialAttackHit(receiver, attackData, point);
             dealtDamage = attackDamage > 0;
         }
         else
@@ -1155,6 +1156,21 @@ public partial class ChainsawAttack : MonoBehaviour
             damagePopupPresenter.Show(point, popupDamage, attackData, useBonusColor);
         return true;
     }
+    // 専用Receiverに命中を送り、ボス本体のHPが減った命中だけダメージ数字を表示する。
+    private void SendSpecialAttackHit(Component target, AttackData attackData, Vector3 point)
+    {
+        BossHealth bossHealth = target.GetComponentInParent<BossHealth>();
+        float previousHealth = bossHealth != null ? bossHealth.CurrentHealth : 0f;
+        int popupDamage = attackData.damage;
+        bool useBonusColor = bossHealth != null && MeetsAcceleratorBonusThreshold(attackData);
+
+        ((IAttackHitReceiver)target).ReceiveAttackHit(new PlayerAttackHitData(attackData));
+
+        // 撃破時も、通常敵と同じく倍率適用済みの攻撃値を表示する。
+        if (bossHealth != null && bossHealth.CurrentHealth < previousHealth)
+            damagePopupPresenter?.Show(point, popupDamage, attackData, useBonusColor);
+    }
+
     // 武器が無効になった場合は攻撃と震えを終了し、一時的な接触無視を解除する。
     private void OnDisable()
     {

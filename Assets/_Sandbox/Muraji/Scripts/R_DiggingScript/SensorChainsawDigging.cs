@@ -5,6 +5,7 @@ public class SensorChainsawDigging : MonoBehaviour
 {
     private const string CHAINSAW_TIP_NAME = "Tip";
     private const string ENEMY_TIP_TARGET_NAME = "TipTarget";
+    private const int ENEMY_DEFEAT_TRANSITION_DELAY_FRAMES = 2;
 
     public enum InputMode { Toggle, Hold }
 
@@ -48,7 +49,11 @@ public class SensorChainsawDigging : MonoBehaviour
     private int lowSpeedHitCount;
     private float pendingEnemyReboundDirection;
     private bool enemyDefeatJumpPending;
+    private int enemyDefeatTransitionFrame = -1;
     private EnemyHealth attachedEnemyHealth;
+
+    // 撃破後の停止姿勢から移るまで、相手が消えても待機状態を保持する。
+    internal bool IsEnemyDefeatTransitionPending => enemyDefeatTransitionFrame >= 0;
 
     // 倒した敵からの離脱ジャンプを、プレイヤーの物理更新で一度だけ受け取る。
     public bool TryTakeEnemyDefeatJump()
@@ -58,14 +63,28 @@ public class SensorChainsawDigging : MonoBehaviour
         return pending;
     }
 
-    // 食い込み先が死亡した場合だけ、接続を終了して撃破ジャンプを予約する。
+    // 撃破時の姿勢を描画2フレーム残してから、それぞれの食い込みを既存の手順で解除する。
     private bool TryEndDefeatedEnemyDigging()
     {
-        if (attachedEnemyHealth == null || !attachedEnemyHealth.IsDead)
-            return false;
+        if (!IsEnemyDefeatTransitionPending)
+        {
+            if (attachedEnemyHealth == null || !attachedEnemyHealth.IsDead) return false;
+            // 1フレーム内で物理更新が複数回走っても、待機を短縮しない。
+            enemyDefeatTransitionFrame = Time.frameCount + ENEMY_DEFEAT_TRANSITION_DELAY_FRAMES;
+        }
 
-        Cancel(false);
-        enemyDefeatJumpPending = true;
+        if (Time.frameCount < enemyDefeatTransitionFrame) return true;
+
+        if (IsWeakEnemyAttack)
+        {
+            EndWeakEnemyAttack();
+            chainsawAttack.EndWeakEnemyDamage();
+        }
+        else
+        {
+            Cancel(false);
+            enemyDefeatJumpPending = true;
+        }
         return true;
     }
 
@@ -113,6 +132,7 @@ public class SensorChainsawDigging : MonoBehaviour
         enemyContactSnapPending = false;
         ResetMovementEnemyDiggingWindow();
         weakTarget = enemy;
+        attachedEnemyHealth = enemy.GetComponentInParent<EnemyHealth>();
         activeWeakAttackDiggingData = data;
         IsWeakEnemyAttack = true;
         IsRequested = true;
@@ -144,6 +164,8 @@ public class SensorChainsawDigging : MonoBehaviour
     public void EndWeakEnemyAttack()
     {
         if (!IsWeakEnemyAttack) return;
+        enemyDefeatTransitionFrame = -1;
+        attachedEnemyHealth = null;
         bonusProtectionUntil = double.NegativeInfinity;
         if (isActiveAndEnabled) playerSound?.PlayBiteRelease();
         IsWeakEnemyAttack = false;
@@ -201,6 +223,7 @@ public class SensorChainsawDigging : MonoBehaviour
     // 継続中の弱攻撃は専用Receiver、通常食い込みは既存の敵HPで有効性を確認する。
     private bool HasActiveEnemyTarget()
     {
+        if (IsEnemyDefeatTransitionPending) return false;
         if (IsWeakEnemyAttack)
         {
             if (weakTarget == null || !weakTarget.isActiveAndEnabled) return false;
@@ -212,6 +235,7 @@ public class SensorChainsawDigging : MonoBehaviour
     // 通常敵食い込みと同じ間隔で連撃を進め、必要な回数が成立したら次の間隔で振り抜く。
     private void TickWeakEnemyAttack(float deltaTime)
     {
+        if (TryEndDefeatedEnemyDigging()) return;
         if (!HasActiveEnemyTarget())
         {
             EndWeakEnemyAttack();
@@ -226,7 +250,11 @@ public class SensorChainsawDigging : MonoBehaviour
         timer = 0f;
         // 設定回数の食い込みが済んでいれば、次の攻撃間隔は振り抜きに使う。
         if (chainsawAttack.TryFinishWeakEnemyAttack(contact.Point)) return;
-        if (TrySendEnemyDiggingDamage()) chainsawAttack.RegisterWeakEnemyDamage();
+        if (!TrySendEnemyDiggingDamage()) return;
+
+        // 命中直後に死亡を記録し、次の物理更新までに対象が消えても姿勢を維持する。
+        if (IsWeakEnemyAttack) TryEndDefeatedEnemyDigging();
+        chainsawAttack.RegisterWeakEnemyDamage();
     }
 
     // Hold操作の予約押下を、最低1回の物理更新で処理するまで保持する。
@@ -699,7 +727,8 @@ public class SensorChainsawDigging : MonoBehaviour
             return;
         }
 
-        if (IsWeakEnemyAttack) return; // 弱攻撃の接続は3回の命中または中断で解除する。
+        // 弱攻撃の接続中と撃破の姿勢保持中は、食い込みボタンによる解除を待つ。
+        if (IsWeakEnemyAttack || IsEnemyDefeatTransitionPending) return;
 
         // 長押しを離したら、地形の再接続待ちを次の入力へ持ち越さない。
         if (!held)
@@ -2061,6 +2090,7 @@ public class SensorChainsawDigging : MonoBehaviour
         lowSpeedHitCount = 0;
         pendingEnemyReboundDirection = 0f;
         enemyDefeatJumpPending = false;
+        enemyDefeatTransitionFrame = -1;
         attachedEnemyHealth = null;
         enemyHitSpace = null;
         enemyContactSnapPending = false;

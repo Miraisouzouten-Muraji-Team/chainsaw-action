@@ -83,22 +83,22 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         destructionToken = destroyCancellationToken;
         GimmickSoundPlayer.RegisterForScene(gameObject.scene, gimmickSoundData);
         health = GetComponentInChildren<PlayerHealth>(true);
-        surfaceLayerSource = CreateSource(true, "地形別ループ");
-        enemyDamageSource = CreateSource(true, "敵食い込みのダメージ音");
+        surfaceLayerSource = CreateSource(true, "SurfaceLoop");
+        enemyDamageSource = CreateSource(true, "EnemyDamageSE");
         controller = GetComponent<SensorPlayerController>();
         digging = GetComponent<SensorChainsawDigging>();
         playerAnimator = GetComponent<PlayerAnimator>();
         accelerator = GetComponentInChildren<ChainsawAccelerator>(true);
-        oneShotSource = CreateSource(false, "単発SE");
-        autoHealSource = CreateSource(false, "自動回復SE");
+        oneShotSource = CreateSource(false, "oneShotSE");
+        autoHealSource = CreateSource(false, "AutoHealthSE");
         autoHealFilter = autoHealSource.GetComponent<PlayerSoundTransitionFilter>();
-        idleEngineSource = CreateSource(true, "待機エンジン");
-        revEngineSource = CreateSource(true, "加速エンジン");
-        diggingSource = CreateSource(true, "食い込みループ");
-        biteBonusSource = CreateSource(true, "ボーナス食い込みSE");
+        idleEngineSource = CreateSource(true, "IdleEngineSE");
+        revEngineSource = CreateSource(true, "RevEngineSE");
+        diggingSource = CreateSource(true, "DiggingLoopSE");
+        biteBonusSource = CreateSource(true, "BonusSE");
         biteBonusFilter = biteBonusSource.GetComponent<PlayerSoundTransitionFilter>();
-        terrainApproachSource = CreateSource(true, "地形食い込みの振り音");
-        enemyDiggingStartSource = CreateSource(false, "敵食い込み開始音");
+        terrainApproachSource = CreateSource(true, "TerrainSE");
+        enemyDiggingStartSource = CreateSource(false, "EnemyDiggingSE");
         SubscribeToBattleAreaEntries();
     }
 

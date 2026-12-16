@@ -406,6 +406,12 @@ MonoBehaviour:
   - sceneName: Stage1
     introClip: {fileID: 8300000, guid: 38363eb5d24367a4f827e103753cc293, type: 3}
     mainClip: {fileID: 8300000, guid: f597a88188f1bca43beb45c2c45fc22b, type: 3}
+  - sceneName: Stage2
+    introClip: {fileID: 8300000, guid: 38363eb5d24367a4f827e103753cc293, type: 3}
+    mainClip: {fileID: 8300000, guid: f597a88188f1bca43beb45c2c45fc22b, type: 3}
+  - sceneName: BossStage
+    introClip: {fileID: 8300000, guid: 38363eb5d24367a4f827e103753cc293, type: 3}
+    mainClip: {fileID: 8300000, guid: f597a88188f1bca43beb45c2c45fc22b, type: 3}
   fadeOutDuration: 2
   audioSource: {fileID: 355137122}
 --- !u!1 &536079992

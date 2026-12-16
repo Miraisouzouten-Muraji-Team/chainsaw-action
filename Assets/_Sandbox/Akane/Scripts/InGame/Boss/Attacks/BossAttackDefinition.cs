@@ -58,6 +58,8 @@ namespace Project.InGame.Boss
 
         [SerializeField] private string noShieldAnimatorState;
 
+        [SerializeField] private bool useAnimationEvents;
+
         [Header("エフェクト")]
         [SerializeField] private BossAttackEffect preparationEffect = new();
         [SerializeField] private BossAttackEffect activeEffect = new();
@@ -65,7 +67,10 @@ namespace Project.InGame.Boss
         [SerializeReference]
         private BossAttackParameters parameters;
 
+        internal BossAttackEffect LaserImpactEffect => (parameters as BossLaserParameters)?.ImpactEffect;
+
         public BossAttackType Type => type;
+        internal bool UseAnimationEvents => useAnimationEvents;
         public float Range => Mathf.Max(0.01f, range);
         public bool UsePreferredDistance => usePreferredDistance;
 

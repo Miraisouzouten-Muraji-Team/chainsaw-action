@@ -24,7 +24,8 @@ namespace Project.InGame.Boss
 
             float preparationTime = parameters.GetPreparationTime(true);
             context.Boss.Telegraph?.Show(preparationTime);
-            if (UsesAnimationEvents)
+            bool scrubLegacyAnimation = HasAttackAnimation && !UsesAnimationEvents;
+            if (scrubLegacyAnimation)
             {
                 float elapsed = 0f;
                 while (elapsed < preparationTime)
@@ -38,7 +39,7 @@ namespace Project.InGame.Boss
             }
             else
             {
-                await DelayAsync(preparationTime, cancellationToken);
+                await WaitForPhaseAsync(context, BossAnimationEventType.Action, preparationTime, cancellationToken);
             }
             context.Boss.Telegraph?.Hide();
 
@@ -53,7 +54,7 @@ namespace Project.InGame.Boss
                 Definition,
                 parameters,
                 GetAttackDamage(context),
-                UsesAnimationEvents
+                scrubLegacyAnimation
                     ? remaining => context.Animation.SetShieldThrowProgress(RELEASE_POSE * remaining)
                     : null,
                 isOpen =>

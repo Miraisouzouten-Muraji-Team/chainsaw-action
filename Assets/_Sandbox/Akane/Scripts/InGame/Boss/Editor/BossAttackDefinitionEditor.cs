@@ -19,6 +19,7 @@ namespace Project.InGame.Boss.Editor
 
         private SerializedProperty animatorStateProperty;
         private SerializedProperty noShieldAnimatorStateProperty;
+        private SerializedProperty useAnimationEventsProperty;
         private SerializedProperty parametersProperty;
         private SerializedProperty preparationEffectProperty;
         private SerializedProperty activeEffectProperty;
@@ -51,6 +52,7 @@ namespace Project.InGame.Boss.Editor
 
             noShieldAnimatorStateProperty =
                 serializedObject.FindProperty("noShieldAnimatorState");
+            useAnimationEventsProperty = serializedObject.FindProperty("useAnimationEvents");
 
             parametersProperty =
                 serializedObject.FindProperty("parameters");
@@ -116,6 +118,9 @@ namespace Project.InGame.Boss.Editor
             EditorGUILayout.PropertyField(
                 animatorStateProperty,
                 new GUIContent("通常ステート"));
+
+            EditorGUILayout.PropertyField(useAnimationEventsProperty,
+                new GUIContent("Animation Eventで同期", "クリップの OnBossAnimationEvent で攻撃の進行を制御します。"));
 
             bool requiresShield =
                 selectedType == BossAttackType.ShieldBash ||

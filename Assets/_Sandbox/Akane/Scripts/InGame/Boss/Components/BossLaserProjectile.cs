@@ -18,6 +18,8 @@ namespace Project.InGame.Boss
             new RaycastHit[HIT_BUFFER_SIZE];
 
         private readonly HashSet<Collider> ownerColliders = new();
+        private readonly List<Collider> playerColliders = new();
+        private readonly BossScreenSpaceOverlap screenOverlap = new();
 
         private Rigidbody body;
         private EnemyPlayerReference playerReference;
@@ -88,6 +90,8 @@ namespace Project.InGame.Boss
 
             body.isKinematic = false;
             body.useGravity = false;
+            // Playerへの命中は投影で確定する。物理接触は地形に限定する。
+            body.excludeLayers = ~stageMask.value;
             body.collisionDetectionMode =
                 CollisionDetectionMode.ContinuousDynamic;
             body.linearVelocity = direction * speed;
@@ -106,122 +110,96 @@ namespace Project.InGame.Boss
         private void FixedUpdate()
         {
             if (!initialized || hitResolved || speed <= 0f)
-            {
                 return;
-            }
 
-            // 次の物理更新までに通過する範囲を調べる。
             float distance = speed * Time.fixedDeltaTime;
-
-            int playerBodyLayer = LayerMask.NameToLayer("PlayerBody");
-
-            int queryMask = stageMask.value;
-
-            if (playerBodyLayer >= 0)
-            {
-                queryMask |= 1 << playerBodyLayer;
-            }
-
             Vector3 start = body.position;
+            bool hitsStage = TryFindStageHit(start, distance, out RaycastHit stageHit);
+            // 地形で止まる位置までをプレイヤー判定に使う。
+            Vector3 end = start + direction * (hitsStage ? stageHit.distance : distance);
 #if UNITY_EDITOR
-            lastSphereCast = (start, start + direction * distance, sweepRadius);
+            lastSphereCast = (start, end, sweepRadius);
 #endif
+            if (!TryHitProjectedPlayer(start, end) && hitsStage)
+                FinishHit(stageHit.point);
+        }
+
+        private bool TryFindStageHit(Vector3 start, float distance, out RaycastHit nearestHit)
+        {
             int hitCount = Physics.SphereCastNonAlloc(
-                start,
-                sweepRadius,
-                direction,
-                hitBuffer,
-                distance,
-                queryMask,
-                QueryTriggerInteraction.Ignore);
+                start, sweepRadius, direction, hitBuffer, distance,
+                stageMask.value, QueryTriggerInteraction.Ignore);
 
-            Collider nearestCollider = null;
+            nearestHit = default;
             float nearestDistance = float.PositiveInfinity;
-
             for (int i = 0; i < hitCount; i++)
             {
-                Collider candidate = hitBuffer[i].collider;
-
-                if (candidate == null ||
-                    candidate == GetComponent<Collider>() ||
-                    ownerColliders.Contains(candidate))
-                {
+                RaycastHit hit = hitBuffer[i];
+                if (!IsStageCollider(hit.collider) || hit.distance >= nearestDistance)
                     continue;
-                }
 
-                if (!IsValidTarget(candidate))
-                {
-                    continue;
-                }
-
-                if (hitBuffer[i].distance < nearestDistance)
-                {
-                    nearestDistance = hitBuffer[i].distance;
-                    nearestCollider = candidate;
-                }
+                nearestDistance = hit.distance;
+                nearestHit = hit;
             }
+            return nearestHit.collider != null;
+        }
 
-            if (nearestCollider != null)
+        private bool TryHitProjectedPlayer(Vector3 start, Vector3 end)
+        {
+            Camera camera = Camera.main;
+            if (camera == null || !screenOverlap.SetSweepCapsule(camera, start, end, sweepRadius) ||
+                !playerReference.TryGetPlayerColliders(playerColliders))
+                return false;
+
+            foreach (Collider target in playerColliders)
             {
-                ResolveHit(nearestCollider);
+                if (target == null || target.isTrigger || !target.enabled || !target.gameObject.activeInHierarchy ||
+                    !screenOverlap.Overlaps(camera, target))
+                    continue;
+
+                if (!playerReference.TryGetAttackHitReceiver(
+                    requireActiveAndEnabled: true, out IAttackHitReceiver receiver, out _))
+                    return false;
+
+                Vector3 point = target is MeshCollider { convex: false }
+                    ? target.bounds.center : target.ClosestPoint((start + end) * 0.5f);
+                FinishHit(point);
+#if UNITY_EDITOR
+                DebugRenderer?.CaptureLaserHit(ReadDebugShape());
+#endif
+                receiver.ReceiveAttackHit(new EnemyAttackHitData(definition, damage));
+                return true;
             }
+            return false;
         }
 
         private void OnTriggerEnter(Collider other)
         {
-            ResolveHit(other);
+            if (!initialized || hitResolved || !IsStageCollider(other))
+                return;
+
+            Vector3 point = other is MeshCollider { convex: false } ? body.position : other.ClosestPoint(body.position);
+            FinishHit(point);
         }
 
         private void OnCollisionEnter(Collision collision)
         {
-            ResolveHit(collision.collider);
-        }
-
-        /// <summary>
-        /// Playerか地形のColliderだけを命中対象にする。
-        /// </summary>
-        private bool IsValidTarget(Collider other)
-        {
-            if (other == null || ownerColliders.Contains(other))
-            {
-                return false;
-            }
-
-            bool stageHit =
-                (stageMask.value & (1 << other.gameObject.layer)) != 0;
-
-            bool playerHit =
-                !other.isTrigger &&
-                playerReference.IsPlayerCollider(other);
-
-            return stageHit || playerHit;
-        }
-
-        private void ResolveHit(Collider other)
-        {
-            if (!initialized || hitResolved ||
-                !IsValidTarget(other))
-            {
+            if (!initialized || hitResolved || !IsStageCollider(collision.collider))
                 return;
-            }
 
+            Vector3 point = collision.contactCount > 0 ? collision.GetContact(0).point : body.position;
+            FinishHit(point);
+        }
+
+        private bool IsStageCollider(Collider other) =>
+            other != null && other.attachedRigidbody != body &&
+            (stageMask.value & (1 << other.gameObject.layer)) != 0 &&
+            !ownerColliders.Contains(other);
+
+        private void FinishHit(Vector3 point)
+        {
             hitResolved = true;
-
-            bool playerHit = playerReference.IsPlayerCollider(other);
-
-            if (playerHit &&
-                playerReference.TryGetAttackHitReceiver(
-                    requireActiveAndEnabled: true,
-                    out IAttackHitReceiver receiver,
-                    out _))
-            {
-#if UNITY_EDITOR
-                DebugRenderer?.CaptureLaserHit(ReadDebugShape());
-#endif
-                receiver.ReceiveAttackHit(
-                    new EnemyAttackHitData(definition, damage));
-            }
-
+            definition.LaserImpactEffect?.Play(point, Quaternion.LookRotation(direction));
             body.linearVelocity = Vector3.zero;
             Destroy(gameObject);
         }

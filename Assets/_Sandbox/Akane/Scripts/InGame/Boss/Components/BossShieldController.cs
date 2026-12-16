@@ -40,6 +40,7 @@ namespace Project.InGame.Boss
         public float MaxHealth => parameters != null ? parameters.ShieldMaxHealth : maxHealth;
         private float RespawnTime => parameters != null ? parameters.ShieldRespawnTime : respawnTime;
 
+        public event Action<float, float> HealthChanged;
         public event Action ShieldBroken;
         public event Action ShieldRestored;
 
@@ -77,6 +78,7 @@ namespace Project.InGame.Boss
             }
 
             currentHealth = Mathf.Max(0f, currentHealth - damage);
+            HealthChanged?.Invoke(currentHealth, MaxHealth);
 
             if (currentHealth <= 0f)
             {
@@ -281,6 +283,12 @@ namespace Project.InGame.Boss
             {
                 restorationCancellation.Cancel();
             }
+        }
+
+        internal void DisableForDefeat()
+        {
+            IsActive = false;
+            CancelRestoration();
         }
 
         private void SetShieldVisible(

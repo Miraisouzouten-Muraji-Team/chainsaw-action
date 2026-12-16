@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Project.InGame.Boss
 {
@@ -25,6 +27,13 @@ namespace Project.InGame.Boss
         [SerializeField] private BossShieldMotionController shieldMotion;
         [SerializeField] private BossLaserController laserController;
         [SerializeField] private Canvas healthBarPrefab;
+        [SerializeField] private EnemyHealthBar worldHealthBarPrefab;
+        [SerializeField] private EnemyHealth healthBarDisplayHealth;
+        [SerializeField, Min(0f)] private float healthBarShieldPadding = 0.25f;
+
+        [Header("撃破演出")]
+        [SerializeField] private GameObject defeatEffectPrefab;
+        [SerializeField, Min(0f)] private float defeatHideDelay = 0.18f;
 
         [Header("共通パラメータ")]
         [SerializeField] private BossParameters parameters;
@@ -67,10 +76,17 @@ namespace Project.InGame.Boss
         private bool started;
         private Vector3 authoredVisualScale;
         private BossHealthBar healthBar;
+        private BossWorldHealthBar worldHealthBar;
+        private Coroutine defeatSequence;
+        private GameObject defeatEffect;
         private BossTurnState turnState;
         private BossFacingSettle facingSettle;
 
         private EnemyPlayerReference playerReference;
+        private Transform boundPlayer;
+        private SensorPlayerController playerController;
+        private PlayerHealth playerHealth;
+        private bool waitingForPlayer;
         private Collider outerCollider;
 
         public BossAttackHitboxController AttackHitboxes => attackHitboxes;
@@ -89,6 +105,7 @@ namespace Project.InGame.Boss
 
         public BossHealth Health { get; private set; }
         public BossShieldController Shield { get; private set; }
+        public bool IsDefeatComplete { get; private set; }
         public BossStateMachine StateMachine { get; private set; }
         public BossAttackSelector AttackSelector { get; private set; }
 
@@ -200,6 +217,7 @@ namespace Project.InGame.Boss
 
             Health.Died += HandleDeath;
             Shield.ShieldBroken += HandleShieldBroken;
+            Shield.ShieldRestored += ShowShieldHealthBar;
         }
 
         private void Start()
@@ -215,6 +233,26 @@ namespace Project.InGame.Boss
             BeginBoss();
         }
 
+#if UNITY_EDITOR
+        // Animation Editorの複製ではAwake/Startを実行せず、表示に必要な参照と装備だけを初期化する。
+        public void PrepareAnimationPreview()
+        {
+            if (visualRoot != null)
+                authoredVisualScale = visualRoot.localScale;
+
+            attackHitboxes ??= GetComponent<BossAttackHitboxController>();
+            attackVisuals ??= GetComponent<BossAttackVisualController>();
+            shieldMotion ??= GetComponent<BossShieldMotionController>();
+            laserController ??= GetComponent<BossLaserController>();
+
+            attackVisuals?.AttachSwordToLeftHand(animator);
+            shieldMotion?.AttachSocketToRightHand(animator);
+            attackTelegraph?.Hide();
+        }
+
+        public void SetAnimationPreviewFacing(bool facingLeft) => ApplyFacing(facingLeft ? -1 : 1);
+#endif
+
         private void OnEnable()
         {
             if (started)
@@ -228,6 +266,17 @@ namespace Project.InGame.Boss
             if (healthBar != null)
                 healthBar.Remove();
             healthBar = null;
+            RemoveWorldHealthBar();
+            if (defeatSequence != null)
+            {
+                StopCoroutine(defeatSequence);
+                defeatSequence = null;
+            }
+            if (defeatEffect != null)
+            {
+                Destroy(defeatEffect);
+                defeatEffect = null;
+            }
             StateMachine?.Stop();
 
             attackTelegraph?.Hide();
@@ -246,6 +295,7 @@ namespace Project.InGame.Boss
             if (Shield != null)
             {
                 Shield.ShieldBroken -= HandleShieldBroken;
+                Shield.ShieldRestored -= ShowShieldHealthBar;
             }
 
             StateMachine?.Dispose();
@@ -253,6 +303,7 @@ namespace Project.InGame.Boss
 
         private void HandleShieldBroken()
         {
+            RemoveWorldHealthBar();
             if (StateMachine == null ||
                 Health == null ||
                 Health.IsDead)
@@ -275,19 +326,6 @@ namespace Project.InGame.Boss
 
         private void BeginBoss()
         {
-            if (!TryResolvePlayer())
-            {
-                Debug.LogError(
-                    "BossController: Playerを解決できません。",
-                    this);
-
-                enabled = false;
-                return;
-            }
-
-            IgnoreOuterCollisionWithPlayer();
-            laserController?.SetPlayer(player);
-
             if (AttackSelector.AttackCount == 0)
             {
                 Debug.LogError(
@@ -312,26 +350,80 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            InitializeFacing();
             if (healthBar == null && healthBarPrefab != null && !Health.IsDead)
                 healthBar = BossHealthBar.Create(healthBarPrefab, Health);
+            ShowShieldHealthBar();
 
-            var initialState = Health.IsDead
-                ? BossStateType.Dead
-                : BossStateType.Idle;
-
-            StateMachine.ChangeState(initialState);
+            waitingForPlayer = false;
+            if (Health.IsDead)
+            {
+                StateMachine.ChangeState(BossStateType.Dead);
+                BeginDefeatSequence();
+            }
+            else if (HasLivingPlayer())
+            {
+                ResumeCombat();
+            }
+            else
+            {
+                WaitForPlayer();
+            }
         }
 
         private bool TryResolvePlayer()
         {
-            if (player != null)
-            {
+            if (player != null && player == boundPlayer && player.gameObject.activeInHierarchy)
                 return true;
+
+            playerReference.Clear();
+            SensorPlayerController controller = player != null
+                ? player.GetComponentInParent<SensorPlayerController>() : null;
+            if (controller != null && controller.gameObject.activeInHierarchy)
+                player = controller.transform;
+            else if (playerReference.TryGetPlayerTransform(out Transform resolvedPlayer))
+                player = resolvedPlayer;
+
+            if (player == null || !player.gameObject.activeInHierarchy)
+            {
+                boundPlayer = null;
+                playerController = null;
+                playerHealth = null;
+                laserController?.SetPlayer(null);
+                return false;
             }
 
-            return playerReference != null &&
-                playerReference.TryGetPlayerTransform(out player);
+            boundPlayer = player;
+            playerController = player.GetComponent<SensorPlayerController>();
+            playerHealth = player.GetComponentInChildren<PlayerHealth>(true);
+            IgnoreOuterCollisionWithPlayer();
+            laserController?.SetPlayer(player);
+            return true;
+        }
+
+        private bool HasLivingPlayer() =>
+            TryResolvePlayer() &&
+            (playerHealth == null || !playerHealth.IsDead) &&
+            (playerController == null || playerController.isActiveAndEnabled);
+
+        private void WaitForPlayer()
+        {
+            if (waitingForPlayer)
+                return;
+
+            waitingForPlayer = true;
+            StateMachine.Stop();
+            StopAllRuntimeActions();
+            ClearSelectedAttack();
+            attackTelegraph?.Hide();
+            animationController?.PlayIdle(Shield.IsActive);
+        }
+
+        private void ResumeCombat()
+        {
+            waitingForPlayer = false;
+            IgnoreOuterCollisionWithPlayer();
+            InitializeFacing();
+            StateMachine.ChangeState(BossStateType.Idle);
         }
 
         private void Update()
@@ -340,6 +432,15 @@ namespace Project.InGame.Boss
             {
                 return;
             }
+
+            if (!HasLivingPlayer())
+            {
+                WaitForPlayer();
+                return;
+            }
+
+            if (waitingForPlayer)
+                ResumeCombat();
 
             float deltaTime = Time.deltaTime;
 
@@ -1017,7 +1118,76 @@ namespace Project.InGame.Boss
 
         private void HandleDeath()
         {
+            RemoveWorldHealthBar();
+            Shield.DisableForDefeat();
             StateMachine.ChangeState(BossStateType.Dead);
+            BeginDefeatSequence();
+        }
+
+        private void BeginDefeatSequence()
+        {
+            if (isActiveAndEnabled && !IsDefeatComplete && defeatSequence == null)
+                defeatSequence = StartCoroutine(PlayDefeatSequence());
+        }
+
+        private IEnumerator PlayDefeatSequence()
+        {
+            Vector3 position = physicsMotor != null
+                ? physicsMotor.ResolveDefeatGroundPoint() : transform.position;
+            if (TryGetComponent(out Rigidbody body))
+                body.constraints |= RigidbodyConstraints.FreezePosition;
+            foreach (BossWallDiggingDirection wall in GetComponentsInChildren<BossWallDiggingDirection>())
+                wall.SetAvailable(false);
+            foreach (Collider collider in GetComponentsInChildren<Collider>())
+                collider.enabled = false;
+
+            if (defeatEffectPrefab != null)
+            {
+                defeatEffect = Instantiate(defeatEffectPrefab, position, Quaternion.identity);
+                SceneManager.MoveGameObjectToScene(defeatEffect, gameObject.scene);
+                yield return new WaitForSeconds(defeatHideDelay);
+            }
+            else
+            {
+                yield return null;
+            }
+
+            if (visualRoot != null)
+                visualRoot.gameObject.SetActive(false);
+
+            if (defeatEffect != null)
+            {
+                ParticleSystem[] particles = defeatEffect.GetComponentsInChildren<ParticleSystem>();
+                while (defeatEffect != null &&
+                    Array.Exists(particles, static particle => particle != null && particle.IsAlive(false)))
+                    yield return null;
+
+                if (defeatEffect != null)
+                    Destroy(defeatEffect);
+                defeatEffect = null;
+                yield return null;
+            }
+
+            IsDefeatComplete = true;
+            defeatSequence = null;
+            gameObject.SetActive(false);
+        }
+
+        private void ShowShieldHealthBar()
+        {
+            if (worldHealthBar == null && worldHealthBarPrefab != null && healthBarDisplayHealth != null &&
+                shieldMotion != null && Shield.IsActive && !Health.IsDead)
+            {
+                worldHealthBar = BossWorldHealthBar.Create(
+                    worldHealthBarPrefab, Shield, healthBarDisplayHealth, shieldMotion, healthBarShieldPadding);
+            }
+        }
+
+        private void RemoveWorldHealthBar()
+        {
+            if (worldHealthBar != null)
+                worldHealthBar.Remove();
+            worldHealthBar = null;
         }
     }
 }

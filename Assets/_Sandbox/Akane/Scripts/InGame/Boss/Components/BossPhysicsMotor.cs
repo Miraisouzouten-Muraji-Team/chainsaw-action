@@ -30,6 +30,8 @@ namespace Project.InGame.Boss
         private Vector3 ascentTarget;
         private float ascentRemaining;
         private float fallSpeed;
+        private int stageLayer;
+        private Vector3? lastGroundContact;
 
         public bool IsGrounded { get; private set; }
         internal Vector3 LastLandingPoint { get; private set; }
@@ -51,6 +53,7 @@ namespace Project.InGame.Boss
             body = GetComponent<Rigidbody>();
             parameters = GetComponent<BossController>()?.Parameters;
             bodyCollider ??= GetComponent<Collider>();
+            stageLayer = LayerMask.NameToLayer("StageCollider");
         }
 
         /// <summary>
@@ -154,6 +157,26 @@ namespace Project.InGame.Boss
             motionMode = MotionMode.Falling;
         }
 
+        internal Vector3 ResolveGroundPoint(Vector3 anchor, Vector3 fallback)
+        {
+            Vector3 origin = anchor;
+            origin.y = Mathf.Max(anchor.y, fallback.y) + 0.1f;
+            if (stageLayer >= 0 && Physics.Raycast(
+                origin, Vector3.down, out RaycastHit hit, 100f,
+                1 << stageLayer, QueryTriggerInteraction.Ignore))
+                return hit.point;
+
+            return fallback;
+        }
+
+        internal Vector3 ResolveDefeatGroundPoint()
+        {
+            Bounds bounds = bodyCollider != null
+                ? bodyCollider.bounds : new Bounds(transform.position, Vector3.zero);
+            var feet = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            return ResolveGroundPoint(bounds.center, lastGroundContact ?? feet);
+        }
+
         /// <summary>
         /// 攻撃終了時に通常の物理移動へ戻す。
         /// </summary>
@@ -236,8 +259,7 @@ namespace Project.InGame.Boss
         /// </summary>
         private void CheckGroundContact(Collision collision)
         {
-            if (collision.gameObject.layer !=
-                LayerMask.NameToLayer("StageCollider"))
+            if (collision.gameObject.layer != stageLayer)
                 return;
 
             for (int i = 0; i < collision.contactCount; i++)
@@ -248,6 +270,7 @@ namespace Project.InGame.Boss
 
                 bool wasFalling = motionMode == MotionMode.Falling;
                 IsGrounded = true;
+                lastGroundContact = contact.point;
 
                 if (wasFalling)
                 {

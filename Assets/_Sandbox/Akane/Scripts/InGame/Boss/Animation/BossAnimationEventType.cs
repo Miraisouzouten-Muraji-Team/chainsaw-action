@@ -7,6 +7,7 @@ namespace Project.InGame.Boss
     {
         Action = 1,
         HitboxOff = 2,
-        Finished = 3
+        Finished = 3,
+        LiftOff = 4
     }
 }

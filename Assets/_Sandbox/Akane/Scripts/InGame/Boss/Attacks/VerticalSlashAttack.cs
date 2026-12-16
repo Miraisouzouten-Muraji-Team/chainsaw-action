@@ -38,14 +38,13 @@ namespace Project.InGame.Boss
                 variant.PreparationTime,
                 parameters.RaiseAngle);
 
-            await DelayAsync(
-                variant.PreparationTime,
-                cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.Action, variant.PreparationTime, cancellationToken);
 
             context.Boss.Telegraph?.Hide();
 
             // 2. 半円状の振りと真下切り下ろしを実行する。
-            PlayWeaponEffect(context);
+            if (!visuals.BeginVerticalSlashTrail())
+                PlayWeaponEffect(context);
             OpenAttackWindow(context);
 
             hitboxes.OpenHitbox(
@@ -59,9 +58,10 @@ namespace Project.InGame.Boss
                 parameters.FinishAngle,
                 variant.AnimationSpeed);
 
-            await DelayAsync(variant.ActiveTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.HitboxOff, variant.ActiveTime, cancellationToken);
 
             // 3. すべての攻撃判定を終了する。
+            visuals.EndVerticalSlashTrail();
             hitboxes.CloseHitbox(Definition.Type);
             CloseAttackWindow(context);
 

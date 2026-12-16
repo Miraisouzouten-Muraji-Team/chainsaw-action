@@ -31,6 +31,8 @@ namespace Project.InGame.Boss
         [SerializeField] private Transform verticalSlashPivotAnchor;
         [SerializeField] private Transform verticalSlashDropEndAnchor;
         [SerializeField] private BossVerticalSlashRange verticalSlashRange;
+        [SerializeField] private Material verticalSlashTrailMaterial;
+        [SerializeField, Min(0.01f)] private float verticalSlashTrailLifetime = 0.16f;
 
         private Vector3 initialPosition;
         private Quaternion initialRotation;
@@ -42,6 +44,7 @@ namespace Project.InGame.Boss
         private Transform bladeCube;
         private BossAttackHitboxController hitboxController;
         private Sequence currentSequence;
+        private BossVerticalSlashTrail verticalSlashTrail;
         private bool swordFollowsHand;
 
 
@@ -56,10 +59,7 @@ namespace Project.InGame.Boss
                 return;
             }
 
-            hitboxController = GetComponent<BossAttackHitboxController>();
-            bladeCube = hitboxController != null
-                ? hitboxController.WeaponRangeSource
-                : null;
+            ResolveBlade();
 
             initialPosition = weaponPivot.localPosition;
             initialRotation = weaponPivot.localRotation;
@@ -78,6 +78,12 @@ namespace Project.InGame.Boss
             slashBaseRotation = initialRotation;
 
             SetShieldReturnCue(false);
+        }
+
+        private void ResolveBlade()
+        {
+            hitboxController ??= GetComponent<BossAttackHitboxController>();
+            bladeCube = hitboxController != null ? hitboxController.WeaponRangeSource : null;
         }
 
         internal void AttachSwordToLeftHand(Animator animator)
@@ -106,6 +112,7 @@ namespace Project.InGame.Boss
             animatedSword.SetLocalPositionAndRotation(
                 -Vector3.Scale(swordGripPosition, swordScale), Quaternion.identity);
 
+            ResolveBlade();
             if (bladeCube != null)
             {
                 // Scene側で剣の大きさを変更した場合も、刃と判定が一緒に拡縮する。
@@ -347,6 +354,24 @@ namespace Project.InGame.Boss
                 .SetLink(gameObject);
         }
 
+        internal bool BeginVerticalSlashTrail()
+        {
+            if (bladeCube == null || verticalSlashTrailMaterial == null)
+                return false;
+
+            if (verticalSlashTrail == null)
+            {
+                var trailObject = new GameObject("Vertical Slash Trail");
+                trailObject.transform.SetParent(transform, false);
+                verticalSlashTrail = trailObject.AddComponent<BossVerticalSlashTrail>();
+            }
+
+            verticalSlashTrail.Begin(bladeCube, verticalSlashTrailMaterial, verticalSlashTrailLifetime);
+            return true;
+        }
+
+        internal void EndVerticalSlashTrail() => verticalSlashTrail?.Finish();
+
         /// <summary>
         /// 任意のアンカー位置を武器Pivotの親座標に変換する。
         /// </summary>
@@ -458,6 +483,7 @@ namespace Project.InGame.Boss
         /// </summary>
         public void ResetPose()
         {
+            verticalSlashTrail?.Clear();
             currentSequence?.Kill();
             currentSequence = null;
 

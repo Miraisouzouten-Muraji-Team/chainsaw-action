@@ -7,6 +7,7 @@ namespace Project.InGame.Boss
     /// ボスの攻撃判定を管理する。
     /// 判定表示はBossHitboxDebugViewへ委譲する。
     /// </summary>
+    [DefaultExecutionOrder(110)] // PlayerCameraのLateUpdate後に投影する。
     [DisallowMultipleComponent]
     [RequireComponent(typeof(BoxCollider))]
     public sealed class BossAttackHitbox : MonoBehaviour
@@ -18,9 +19,12 @@ namespace Project.InGame.Boss
         private EnemyPlayerReference playerReference;
         private BossAttackDefinition activeDefinition;
         private float activeDamage;
+        private BossWeaponSweepProbe weaponSweep;
+        private BossAttackBox previousScreenBox;
+        private readonly List<Collider> playerColliders = new();
+        private readonly BossScreenSpaceOverlap screenOverlap = new();
         private bool checksMirroredBox;
         private readonly Collider[] overlapResults = new Collider[24];
-        private RaycastHit[] sweepResults;
 
         public bool IsWindowOpen { get; private set; }
         internal bool UsesScreenSpace { get; private set; }
@@ -41,6 +45,7 @@ namespace Project.InGame.Boss
         {
             hitCollider = GetComponent<BoxCollider>();
             playerReference = new EnemyPlayerReference();
+            weaponSweep = GetComponent<BossWeaponSweepProbe>();
 
             if (!hitCollider.isTrigger)
             {
@@ -89,7 +94,14 @@ namespace Project.InGame.Boss
             LastInstantCheckAt = -1f;
 #endif
             if (UsesScreenSpace)
+            {
+                previousScreenBox = new BossAttackBox(hitCollider);
+                if (weaponSweep != null && weaponSweep.isActiveAndEnabled)
+                    weaponSweep.BeginWindow(definition.Type);
+                else
+                    CheckScreenOverlap(previousScreenBox, previousScreenBox);
                 return;
+            }
 
             // 反転したBoxColliderはPhysXが形状を補正するため、反転後の座標で重なりを調べる。
             checksMirroredBox = hitCollider.transform.localToWorldMatrix.determinant < 0f;
@@ -109,6 +121,7 @@ namespace Project.InGame.Boss
             activeDefinition = null;
             activeDamage = 0f;
             hitPlayers.Clear();
+            weaponSweep?.EndWindow();
 
             if (hitCollider != null)
                 hitCollider.enabled = false;
@@ -158,6 +171,17 @@ namespace Project.InGame.Boss
             }
         }
 
+        private void LateUpdate()
+        {
+            if (!UsesScreenSpace || (weaponSweep != null && weaponSweep.isActiveAndEnabled))
+                return;
+
+            var current = new BossAttackBox(hitCollider);
+            CheckScreenOverlap(previousScreenBox, current);
+            if (UsesScreenSpace)
+                previousScreenBox = current;
+        }
+
         private void TryHitPlayer(Collider other, BossAttackBox? contactBox = null)
         {
             if (!IsWindowOpen || activeDefinition == null ||
@@ -205,39 +229,41 @@ namespace Project.InGame.Boss
         }
 
         /// <summary>
-        /// Kinematic Rigidbodyの移動区間を箱で掃引し、Triggerが取りこぼす接触を調べる。
+        /// 盾の物理移動を予約する前に、実座標から移動先までを画面へ投影する。
         /// </summary>
         internal void CheckSweptMovement(Rigidbody body, Vector3 destination)
         {
-            if (!IsWindowOpen || activeDamage <= 0f || hitPlayers.Count > 0)
-                return;
-
-            Vector3 displacement = destination - body.position;
-            float distance = displacement.magnitude;
-            if (distance <= Mathf.Epsilon)
+            if (!UsesScreenSpace || activeDamage <= 0f || hitPlayers.Count > 0)
                 return;
 
             var box = new BossAttackBox(hitCollider);
             // 補間表示中でも物理上の始点を基準にする。
-            Vector3 center = box.Center + body.position - body.transform.position;
-            Vector3 direction = displacement / distance;
-            sweepResults ??= new RaycastHit[24];
-            int count = Physics.BoxCastNonAlloc(center, box.HalfExtents, direction,
-                sweepResults, box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            Vector3 offset = box.Center - body.transform.position;
+            var start = new BossAttackBox(body.position + offset, box.HalfExtents, box.Rotation);
+            var end = new BossAttackBox(destination + offset, box.HalfExtents, box.Rotation);
+            CheckScreenOverlap(start, end);
+        }
 
-            if (count == sweepResults.Length)
-            {
-                RaycastHit[] allHits = Physics.BoxCastAll(center, box.HalfExtents, direction,
-                    box.Rotation, distance, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-                foreach (RaycastHit hit in allHits)
-                    TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+        private void CheckScreenOverlap(BossAttackBox start, BossAttackBox end)
+        {
+            if (activeDamage <= 0f || hitPlayers.Count > 0)
                 return;
-            }
 
-            for (int i = 0; i < count; i++)
+            Camera camera = Camera.main;
+            if (camera == null || !playerReference.TryGetPlayerColliders(playerColliders))
+                return;
+
+            // 片端がカメラのクリップ面外でも、画面内にある端の判定は残す。
+            if (!screenOverlap.SetSweptBox(camera, start, end) &&
+                !screenOverlap.SetBlade(camera, end.Center, end.HalfExtents, end.Rotation) &&
+                !screenOverlap.SetBlade(camera, start.Center, start.HalfExtents, start.Rotation))
+                return;
+
+            foreach (Collider target in playerColliders)
             {
-                RaycastHit hit = sweepResults[i];
-                TryHitPlayer(hit.collider, new BossAttackBox(center + direction * hit.distance, box.HalfExtents, box.Rotation));
+                if (target != null && !target.isTrigger && target.enabled && target.gameObject.activeInHierarchy &&
+                    screenOverlap.Overlaps(camera, target))
+                    TryHitPlayer(target, end);
             }
         }
 
@@ -272,7 +298,7 @@ namespace Project.InGame.Boss
             if (!isActiveAndEnabled || definition == null)
                 return;
 
-            OpenHitWindow(definition, damage);
+            OpenHitWindow(definition, damage, useScreenSpace: true);
 #if UNITY_EDITOR
             if (IsWindowOpen)
                 LastInstantCheckAt = LastOpenedAt;

@@ -61,25 +61,24 @@ namespace Project.InGame.Boss
             int damage = playerHit.DamageOverride ?? attackData.damage;
             if (damage <= 0) { return; }
 
-            if (motion != null && motion.IsThrown &&
-                TryCutThrownShield(playerHit.AttackVectorOverride ?? attackData.attackVector))
+            if (damage >= shield.CurrentHealth && motion != null && motion.IsThrown)
             {
-                // 盾破壊と同じ処理で攻撃判定、帰還、再生成を同期する。
-                shield.TakeDamage(shield.CurrentHealth);
-                return;
+                // 盾破壊で手元へ戻る前に、飛行中の位置と元の材質で破片を作る。
+                damageFlash?.Stop();
+                CutThrownShield(playerHit.AttackVectorOverride ?? attackData.attackVector);
             }
 
             // 本体とは独立した盾HPにダメージを与える。
-            if (shield.TakeDamage(damage))
+            if (shield.TakeDamage(damage) && shield.IsActive)
             {
                 damageFlash?.Play();
             }
         }
 
-        private bool TryCutThrownShield(Vector2 attackDirection)
+        private void CutThrownShield(Vector2 attackDirection)
         {
             if (shieldMesh == null || shieldRenderer == null)
-                return false;
+                return;
 
             Transform source = shieldMesh.transform;
             Mesh mesh = shieldMesh.sharedMesh;
@@ -92,12 +91,11 @@ namespace Project.InGame.Boss
                 ? Vector3.up : bounds.size.x >= bounds.size.z ? Vector3.right : Vector3.forward;
             if (!BossShieldMeshSplit.TrySplit(mesh, new Plane(normal, bounds.center), out Mesh first, out Mesh second) &&
                 !BossShieldMeshSplit.TrySplit(mesh, new Plane(majorAxis, bounds.center), out first, out second))
-                return false;
+                return;
 
             Vector3 center = source.TransformPoint(bounds.center);
             SpawnFragment(first, center, worldNormal);
             SpawnFragment(second, center, -worldNormal);
-            return true;
         }
 
         private void SpawnFragment(Mesh mesh, Vector3 cutCenter, Vector3 separation)

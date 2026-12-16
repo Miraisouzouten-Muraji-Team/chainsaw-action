@@ -24,7 +24,7 @@ namespace Project.InGame.Boss
             context.Boss.AttackVisuals.PlayThrustPreparation(
                 variant.PreparationTime);
 
-            await DelayAsync(variant.PreparationTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.Action, variant.PreparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
             context.Boss.AttackVisuals.AimThrustAt(
                 context.Boss.GetPlayerAimPosition());
@@ -37,7 +37,7 @@ namespace Project.InGame.Boss
             context.Boss.AttackVisuals.PlayThrust(
                 variant.ActiveTime, variant.AnimationSpeed);
 
-            await DelayAsync(variant.ActiveTime, cancellationToken);
+            await WaitForPhaseAsync(context, BossAnimationEventType.HitboxOff, variant.ActiveTime, cancellationToken);
             context.Boss.AttackHitboxes.CloseHitbox(Definition.Type);
             CloseAttackWindow(context);
 

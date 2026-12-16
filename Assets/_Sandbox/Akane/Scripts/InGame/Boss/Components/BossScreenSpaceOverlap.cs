@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Project.InGame.Boss
 {
     /// <summary>
-    /// 刃とプレイヤーの判定形状をゲームカメラへ投影して重なりを調べる。
+    /// 攻撃とプレイヤーの判定形状をゲームカメラへ投影して重なりを調べる。
     /// </summary>
     internal sealed class BossScreenSpaceOverlap
     {
@@ -22,13 +22,44 @@ namespace Project.InGame.Boss
             return ProjectBox(camera, center, halfExtents, rotation) && SetClippedOutline();
         }
 
-#if UNITY_EDITOR
+        internal bool SetSweptBox(Camera camera, BossAttackBox start, BossAttackBox end)
+        {
+            points.Clear();
+            // 始点と終点の箱を含む投影形状で移動区間を判定する。
+            return AppendBox(camera, start.Center, start.HalfExtents, start.Rotation) &&
+                AppendBox(camera, end.Center, end.HalfExtents, end.Rotation) && SetClippedOutline();
+        }
+
         internal bool SetSweepCapsule(Camera camera, Vector3 start, Vector3 end, float radius)
         {
             points.Clear();
             return ProjectCircle(camera, start, radius) && ProjectCircle(camera, end, radius) && SetClippedOutline();
         }
-#endif
+
+        internal bool SetPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 pose)
+        {
+            points.Clear();
+            return AppendPolygon(camera, vertices, pose) && SetClippedOutline();
+        }
+
+        internal bool SetSweptPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 start, Matrix4x4 end)
+        {
+            points.Clear();
+            return (AppendPolygon(camera, vertices, start) && AppendPolygon(camera, vertices, end) && SetClippedOutline()) ||
+                SetPolygon(camera, vertices, end) || SetPolygon(camera, vertices, start);
+        }
+
+        private bool AppendPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 pose)
+        {
+            for (int i = 0; i < vertices.Count; i++)
+            {
+                Vector3 point = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(vertices[i]));
+                if (!HasVisibleDepth(camera, point))
+                    return false;
+                points.Add(point);
+            }
+            return true;
+        }
 
         private bool SetClippedOutline()
         {
@@ -67,6 +98,11 @@ namespace Project.InGame.Boss
         private bool ProjectBox(Camera camera, Vector3 center, Vector3 halfExtents, Quaternion rotation)
         {
             points.Clear();
+            return AppendBox(camera, center, halfExtents, rotation);
+        }
+
+        private bool AppendBox(Camera camera, Vector3 center, Vector3 halfExtents, Quaternion rotation)
+        {
             for (int i = 0; i < 8; i++)
             {
                 var offset = new Vector3(

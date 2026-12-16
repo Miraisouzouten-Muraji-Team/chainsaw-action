@@ -231,6 +231,7 @@ namespace Project.InGame.Boss
     {
         [Header("共通")]
         [SerializeField, Min(0f)] private float shotInterval = 0.5f;
+        [SerializeField] private BossAttackEffect impactEffect = new();
 
         [Header("盾あり")]
         [SerializeField]
@@ -244,6 +245,7 @@ namespace Project.InGame.Boss
 
         public override BossAttackType Type => BossAttackType.Laser;
         public float ShotInterval => shotInterval;
+        public BossAttackEffect ImpactEffect => impactEffect;
 
         public BossLaserVariant GetVariant(bool hasShield) =>
             hasShield ? shielded : unshielded;

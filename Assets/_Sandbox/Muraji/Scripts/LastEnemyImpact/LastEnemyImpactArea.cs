@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
+using Project.InGame.Boss;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 // エリアに登録された敵の致死打を検知し、命中フレームの描画を依頼する。
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(31000)]
 public sealed class LastEnemyImpactArea : MonoBehaviour
 {
+    private const string BOSS_STAGE_SCENE = "BossStage";
+
     [Tooltip("この戦闘で使う3DのエリアColliderです。未指定なら同じオブジェクトから取得します。")]
     [SerializeField] private Collider area;
     [Tooltip("インパクトの表示順と長さを設定したシーン内の表示担当です。")]
@@ -17,7 +21,9 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
     private static event Action<EnemyHealth> LethalHit;
     private static event Action<GameObject> EffectSpawned;
     private readonly Dictionary<EnemyHealth, Action<int, int>> handlers = new();
-    private readonly HashSet<EnemyHealth> defeated = new();
+    private readonly Dictionary<BossHealth, Action<float, float>> bossHandlers = new();
+    private readonly HashSet<Component> defeated = new();
+    private bool bossStageOnly;
     private bool pending;
     private bool completed;
 
@@ -35,9 +41,28 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
     // 生成された命中・撃破エフェクトを、撮影待ちのエリアへ通知する。
     public static void NotifyEffect(GameObject effect) => EffectSpawned?.Invoke(effect);
 
+    // BossStageで既存の表示担当を使い、ボス撃破を監視するエリアをシーン内に一つ用意する。
+    internal static void EnsureBossStageTracker(LastEnemyImpactDisplay target)
+    {
+        var scene = target.gameObject.scene;
+        if (scene.name != BOSS_STAGE_SCENE) return;
+        foreach (LastEnemyImpactArea tracker in FindObjectsByType<LastEnemyImpactArea>(FindObjectsSortMode.None))
+            if (tracker.bossStageOnly && tracker.gameObject.scene == scene) return;
+
+        var root = new GameObject("Boss Impact Tracker");
+        root.SetActive(false);
+        if (root.scene != scene) SceneManager.MoveGameObjectToScene(root, scene);
+        root.transform.SetParent(target.transform, false);
+        var trackerForStage = root.AddComponent<LastEnemyImpactArea>();
+        trackerForStage.bossStageOnly = true;
+        trackerForStage.display = target;
+        root.SetActive(true);
+    }
+
     // エリアと表示担当の設定を確認する。
     private void Awake()
     {
+        if (bossStageOnly && display != null) return;
         if (area == null) area = GetComponent<Collider>();
         if (area != null && display != null &&
             (area is BoxCollider || area is SphereCollider || area is CapsuleCollider ||
@@ -56,19 +81,36 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
     }
 
     // エリアに入った敵を同一個体につき一度登録する。
-    private void OnTriggerEnter(Collider other) => Track(other.GetComponentInParent<EnemyHealth>());
+    private void OnTriggerEnter(Collider other)
+    {
+        if (!bossStageOnly) Track(ResolveHealth(other));
+    }
+
+    // ボスの子にシールド表示用のEnemyHealthがあっても、本体のHPを選ぶ。
+    private static Component ResolveHealth(Collider other)
+    {
+        BossHealth boss = other.GetComponentInParent<BossHealth>();
+        if (boss != null) return boss;
+        return other.GetComponentInParent<EnemyHealth>();
+    }
 
     // トリガーの通知がまだ届いていない配置も検索する。通常フレームでは実行しない。
     private void Scan()
     {
+        if (bossStageOnly)
+        {
+            foreach (BossHealth boss in FindObjectsByType<BossHealth>(FindObjectsSortMode.None))
+                Track(boss);
+            return;
+        }
         if (area == null || !area.enabled || !area.gameObject.activeInHierarchy) return;
         Bounds bounds = area.bounds;
         foreach (Collider other in Physics.OverlapBox(bounds.center, bounds.extents, Quaternion.identity,
                      ~0, QueryTriggerInteraction.Collide))
         {
             if (other == area || other.gameObject.scene != gameObject.scene) continue;
-            EnemyHealth enemy = other.GetComponentInParent<EnemyHealth>();
-            if (enemy == null || handlers.ContainsKey(enemy)) continue;
+            Component enemy = ResolveHealth(other);
+            if (enemy == null || IsTracked(enemy)) continue;
             if (Contains(enemy.transform.position) || Physics.ComputePenetration(area, area.transform.position,
                     area.transform.rotation, other, other.transform.position, other.transform.rotation, out _, out _))
                 Track(enemy);
@@ -80,9 +122,23 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
         area.bounds.Contains(position) && (area.ClosestPoint(position) - position).sqrMagnitude <= 0.000001f;
 
     // HP変更を死亡演出より前に受け取り、エリア外へ動いた登録敵も追跡する。
-    private void Track(EnemyHealth enemy)
+    private void Track(Component target)
     {
-        if (completed || enemy == null || enemy.gameObject.scene != gameObject.scene || handlers.ContainsKey(enemy)) return;
+        if (completed || target == null || target.gameObject.scene != gameObject.scene || IsTracked(target)) return;
+        if (target is BossHealth boss)
+        {
+            // BossHealthは変更後のHPと最大HPを渡す。死亡処理の前に現在HPを受け取る。
+            void OnBossHealthChanged(float current, float _)
+            {
+                if (current <= 0f && (!bossStageOnly || !HasConfiguredBossArea(boss)))
+                    ConfirmDefeat(boss);
+            }
+            bossHandlers.Add(boss, OnBossHealthChanged);
+            boss.HealthChanged += OnBossHealthChanged;
+            return;
+        }
+
+        if (target is not EnemyHealth enemy || bossStageOnly || enemy.GetComponentInParent<BossHealth>() != null) return;
         void OnHealthChanged(int before, int after)
         {
             if (before > 0 && after == 0) OnLethalHit(enemy);
@@ -91,17 +147,39 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
         enemy.HealthChanged += OnHealthChanged;
     }
 
-    // 残りの敵がいなければ、敵モデルが消える前に致死打の姿勢を保存する。
+    // 監視を開始したHPコンポーネントを一度だけ登録する。
+    private bool IsTracked(Component target) => target is BossHealth boss
+        ? bossHandlers.ContainsKey(boss)
+        : target is EnemyHealth enemy && handlers.ContainsKey(enemy);
+
+    // ボスがエリアに登録済みなら、そのエリアのクリア条件と演出設定を優先する。
+    private static bool HasConfiguredBossArea(BossHealth boss)
+    {
+        foreach (LastEnemyImpactArea tracker in FindObjectsByType<LastEnemyImpactArea>(FindObjectsSortMode.None))
+            if (!tracker.bossStageOnly && !tracker.completed && tracker.isActiveAndEnabled &&
+                tracker.display != null && tracker.display.isActiveAndEnabled && tracker.bossHandlers.ContainsKey(boss))
+                return true;
+        return false;
+    }
+
+    // 通常敵の致死打を受け取り、接触通知より先に倒れた場合も同じエリアの敵として扱う。
     private void OnLethalHit(EnemyHealth enemy)
     {
-        if (completed || enemy == null || enemy.gameObject.scene != gameObject.scene || defeated.Contains(enemy)) return;
+        if (bossStageOnly || completed || enemy == null || enemy.gameObject.scene != gameObject.scene ||
+            defeated.Contains(enemy) || enemy.GetComponentInParent<BossHealth>() != null) return;
         if (!handlers.ContainsKey(enemy))
         {
             Scan();
             if (!handlers.ContainsKey(enemy) && !Contains(enemy.transform.position)) return;
             Track(enemy);
         }
-        defeated.Add(enemy);
+        ConfirmDefeat(enemy);
+    }
+
+    // どちらのHPでも撃破は一体につき一度。全滅を確認して姿勢を撮影する。
+    private void ConfirmDefeat(Component enemy)
+    {
+        if (completed || enemy == null || !defeated.Add(enemy)) return;
         if (defeated.Count < requiredKills) return;
         Scan();
         if (HasLivingEnemy()) return;
@@ -113,6 +191,8 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
     {
         foreach (EnemyHealth enemy in handlers.Keys)
             if (enemy != null && enemy.gameObject.activeInHierarchy && !enemy.IsDead) return true;
+        foreach (BossHealth boss in bossHandlers.Keys)
+            if (boss != null && boss.gameObject.activeInHierarchy && !boss.IsDead) return true;
         return false;
     }
 
@@ -154,7 +234,10 @@ public sealed class LastEnemyImpactArea : MonoBehaviour
     {
         foreach (var pair in handlers)
             if (pair.Key != null) pair.Key.HealthChanged -= pair.Value;
+        foreach (var pair in bossHandlers)
+            if (pair.Key != null) pair.Key.HealthChanged -= pair.Value;
         handlers.Clear();
+        bossHandlers.Clear();
         defeated.Clear();
         if (display != null) display.Cancel(this);
         pending = false;

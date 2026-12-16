@@ -2601,6 +2601,10 @@ PrefabInstance:
       propertyPath: 'cameraAreas.Array.data[2]'
       value: 
       objectReference: {fileID: 0}
+    - target: {fileID: 2889946646960213007, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: resetLayers.m_Bits
+      value: 65600
+      objectReference: {fileID: 0}
     - target: {fileID: 4690333954340274239, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Size.y
       value: 0.011136489

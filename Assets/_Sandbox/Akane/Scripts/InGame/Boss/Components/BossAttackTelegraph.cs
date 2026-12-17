@@ -14,31 +14,73 @@ namespace Project.InGame.Boss
         private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly HashSet<BossAttackTelegraph> CoreWarnings = new();
 
+        internal struct CoreRegion
+        {
+            public Renderer Renderer;
+            public int SubMeshCount;
+            public Vector3 Center;
+            public float Strength;
+            public float Progress;
+        }
+
+        private struct Core
+        {
+            public Renderer Renderer;
+            public int SubMeshCount;
+            public Color Tint;
+            public Color Emission;
+        }
+
         [Header("予告表示")]
         [SerializeField] private Transform indicator;
-        [SerializeField, Range(0.1f, 1f)]
-        private float startScaleRatio = 0.5f;
+        [SerializeField, Range(0.1f, 1f)] private float startScaleRatio = 0.5f;
 
-        [Header("コアの攻撃予告")]
+        [Header("Core")]
         [SerializeField] private Renderer[] coreRenderers;
         [SerializeField] private Color shieldedCoreColor = new(1f, 0.43f, 0.025f);
         [SerializeField, ColorUsage(false, true)] private Color shieldedCoreEmission = new(2.67f, 1.15f, 0.04f);
-        [SerializeField, Min(0f)] private float coreWarningLeadTime = 0.2f;
+
+        [Header("Attack Warning")]
+        [SerializeField] private bool enableWarning = true;
+        [SerializeField, Min(0f), InspectorName("Warning Lead Time")]
+        [Tooltip("攻撃モーションまでの待機時間。予告を無効にしても適用します。")]
+        private float coreWarningLeadTime = 0.2f;
+        [SerializeField, Min(0f)] private float riseDuration = 0.04f;
+        [SerializeField, Min(0f)] private float holdDuration = 0.04f;
+        [SerializeField, Min(0f)] private float fadeDuration = 0.16f;
+        [SerializeField, ColorUsage(false, true)] private Color coreWarningColor = new(1f, 0.88f, 0.72f);
         [SerializeField, Min(1f)] private float coreWarningIntensity = 4.8f;
-        [SerializeField, Min(0.01f)] private float coreWarningFlashDuration = 0.24f;
+        [SerializeField, Tooltip("上昇・減衰の進み具合を最終的な予告の強さに変換します。")]
+        private AnimationCurve warningAnimationCurve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
 
         private Vector3 initialScale;
         private Tween currentTween;
+        private BossController boss;
+        private BossHealth health;
         private BossShieldController shield;
+        private BossDamageFlash[] damageFlashes;
+        private readonly List<Core> cores = new();
         private MaterialPropertyBlock coreProperties;
-        private Color unshieldedCoreColor;
-        private Color unshieldedCoreEmission;
+        private bool? appliedShield;
         private bool coreWarning;
         private float coreWarningStarted;
+        private float warningStrength;
+        private float warningProgress;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private bool previewing;
+        private bool? previewShield;
+        private BossStateType? previewState;
+#endif
+
+        private float WarningDuration => riseDuration + holdDuration + fadeDuration;
 
         private void Awake()
         {
+            boss = GetComponent<BossController>();
+            health = GetComponent<BossHealth>();
             shield = GetComponent<BossShieldController>();
+            damageFlashes = GetComponentsInChildren<BossDamageFlash>(true);
+            coreProperties = new MaterialPropertyBlock();
             if (coreRenderers != null)
             {
                 foreach (Renderer core in coreRenderers)
@@ -47,107 +89,178 @@ namespace Project.InGame.Boss
                     if (material == null || !material.HasProperty(EmissionColor) || !material.HasProperty(BaseColor))
                         continue;
 
-                    // 盾なしの色は、Prefabに設定されているコア素材から引き継ぐ。
-                    unshieldedCoreColor = material.GetColor(BaseColor);
-                    unshieldedCoreEmission = material.GetColor(EmissionColor);
-                    coreProperties = new MaterialPropertyBlock();
-                    break;
+                    Mesh mesh = core is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                        : core.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
+                    cores.Add(new Core
+                    {
+                        Renderer = core,
+                        SubMeshCount = mesh != null ? mesh.subMeshCount : 1,
+                        Tint = material.GetColor(BaseColor),
+                        Emission = material.GetColor(EmissionColor)
+                    });
                 }
             }
 
             if (indicator == null) { return; }
-
             initialScale = indicator.localScale;
             indicator.gameObject.SetActive(false);
         }
 
         internal float BeginCoreWarning()
         {
-            if (!isActiveAndEnabled || coreProperties == null)
-                return 0f;
+            if (CanStartWarning())
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (previewing)
+                    EndCoreWarning();
+#endif
+                if (!coreWarning)
+                    StartCoreWarning();
+            }
 
+            return coreWarningLeadTime;
+        }
+
+        private bool CanStartWarning() => isActiveAndEnabled && enableWarning && cores.Count > 0 &&
+            WarningDuration > 0f && (boss == null || boss.isActiveAndEnabled) && (health == null || !health.IsDead);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal void PreviewCoreWarning(bool? hasShield)
+        {
+            BossStateType? state = boss?.StateMachine?.CurrentType;
+            if (!Application.isPlaying || coreWarning || !CanStartWarning() || state == BossStateType.Attack)
+                return;
+
+            previewing = true;
+            previewShield = hasShield;
+            previewState = state;
+            StartCoreWarning();
+        }
+
+        private bool PreviewStateChanged() => previewing && previewState != boss?.StateMachine?.CurrentType;
+#endif
+
+        private void StartCoreWarning()
+        {
             coreWarning = true;
             coreWarningStarted = Time.time;
             CoreWarnings.Add(this);
-            ApplyCoreColors();
-            return coreWarningLeadTime;
+            UpdateCoreWarning(0f);
         }
 
         private void LateUpdate()
         {
-            if (coreWarning && Time.time - coreWarningStarted >= coreWarningFlashDuration)
-                EndCoreWarning();
+            if (coreWarning)
+            {
+                float elapsed = Time.time - coreWarningStarted;
+                bool finished = elapsed >= WarningDuration || !CanStartWarning();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                finished |= PreviewStateChanged();
+#endif
+                if (finished)
+                    EndCoreWarning();
+                else
+                    UpdateCoreWarning(elapsed);
+                return;
+            }
 
+            bool hasShield = shield != null && shield.IsActive;
+            if (appliedShield != hasShield)
+                ApplyCoreColors();
+        }
+
+        private void UpdateCoreWarning(float elapsed)
+        {
+            warningProgress = Mathf.Clamp01(elapsed / WarningDuration);
+            float fadeStart = riseDuration + holdDuration;
+            float envelope = 1f;
+            if (elapsed < riseDuration)
+                envelope = elapsed / riseDuration;
+            else if (elapsed >= fadeStart && fadeDuration > 0f)
+                envelope = 1f - (elapsed - fadeStart) / fadeDuration;
+
+            warningStrength = warningAnimationCurve == null || warningAnimationCurve.length == 0
+                ? Mathf.Clamp01(envelope)
+                : Mathf.Clamp01(warningAnimationCurve.Evaluate(envelope));
             ApplyCoreColors();
         }
 
-        private float WarningStrength()
+        internal static void CollectWarningCoreRegions(Camera camera, List<CoreRegion> regions)
         {
-            if (!coreWarning)
-                return 0f;
-
-            float time = Time.time - coreWarningStarted;
-            float duration = Mathf.Max(0.01f, coreWarningFlashDuration);
-            float rise = duration * 0.22f;
-            return time < rise ? Mathf.SmoothStep(0.45f, 1f, time / rise)
-                : Mathf.SmoothStep(1f, 0f, (time - rise) / (duration - rise));
-        }
-
-        internal static int CollectWarningCoreRegions(Camera camera, Vector4[] regions)
-        {
-            int count = 0;
+            regions.Clear();
             foreach (BossAttackTelegraph warning in CoreWarnings)
             {
-                if (warning == null || warning.WarningStrength() <= 0f)
+                if (warning == null || warning.warningStrength <= 0f)
                     continue;
 
-                foreach (Renderer core in warning.coreRenderers)
+                foreach (Core part in warning.cores)
                 {
-                    if (count == regions.Length)
-                        return count;
-
+                    Renderer core = part.Renderer;
                     if (core == null || !core.enabled || !core.gameObject.activeInHierarchy || core.forceRenderingOff ||
                         (camera.cullingMask & (1 << core.gameObject.layer)) == 0)
                         continue;
 
-                    Bounds bounds = core.bounds;
-                    Vector3 center = camera.WorldToViewportPoint(bounds.center);
-                    if (center.z <= camera.nearClipPlane || center.z >= camera.farClipPlane)
+                    Vector3 center = core.bounds.center;
+                    Vector3 viewport = camera.WorldToViewportPoint(center);
+                    if (viewport.z <= camera.nearClipPlane || viewport.z >= camera.farClipPlane ||
+                        viewport.x < 0f || viewport.x >= 1f || viewport.y < 0f || viewport.y >= 1f)
                         continue;
 
-                    float radius = Mathf.Max(bounds.extents.x, bounds.extents.y, bounds.extents.z);
-                    Vector3 horizontal = camera.WorldToViewportPoint(bounds.center + camera.transform.right * radius);
-                    Vector3 vertical = camera.WorldToViewportPoint(bounds.center + camera.transform.up * radius);
-                    regions[count++] = new Vector4(center.x, center.y, horizontal.x - center.x, vertical.y - center.y);
+                    regions.Add(new CoreRegion
+                    {
+                        Renderer = core,
+                        SubMeshCount = part.SubMeshCount,
+                        Center = center,
+                        Strength = warning.warningStrength,
+                        Progress = warning.warningProgress
+                    });
                 }
             }
-            return count;
         }
 
         private void ApplyCoreColors()
         {
-            if (coreProperties == null)
-                return;
-
             bool hasShield = shield != null && shield.IsActive;
-            Color tint = hasShield ? shieldedCoreColor : unshieldedCoreColor;
-            Color emission = hasShield ? shieldedCoreEmission : unshieldedCoreEmission;
-            float warning = WarningStrength();
-            emission *= Mathf.Lerp(1f, coreWarningIntensity, warning);
-            emission += new Color(0.85f, 0.78f, 0.65f, 0f) * warning;
-
-            foreach (Renderer core in coreRenderers)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            hasShield = previewShield ?? hasShield;
+#endif
+            appliedShield = hasShield;
+            foreach (Core part in cores)
             {
-                Material material = core != null ? core.sharedMaterial : null;
-                // 被弾中は白フラッシュ素材に着色しない。
-                if (material == null || !material.HasProperty(EmissionColor))
+                Renderer core = part.Renderer;
+                if (core == null)
                     continue;
 
-                core.GetPropertyBlock(coreProperties);
-                coreProperties.SetColor(BaseColor, tint);
-                coreProperties.SetColor(EmissionColor, emission);
-                core.SetPropertyBlock(coreProperties);
+                Color tint = hasShield ? shieldedCoreColor : part.Tint;
+                Color normalEmission = hasShield ? shieldedCoreEmission : part.Emission;
+                Color peak = coreWarningColor * (Mathf.Max(1f, normalEmission.maxColorComponent) * coreWarningIntensity);
+                WriteCoreProperties(core, tint, Color.Lerp(normalEmission, peak, warningStrength));
             }
+        }
+
+        private void WriteCoreProperties(Renderer core, Color tint, Color emission)
+        {
+            foreach (BossDamageFlash flash in damageFlashes)
+            {
+                if (flash == null || !flash.TryGetStoredRendererBlock(core, out var stored, out bool white))
+                    continue;
+
+                // 白素材に付け替え中も、復元用のブロックには最新の発光を保持する。
+                SetCoreColors(stored, tint, emission);
+                if (white)
+                    return;
+                break;
+            }
+
+            core.GetPropertyBlock(coreProperties);
+            SetCoreColors(coreProperties, tint, emission);
+            core.SetPropertyBlock(coreProperties);
+        }
+
+        private static void SetCoreColors(MaterialPropertyBlock block, Color tint, Color emission)
+        {
+            block.SetColor(BaseColor, tint);
+            block.SetColor(EmissionColor, emission);
         }
 
         /// <summary>
@@ -162,7 +275,6 @@ namespace Project.InGame.Boss
 
             indicator.gameObject.SetActive(true);
             indicator.localScale = initialScale * startScaleRatio;
-
             if (preparationTime <= 0f)
             {
                 indicator.localScale = initialScale;
@@ -178,22 +290,30 @@ namespace Project.InGame.Boss
         public void Hide()
         {
             EndCoreWarning();
-            ApplyCoreColors();
             currentTween?.Kill();
             currentTween = null;
 
             if (indicator == null) { return; }
-
             indicator.localScale = initialScale;
             indicator.gameObject.SetActive(false);
         }
 
         private void EndCoreWarning()
         {
+            if (!coreWarning)
+                return;
+
             coreWarning = false;
+            warningStrength = 0f;
             CoreWarnings.Remove(this);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            previewing = false;
+            previewShield = null;
+#endif
+            ApplyCoreColors();
         }
 
         private void OnDisable() => Hide();
+        private void OnDestroy() => CoreWarnings.Remove(this);
     }
 }

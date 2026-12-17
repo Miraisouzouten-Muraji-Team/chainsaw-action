@@ -150,6 +150,23 @@ namespace Project.InGame.Boss
             elapsed = 0f;
         }
 
+        internal bool TryGetStoredRendererBlock(Renderer target, out MaterialPropertyBlock block, out bool white)
+        {
+            foreach (FlashPart part in activeParts)
+            {
+                if (part.Renderer != target)
+                    continue;
+
+                block = part.RendererBlock;
+                white = showingWhite;
+                return true;
+            }
+
+            block = null;
+            white = false;
+            return false;
+        }
+
         private void OnDisable() => Stop();
     }
 }

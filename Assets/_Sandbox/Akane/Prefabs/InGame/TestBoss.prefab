@@ -2006,9 +2006,13 @@ MonoBehaviour:
   - {fileID: 6866010177069819455}
   shieldedCoreColor: {r: 1, g: 0.43, b: 0.025, a: 1}
   shieldedCoreEmission: {r: 2.67, g: 1.15, b: 0.04, a: 1}
+  enableWarning: 1
   coreWarningLeadTime: 0.2
+  riseDuration: 0.04
+  holdDuration: 0.04
+  fadeDuration: 0.16
+  coreWarningColor: {r: 1, g: 0.88, b: 0.72, a: 1}
   coreWarningIntensity: 2.5
-  coreWarningFlashDuration: 0.24
 --- !u!114 &6196545318531722976
 MonoBehaviour:
   m_ObjectHideFlags: 0

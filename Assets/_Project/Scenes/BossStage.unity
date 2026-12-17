@@ -64454,10 +64454,6 @@ PrefabInstance:
       propertyPath: shieldedCoreColor.g
       value: 0.35931432
       objectReference: {fileID: 0}
-    - target: {fileID: 8663925041302661109, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
-      propertyPath: coreWarningFlashDuration
-      value: 1
-      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

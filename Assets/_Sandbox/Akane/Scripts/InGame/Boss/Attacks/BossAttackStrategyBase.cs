@@ -81,9 +81,11 @@ namespace Project.InGame.Boss
 
             try
             {
+                token.ThrowIfCancellationRequested();
                 float warningLeadTime = context.Boss.Telegraph?.BeginCoreWarning() ?? 0f;
                 if (warningLeadTime > 0f)
                     await DelayAsync(warningLeadTime, token);
+                token.ThrowIfCancellationRequested();
 
                 // 攻撃ごとに使用するモーション方式を確定する。
                 HasAttackAnimation =

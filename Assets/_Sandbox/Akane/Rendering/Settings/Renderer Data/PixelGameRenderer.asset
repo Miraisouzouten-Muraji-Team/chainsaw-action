@@ -188,8 +188,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.BossCoreStreakRendererFeature
   m_Active: 1
   streakShader: {fileID: 4800000, guid: 0e6c97bf6a674a2bbf594c9ecdf64be5, type: 3}
+  streakColor: {r: 1, g: 0.27, b: 0.045, a: 1}
   streakLength: 0.085
+  streakWidth: 0.0022
   streakIntensity: 2.2
+  glowWidth: 0.009
+  glowIntensity: 0.9
 --- !u!114 &2741325399967955328
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -108,6 +108,7 @@ public sealed class ChargeEnemyAttackStrategy :
     private ChargeEnemyData enemyData;
 
     private GameObject enemyObject;
+    private EnemySound enemySound;
     private Transform visualRoot;
     private Rigidbody enemyRigidbody;
     private Collider enemyCollider;
@@ -132,6 +133,7 @@ public sealed class ChargeEnemyAttackStrategy :
     private bool isPreparationActive;
     private bool isAttackActive;
     private bool isAttackComplete;
+    private bool hasStartedChargeMovement;
     private bool hasDamagedPlayerThisAttack;
     private bool hasWarnedMissingPlayerReceiver;
 
@@ -156,6 +158,8 @@ public sealed class ChargeEnemyAttackStrategy :
         this.enemyObject = enemyObject
             ? enemyObject
             : throw new ArgumentNullException(nameof(enemyObject));
+
+        enemySound = enemyObject.GetComponent<EnemySound>();
 
         this.visualRoot = visualRoot
             ? visualRoot
@@ -231,6 +235,7 @@ public sealed class ChargeEnemyAttackStrategy :
                 initialAttackDirectionSign);
 
         isPreparationActive = true;
+        enemySound?.PlayChargeWindup();
         if (shieldClearanceAdjuster != null)
         {
             shieldClearanceAdjuster.SetAdjustmentActive(true);
@@ -350,6 +355,7 @@ public sealed class ChargeEnemyAttackStrategy :
 
         isAttackActive = true;
         isAttackComplete = false;
+        hasStartedChargeMovement = false;
         hasDamagedPlayerThisAttack = false;
         hasWarnedMissingPlayerReceiver = false;
 
@@ -556,6 +562,7 @@ public sealed class ChargeEnemyAttackStrategy :
             }
 
             SetHorizontalVelocity(attackDirectionSign * horizontalSpeed);
+            PlayChargeMovementStart();
             return;
         }
 
@@ -594,6 +601,18 @@ public sealed class ChargeEnemyAttackStrategy :
 
         // 法線切替時、旧水平速度を新しい斜面への食い込み速度として保持しない。
         SetChargeVelocity(movementDirection, supportNormal, targetSpeed);
+        PlayChargeMovementStart();
+    }
+
+    private void PlayChargeMovementStart()
+    {
+        if (hasStartedChargeMovement)
+        {
+            return;
+        }
+
+        hasStartedChargeMovement = true;
+        enemySound?.PlayCharge();
     }
 
     /// <summary>
@@ -625,6 +644,7 @@ public sealed class ChargeEnemyAttackStrategy :
         }
 
         hasDamagedPlayerThisAttack = true;
+        enemySound?.PlayCrash();
         // HP変更通知でPlayerが移動・無効化される前に、命中時点の表面座標を確定する。
         Vector3 impactPoint = default;
         bool hasImpactPoint = playerCollisionEffectPrefab != null &&
@@ -690,6 +710,11 @@ public sealed class ChargeEnemyAttackStrategy :
         isAttackActive = false;
         isAttackComplete = true;
         StopChargeEffect();
+
+        if (blockingWall.IsValid)
+        {
+            enemySound?.PlayCrash();
+        }
 
         if (wallCollisionEffectPrefab != null && blockingWall.IsValid &&
             groundChecker.TryGetImpactPoint(blockingWall, attackDirectionSign, out Vector3 impactPoint))

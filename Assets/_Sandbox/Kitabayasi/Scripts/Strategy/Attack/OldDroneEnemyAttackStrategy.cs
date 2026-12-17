@@ -71,6 +71,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
     private OldDroneEnemyData enemyData;
     private GameObject enemyObject;
+    private EnemySound enemySound;
     private Transform visualRoot;
     private Rigidbody enemyRigidbody;
     private BoxCollider enemyBoxCollider;
@@ -136,6 +137,8 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
         this.enemyObject = enemyObject
             ? enemyObject
             : throw new ArgumentNullException(nameof(enemyObject));
+
+        enemySound = enemyObject.GetComponent<EnemySound>();
 
         this.visualRoot = visualRoot
             ? visualRoot
@@ -431,6 +434,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
 
         preparationElapsedTime = 0f;
         SetPhase(UpdateAttackPreparationDelay);
+        enemySound?.PlayDiveWindup();
 
         if (enemyData.AttackPreparationDuration <=
             DIRECTION_EPSILON)
@@ -542,6 +546,7 @@ public sealed class OldDroneEnemyAttackStrategy : IEnemyAttackStrategy
             return;
         }
 
+        enemySound?.PlayDive();
         PlayChargeEffect();
         UpdateHoming();
     }

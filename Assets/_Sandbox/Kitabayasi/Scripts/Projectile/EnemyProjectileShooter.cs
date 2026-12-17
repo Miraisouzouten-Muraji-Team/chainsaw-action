@@ -87,6 +87,7 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     private Collider[] ownerColliders;
     private Collider[] projectilePrefabColliders;
     private EnemyPlayerReference playerReference;
+    private EnemySound enemySound;
 
     private ScriptableObject currentAttackData;
     private Vector3 lockedBaseDirection;
@@ -241,6 +242,8 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
             ?? throw new ArgumentNullException(
                 nameof(playerReference));
 
+        enemySound = ownerObject.GetComponent<EnemySound>();
+
         if (projectilePrefab == null)
         {
             throw new InvalidOperationException(
@@ -272,6 +275,11 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     public void ShowAim(Vector3 targetWorldPosition)
     {
         EnsureInitialized();
+        if (!hasRuntimeAimTarget)
+        {
+            enemySound?.PlayAimWindup();
+        }
+
         runtimeAimTargetPosition = targetWorldPosition;
         hasRuntimeAimTarget = true;
         DisableLegacyAimLines();
@@ -318,6 +326,7 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         {
             isAttackWarningActive = true;
             attackWarningStartTime = Time.time;
+            enemySound?.PlayShotWindup();
         }
 
         attackWarningTarget = target;
@@ -488,6 +497,7 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
             ownerColliders);
 
         firedShotCount++;
+        enemySound?.PlayShot();
 
         if (firedShotCount <
             Mathf.Max(

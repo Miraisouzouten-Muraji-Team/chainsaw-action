@@ -12,6 +12,8 @@ public sealed class EnemyActivityGate : MonoBehaviour
     private const float MINIMUM_HYSTERESIS = 0.1f;
     private const float MINIMUM_CHECK_INTERVAL = 0.05f;
 
+    private enum ModelVisibility { Unknown, Outside, Inside }
+
     [SerializeField, Min(0f)] private float activationDistance = 20f;
     [SerializeField, Min(0f)] private float deactivationDistance = 25f;
     [SerializeField, Min(MINIMUM_CHECK_INTERVAL)] private float distanceCheckInterval = 0.2f;
@@ -76,8 +78,7 @@ public sealed class EnemyActivityGate : MonoBehaviour
             return;
         }
 
-        Camera mainCamera = Camera.main;
-        bool isOutside = mainCamera != null && mainCamera.isActiveAndEnabled && IsOutsideCamera(mainCamera);
+        bool isOutside = GetModelVisibility(visibilityPadding) == ModelVisibility.Outside;
         if (isSuspended && !isOutside)
         {
             stateMachine.ResumeActivity();
@@ -97,8 +98,16 @@ public sealed class EnemyActivityGate : MonoBehaviour
         return dx * dx + dy * dy;
     }
 
-    private bool IsOutsideCamera(Camera camera)
+    internal bool IsInGameView() => GetModelVisibility(0f) == ModelVisibility.Inside;
+
+    private ModelVisibility GetModelVisibility(float padding)
     {
+        Camera camera = Camera.main;
+        if (camera == null || !camera.isActiveAndEnabled || renderers == null)
+        {
+            return ModelVisibility.Unknown;
+        }
+
         GeometryUtility.CalculateFrustumPlanes(camera, frustumPlanes);
         bool hasModelBounds = false;
         foreach (Renderer renderer in renderers)
@@ -112,14 +121,14 @@ public sealed class EnemyActivityGate : MonoBehaviour
 
             hasModelBounds = true;
             Bounds bounds = renderer.bounds;
-            bounds.Expand(2f * visibilityPadding);
+            bounds.Expand(2f * padding);
             if (GeometryUtility.TestPlanesAABB(frustumPlanes, bounds))
             {
-                return false;
+                return ModelVisibility.Inside;
             }
         }
 
-        return hasModelBounds;
+        return hasModelBounds ? ModelVisibility.Outside : ModelVisibility.Unknown;
     }
 
     private void OnDisable()

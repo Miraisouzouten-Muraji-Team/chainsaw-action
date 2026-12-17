@@ -178,6 +178,10 @@ public sealed class ChargeEnemySearchStrategy :
     /// <summary>Play中に採用している巡回区間の符号付きX距離。</summary>
     public float ActivePatrolOffset => activePatrolOffset;
 
+    internal bool IsPatrolling => isSearchActive && !isReturningToPatrolStart &&
+        !isAwaitingGroundForPatrol && !isTurning &&
+        Mathf.Abs(enemyRigidbody.linearVelocity.x) > DIRECTION_EPSILON;
+
     /// <summary>Play中に使用している巡回基準位置。</summary>
     public Vector3 PatrolStartPosition => patrolStartPosition;
 

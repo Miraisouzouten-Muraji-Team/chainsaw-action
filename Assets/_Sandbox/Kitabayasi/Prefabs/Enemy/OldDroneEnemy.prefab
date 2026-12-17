@@ -118,6 +118,7 @@ GameObject:
   - component: {fileID: 7012175472877919712}
   - component: {fileID: 7995974081439090800}
   - component: {fileID: 53333832917618609}
+  - component: {fileID: 5327226391023418831}
   m_Layer: 6
   m_Name: OldDroneEnemy
   m_TagString: Enemy
@@ -698,3 +699,28 @@ MeshRenderer:
   m_CorrespondingSourceObject: {fileID: -7511558181221131132, guid: 609deb615444a5e4484fd770e74e00e5, type: 3}
   m_PrefabInstance: {fileID: 7372966268518472555}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4656271209163700965}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  droneTurn:
+    clip: {fileID: 8300000, guid: 2ef05be47dcd4554b9b260a599a42211, type: 3}
+    volume: 0.65
+  diveWindup:
+    clip: {fileID: 8300000, guid: 08143f7aa813a154db47fb970479d927, type: 3}
+    volume: 1
+  dive:
+    clip: {fileID: 8300000, guid: 2adec6eaba58ec44abef01638771a3f5, type: 3}
+    volume: 1

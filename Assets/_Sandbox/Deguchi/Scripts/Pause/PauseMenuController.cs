@@ -2,6 +2,7 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -18,6 +19,8 @@ public class PauseMenuController : MonoBehaviour
     [Header("Pause UI")]
     [SerializeField]
     private GameObject pauseVisualRoot;
+
+    [SerializeField] private GameObject gameServicesPrefab;
 
     [SerializeField]
     private GameObject commandPanel;
@@ -91,6 +94,10 @@ public class PauseMenuController : MonoBehaviour
     {
         pauseVisualRoot.SetActive(false);
         confirmPanel.SetActive(false);
+
+        // ステージを直接開始した場合は、タイトルと同じサービスを起動する。
+        if (PauseManager.Instance == null && gameServicesPrefab != null)
+            Instantiate(gameServicesPrefab);
     }
 
     // -------------------------
@@ -123,6 +130,14 @@ public class PauseMenuController : MonoBehaviour
         previousCursorVisible = Cursor.visible;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+
+        if (EventSystem.current == null)
+        {
+            var eventSystem = new GameObject("Pause Menu EventSystem");
+            eventSystem.transform.SetParent(transform, false);
+            eventSystem.AddComponent<EventSystem>();
+            eventSystem.AddComponent<InputSystemUIInputModule>();
+        }
 
         State = PauseMenuState.Main;
         pauseVisualRoot.SetActive(true);
@@ -194,27 +209,12 @@ public class PauseMenuController : MonoBehaviour
         }
     }
 
-    // ESC / OPTIONS 用
     public void HandleMenuButton()
     {
-        switch (State)
-        {
-            case PauseMenuState.Closed:
-                OpenPauseMenu();
-                break;
-
-            case PauseMenuState.Main:
-                ClosePauseMenu();
-                break;
-
-            case PauseMenuState.Settings:
-                ReturnFromSettings();
-                break;
-
-            case PauseMenuState.Confirm:
-                CancelConfirmation();
-                break;
-        }
+        if (IsPaused)
+            ClosePauseMenu();
+        else
+            OpenPauseMenu();
     }
 
     // ○ボタン用
@@ -291,7 +291,7 @@ public class PauseMenuController : MonoBehaviour
     public void OnRetryPressed()
     {
         OpenConfirmation(
-            retrySceneName,
+            string.IsNullOrWhiteSpace(retrySceneName) ? gameObject.scene.name : retrySceneName,
             "本当にリトライしますか？",
             retryButton.gameObject
         );

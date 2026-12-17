@@ -942,6 +942,35 @@
                     "isPartOfComposite": true
                 }
             ]
+        },
+        {
+            "name": "PauseMenu",
+            "id": "7c3eff89-291b-490d-b704-07940fbdc6e6",
+            "actions": [
+                {
+                    "name": "Toggle",
+                    "type": "Button",
+                    "id": "45a9d25f-c6fb-40ea-9dda-337254569b81",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false,
+                    "priority": 0
+                }
+            ],
+            "bindings": [
+                {
+                    "name": "",
+                    "id": "c365ddae-8587-465e-80b5-1cd306e1beb8",
+                    "path": "<Keyboard>/escape",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "Toggle",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                }
+            ]
         }
     ],
     "controlSchemes": []

@@ -4,6 +4,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
+[DefaultExecutionOrder(-100)]
 public class PauseMenuInput : MonoBehaviour
 {
     [Header("Menu")]
@@ -39,8 +40,12 @@ public class PauseMenuInput : MonoBehaviour
 
     private Vector2 previousPointerPosition;
 
+    private InputAction pauseAction;
+
     private void Start()
     {
+        pauseAction = InputSystem.actions?.FindAction("PauseMenu/Toggle");
+
         cursorScreenPosition =
             new Vector2(
                 Screen.width * 0.5f,
@@ -57,8 +62,7 @@ public class PauseMenuInput : MonoBehaviour
         if (pauseMenu == null)
             return;
 
-        if (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
-            Gamepad.current?.startButton.wasPressedThisFrame == true)
+        if (pauseAction?.WasPressedThisFrame() == true)
         {
             pauseMenu.HandleMenuButton();
             EnterNavigationMode();

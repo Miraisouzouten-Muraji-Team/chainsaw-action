@@ -63,19 +63,19 @@ Material:
     - _DarkStart: 0.72
     - _EdgeSoftness: 0.04
     - _GlobalAlpha: 1
-    - _GlowIntensity: 4
+    - _GlowIntensity: 2
     - _GlowWidth: 0.05
-    - _Progress: 0.9
+    - _Progress: 0
     - _QueueControl: 0
     - _QueueOffset: 0
     - _StartAngle: 140
     - _SweepAngle: 180
     - _TrailLength: 0.95
     m_Colors:
-    - _BlackColor: {r: 0.7921569, g: 1, b: 0.9980544, a: 1}
-    - _GlowColor: {r: 1, g: 1, b: 1, a: 1}
+    - _BlackColor: {r: 0.25070125, g: 0.4566037, b: 0.4566037, a: 1}
+    - _GlowColor: {r: 0.96932507, g: 0.41320753, b: 1, a: 1}
     - _PivotUV: {r: 0.25, g: 0.5, b: 0, a: 0}
-    - _SlashColor: {r: 1, g: 1, b: 1, a: 1}
-    - _TintColor: {r: 1, g: 1, b: 1, a: 1}
+    - _SlashColor: {r: 1, g: 0, b: 0.7817097, a: 1}
+    - _TintColor: {r: 1, g: 0.066037595, b: 0.73585963, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

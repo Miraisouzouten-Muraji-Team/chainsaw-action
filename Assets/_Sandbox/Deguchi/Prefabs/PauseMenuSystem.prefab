@@ -2297,6 +2297,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PauseMenuController
   pauseVisualRoot: {fileID: 2913524291178632043}
+  gameServicesPrefab: {fileID: 7352278724074431346, guid: 635501ca603502046a0eaad52bbabd25, type: 3}
   commandPanel: {fileID: 3289949920952914661}
   confirmPanel: {fileID: 9035963721575191977}
   confirmMessageText: {fileID: 2419295818605881717}
@@ -2311,9 +2312,9 @@ MonoBehaviour:
   playerInput: {fileID: 0}
   playerHealth: {fileID: 0}
   playerRespawn: {fileID: 0}
-  retrySceneName: 1
-  selectSceneName: 2
-  titleSceneName: 3
+  retrySceneName:
+  selectSceneName: StageSelectScene
+  titleSceneName: TitleScene
 --- !u!1 &2913524291178632043
 GameObject:
   m_ObjectHideFlags: 0
@@ -2331,7 +2332,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &7784060848613562266
 RectTransform:
   m_ObjectHideFlags: 0
@@ -5386,7 +5387,7 @@ Canvas:
   m_AdditionalShaderChannelsFlag: 25
   m_UpdateRectTransformForStandalone: 0
   m_SortingLayerID: 0
-  m_SortingOrder: 100
+  m_SortingOrder: 31999
   m_TargetDisplay: 0
 --- !u!114 &4653203723453657756
 MonoBehaviour:
@@ -7544,7 +7545,19 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 3202054231015838064}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls: []
+      m_Calls:
+      - m_Target: {fileID: 5245590657257837883}
+        m_TargetAssemblyTypeName: PauseMenuController, Assembly-CSharp
+        m_MethodName: ConfirmYes
+        m_Mode: 1
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument:
+          m_BoolArgument: 0
+        m_CallState: 2
 --- !u!114 &4958236708476116028
 MonoBehaviour:
   m_ObjectHideFlags: 0

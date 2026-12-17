@@ -466,6 +466,7 @@ Transform:
   - {fileID: 5699033224034259022}
   - {fileID: 7317105067369248938}
   - {fileID: 5239956022908124171}
+  - {fileID: 7042631805170025014}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2167173578904979288
@@ -3396,4 +3397,60 @@ MonoBehaviour:
 RectTransform:
   m_CorrespondingSourceObject: {fileID: 1619140005065028702, guid: 63efc65359a70644ab00e7f3c20c1d76, type: 3}
   m_PrefabInstance: {fileID: 8355236185970789620}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &7042631805170025011 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 7494021667535852883, guid: 5ae89c0c61c5d6f489507cf072250e55, type: 3}
+  m_PrefabInstance: {fileID: 2086508920778924229}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3bd0216ee2ea68d4e98109906f05a6bd, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerInputHandler
+--- !u!114 &7042631805170025012 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 5713325195558165304, guid: 5ae89c0c61c5d6f489507cf072250e55, type: 3}
+  m_PrefabInstance: {fileID: 2086508920778924229}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ca4946cf803e1274088d781e80276460, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerRespawn
+--- !u!1001 &7042631805170025013
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 2292058601784843701}
+    m_Modifications:
+    - target: {fileID: 5245590657257837883, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: playerInput
+      value:
+      objectReference: {fileID: 7042631805170025011}
+    - target: {fileID: 5245590657257837883, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: playerHealth
+      value:
+      objectReference: {fileID: 6664937679246464238}
+    - target: {fileID: 5245590657257837883, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: playerRespawn
+      value:
+      objectReference: {fileID: 7042631805170025012}
+    - target: {fileID: 6947898293896337790, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+      propertyPath: useVirtualCursor
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+--- !u!4 &7042631805170025014 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 7697904801263795272, guid: 5249f90977bb1464ea27b4691f07df20, type: 3}
+  m_PrefabInstance: {fileID: 7042631805170025013}
   m_PrefabAsset: {fileID: 0}

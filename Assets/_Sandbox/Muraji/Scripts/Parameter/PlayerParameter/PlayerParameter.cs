@@ -8,6 +8,9 @@ public class PlayerParameter : ScriptableObject
     [Tooltip("移動速度")]
     [SerializeField]
     public float moveSpeed = 5f;
+    [Tooltip("横入力がデッドゾーンを超えた直後の目標速度です。0にすると倒し具合に比例します。移動速度を超える値は移動速度に制限します。")]
+    [SerializeField, Min(0f)]
+    public float minimumMoveSpeed = 4f;
     [Tooltip("加速度")]
     [SerializeField]
     public float acceleration = 10f;
@@ -22,7 +25,7 @@ public class PlayerParameter : ScriptableObject
     public float attackMoveSpeedMultiplier = 1f;
 
     [Header("移動スティックの遊び")]
-    [Tooltip("横方向の移動入力を無視する範囲です。0.2なら左右とも入力の大きさが0.2以下では移動・向き変更しません。範囲を超えた入力は0～1へつなぎ直します。0なら遊びを追加しません。")]
+    [Tooltip("横方向の移動入力を無視する範囲です。0.2なら左右とも入力の大きさが0.2以下では移動入力として扱いません。範囲を超えると最低移動速度から、倒し具合に応じて移動速度まで変化します。")]
     [SerializeField, Range(0f, 0.95f)]
     public float moveDeadZone = 0.2f;
 

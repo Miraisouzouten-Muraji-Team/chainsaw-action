@@ -570,6 +570,12 @@ public class SensorPlayerController : MonoBehaviour
             Time.time >= ignoreGroundUntil && groundProbe.TryGetSupport(out contact);
     }
 
+    // 描画用の歩行速度だけに短い坂の接地猶予を許可する。
+    internal bool HasUphillSupportForAnimation =>
+        groundProbe != null && !jumpPending && !wallJumpLaunchPending &&
+        wallJumpStunRemaining <= 0f && !IsImpactStunned && !IsDamageStunned &&
+        Time.time >= ignoreGroundUntil && groundProbe.HasRecentUphillSupport;
+
     // 各段の地上攻撃の踏み込み。
     private float attackMoveTimeRemaining;
     private float attackMoveSpeed;
@@ -666,6 +672,11 @@ public class SensorPlayerController : MonoBehaviour
     private Vector3 stageTipSlideFaceNormal;
     private Vector3 stageTipSlideContactNormal;
     private double stageTipSlideContactTime = double.NegativeInfinity;
+
+    private const float WALKABLE_CREST_SAMPLE_OFFSET = 0.075f;
+    private const float WALKABLE_CREST_HEIGHT_TOLERANCE = 0.035f;
+    private const float WALKABLE_CREST_MAX_LIFT = 0.14f;
+    private (Collider terrain, float direction, float height, double time) pendingWalkableCrest;
 
     [Tooltip("頭部の物理Colliderを指定。ここが天井角に接触したときだけ横補正します。")]
     [SerializeField] private Collider headCollider;
@@ -986,6 +997,7 @@ public class SensorPlayerController : MonoBehaviour
     {
         if (IsImpactFrameFrozen)
         {
+            pendingWalkableCrest = default;
             wallRecoverySafePosition = null;
             HoldImpactFramePose();
             return;
@@ -1021,6 +1033,8 @@ public class SensorPlayerController : MonoBehaviour
 
         // コールバックを受け取れなかった接触は、押し出し前の頭上と速度から確認する。
         TryRecoverMissedCeilingContact();
+
+        ApplyPendingWalkableCrest();
 
         // 本体を壁から戻したステップでも、アクセルと各硬直の更新は続ける。
         bool recoveredFromWall = TryRecoverFromWallPenetration(out var wallRecovery,
@@ -1454,7 +1468,7 @@ public class SensorPlayerController : MonoBehaviour
             bool carryingSlopeMomentumInAir = diggingReleaseSlopeGradient != 0f &&
                 diggingReleaseVelocity.y != 0f && !HasJumpGroundSupport();
             if (!carryingSlopeMomentumInAir && !ceilingFallGraceActive)
-                ApplyGroundSlopeMovement(ref velocity, isKnockbackActive);
+                ApplyGroundSlopeMovement(ref velocity, deltaTime, isKnockbackActive);
         }
 
         // 敵への食い込み中だけ、開始時の位置差を維持する速度で追従する。
@@ -2041,11 +2055,13 @@ public class SensorPlayerController : MonoBehaviour
             chainsawDigging.Surface == ChainsawSurface.Floor ||
             chainsawDigging.Surface == ChainsawSurface.Ceiling;
 
-        // ワールドX方向の入力を使い、見た目の負スケールで移動方向を二重反転させない。
+        // ワールドX方向の入力から目標速度を求める。自動移動中は従来の速度を使う。
         float moveInput = isAutoMoving ? facingDirection : ReadHorizontalMoveInput();
-
         float speedBonus = chainsawDigging.MoveSpeedBonus;
-        float targetSpeed = moveInput * (playerParameter.moveSpeed + speedBonus);
+        float maximumMoveSpeed = playerParameter.moveSpeed + speedBonus;
+        float targetSpeed = isAutoMoving
+            ? moveInput * maximumMoveSpeed
+            : CalculateHorizontalTargetSpeed(moveInput, maximumMoveSpeed);
 
         bool isReversing =
             (moveInput > 0f && currentSpeed < 0f) ||
@@ -2072,7 +2088,7 @@ public class SensorPlayerController : MonoBehaviour
         debugTargetSpeed = targetSpeed;
     }
 
-    // 通常移動と空中操作で同じ入力を使い、遊びを除いた入力の強さを返す。
+    // デッドゾーンを取り除き、有効な横入力の強さを左右それぞれ0から最大までに換算する。
     private float ReadHorizontalMoveInput()
     {
         float moveInput = Mathf.Clamp(input.MoveInput, -1f, 1f);
@@ -2081,6 +2097,16 @@ public class SensorPlayerController : MonoBehaviour
         return inputMagnitude <= deadZone
             ? 0f
             : Mathf.Sign(moveInput) * Mathf.InverseLerp(deadZone, 1f, inputMagnitude);
+    }
+
+    // 入力があるときは最低速度から上限まで補間し、入力がないときは停止を目標にする。
+    private float CalculateHorizontalTargetSpeed(float moveInput, float maximumSpeed)
+    {
+        if (moveInput == 0f) return 0f;
+
+        maximumSpeed = Mathf.Max(0f, maximumSpeed);
+        float minimumSpeed = Mathf.Clamp(playerParameter.minimumMoveSpeed, 0f, maximumSpeed);
+        return Mathf.Sign(moveInput) * Mathf.Lerp(minimumSpeed, maximumSpeed, Mathf.Abs(moveInput));
     }
 
     // 壁ジャンプの硬直時間をFixedUpdateで進め、終了したらジャンプを予約する。
@@ -2173,7 +2199,7 @@ public class SensorPlayerController : MonoBehaviour
                 if (!enemyReleaseAirControlActive)
                 {
                     // 減衰時間が極端に短いときも、余った初速を通常移動へ持ち越さない。
-                    float targetSpeed = ReadHorizontalMoveInput() * playerParameter.moveSpeed;
+                    float targetSpeed = CalculateHorizontalTargetSpeed(ReadHorizontalMoveInput(), playerParameter.moveSpeed);
                     currentSpeed = Mathf.Clamp(currentSpeed,
                         Mathf.Min(0f, targetSpeed), Mathf.Max(0f, targetSpeed));
                 }
@@ -2197,7 +2223,7 @@ public class SensorPlayerController : MonoBehaviour
             return launchSpeed;
 
         float moveInput = ReadHorizontalMoveInput();
-        float targetSpeed = moveInput * playerParameter.moveSpeed;
+        float targetSpeed = CalculateHorizontalTargetSpeed(moveInput, playerParameter.moveSpeed);
         float moveSpeed = Mathf.Abs(targetSpeed);
 
         if (!enemyReleaseAirControlActive)
@@ -2622,9 +2648,9 @@ public class SensorPlayerController : MonoBehaviour
         float requestedSpeed = currentSpeed;
         if (Mathf.Abs(requestedSpeed) <= 0.01f)
         {
-            float direction = chainsawDigging.IsDigging
-                ? facingDirection : input.MoveInput;
-            requestedSpeed = direction * playerParameter.moveSpeed;
+            requestedSpeed = chainsawDigging.IsDigging
+                ? facingDirection * playerParameter.moveSpeed
+                : CalculateHorizontalTargetSpeed(ReadHorizontalMoveInput(), playerParameter.moveSpeed);
         }
 
         groundProbe.Refresh(groundMask, requestedSpeed, Time.fixedDeltaTime, allowGrounding);
@@ -2658,6 +2684,7 @@ public class SensorPlayerController : MonoBehaviour
     // ジャンプ前の接触記録と接地結果を破棄し、空中での回数回復を防ぐ。
     private void ClearJumpGroundState()
     {
+        pendingWalkableCrest = default;
         if (groundProbe != null) groundProbe.Clear();
         isGroundedByRay = false;
         groundNormal = Vector3.up;
@@ -2735,11 +2762,12 @@ public class SensorPlayerController : MonoBehaviour
     // 通常接地中の移動速度を斜面に沿わせ、下りと停止時の接地を補助する。
     private void ApplyGroundSlopeMovement(
         ref Vector3 velocity,
+        float deltaTime,
         bool isKnockbackActive)
     {
         // 専用の速度を使う動作は、斜面歩行で上書きしない。
         if (!isGroundedByRay ||
-            groundNormal.y >= playerParameter.flatGroundNormalY ||
+            groundProbe == null ||
             chainsawDigging.IsDigging ||
             isKnockbackActive ||
             jumpPending ||
@@ -2751,18 +2779,11 @@ public class SensorPlayerController : MonoBehaviour
             return;
         }
 
-        // 右向きの接線。左移動は速度の符号で反転する。
-        Vector3 tangent = new Vector3(
-            groundNormal.y,
-            -groundNormal.x,
-            0f).normalized;
+        // 踏み込みも含めた今回の速度から、坂へ届くまでと到達後を計算する。
+        if (!groundProbe.TryGetSlopeWalkVelocity(velocity.x, deltaTime, out Vector3 slopeVelocity))
+            return;
 
-        // 通常移動と攻撃の踏み込みを合わせた速度を、斜面方向へ向ける。
-        velocity = tangent * velocity.x;
-        // 上りでは接線方向の移動だけで接地できる。坂へ押し込むと次の更新で押し戻しが起きる。
-        if (velocity.y <= 0f)
-            velocity -= groundNormal * Mathf.Max(0f, playerParameter.slopeGroundStickSpeed);
-
+        velocity = slopeVelocity;
         ascentStartSpeed = 0f;
         fallElapsedTime = 0f;
     }
@@ -3141,6 +3162,7 @@ public class SensorPlayerController : MonoBehaviour
     {
         if (groundProbe != null) groundProbe.RemoveContact(collision.collider);
         if (stageTipSlideTerrain == collision.collider) stageTipSlideTerrain = null;
+        if (pendingWalkableCrest.terrain == collision.collider) pendingWalkableCrest = default;
         if (playerMidCollider != null)
         {
             playerMidCollider.RemoveContact(
@@ -3148,6 +3170,101 @@ public class SensorPlayerController : MonoBehaviour
                 ResolvedImpactTerrainLayers
             );
         }
+    }
+
+    // 通常歩行で、ジャンプや食い込みなどの専用移動が始まっていないときだけ頂点補正を行う。
+    private bool CanCorrectWalkableCrest()
+    {
+        return CanSlidePastStageTip() && !IsAttacking && !jumpPending && !knockbackHopPending &&
+            !ceilingCornerJumpPending && !ceilingJumpLaunchPending && ceilingJumpReleaseRemaining <= 0f &&
+            Time.time >= ignoreGroundUntil && TryGetGroundSupport(out _);
+    }
+
+    // 足元の横接触が、実際につながった斜面と平地の頂点なら壁停止から外す。
+    internal bool TryRecordWalkableCrestContact(Collider terrain, ContactPoint contact, Vector3 normal)
+    {
+        Collider body = contact.thisCollider;
+        if (!CanCorrectWalkableCrest() || !IsWallRecoveryBody(body) || body == headCollider ||
+            !IsWallRecoveryPair(body, terrain) || terrain.attachedRigidbody != null)
+            return false;
+
+        Vector3 position = playerRigidbody.position;
+        float feetY = body.bounds.min.y + position.y - playerRigidbody.transform.position.y;
+        if (contact.point.y < feetY - WALKABLE_CREST_HEIGHT_TOLERANCE ||
+            contact.point.y > feetY + WALKABLE_CREST_MAX_LIFT)
+            return false;
+
+        int layers = strictStageLayers | playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers;
+        Vector3 point = contact.point;
+        if (!TryReadWalkableCrestFace(body, point, -WALKABLE_CREST_SAMPLE_OFFSET, layers, out RaycastHit left,
+                out float leftGradient, out float leftY) ||
+            !TryReadWalkableCrestFace(body, point, WALKABLE_CREST_SAMPLE_OFFSET, layers, out RaycastHit right,
+                out float rightGradient, out float rightY) ||
+            (left.collider != terrain && right.collider != terrain))
+            return false;
+
+        bool leftFlat = left.normal.y >= playerParameter.flatGroundNormalY;
+        bool rightFlat = right.normal.y >= playerParameter.flatGroundNormalY;
+        if (leftFlat == rightFlat || leftGradient <= rightGradient ||
+            Mathf.Abs(leftY - rightY) > WALKABLE_CREST_HEIGHT_TOLERANCE)
+            return false;
+
+        float crestY = Mathf.Max(leftY, rightY);
+        if (Mathf.Abs(crestY - point.y) > WALKABLE_CREST_HEIGHT_TOLERANCE)
+            return false;
+
+        // 同じColliderでも、頂点の上に垂直な面が続く場合は壁として残す。
+        float outward = Mathf.Sign(normal.x);
+        Vector3 above = new Vector3(point.x + outward * WALKABLE_CREST_SAMPLE_OFFSET,
+            crestY + WALKABLE_CREST_HEIGHT_TOLERANCE * 2f, point.z);
+        if (terrain.Raycast(new Ray(above, Vector3.left * outward), out RaycastHit wall,
+                WALKABLE_CREST_SAMPLE_OFFSET * 2f) && Mathf.Abs(wall.normal.y) < GroundNormalThreshold)
+            return false;
+
+        float direction = -outward;
+        if (ReadHorizontalMoveInput() * direction > 0f)
+            pendingWalkableCrest = (terrain, direction, crestY, Time.fixedTimeAsDouble);
+        return true;
+    }
+
+    // 実際の床面を接点の横座標まで延ばし、継ぎ目に高さの段差があるかを比較できるようにする。
+    private bool TryReadWalkableCrestFace(Collider body, Vector3 point, float offset, int layers,
+        out RaycastHit hit, out float gradient, out float edgeY)
+    {
+        gradient = 0f;
+        edgeY = 0f;
+        Vector3 start = point + new Vector3(offset, WALKABLE_CREST_MAX_LIFT, 0f);
+        if (!Physics.Raycast(start, Vector3.down, out hit, WALKABLE_CREST_MAX_LIFT * 2f,
+                layers, QueryTriggerInteraction.Ignore) ||
+            !IsWallRecoveryPair(body, hit.collider) || hit.collider.attachedRigidbody != null ||
+            hit.normal.y < GroundNormalThreshold || Mathf.Abs(hit.normal.z) > 0.5f)
+            return false;
+
+        gradient = -hit.normal.x / hit.normal.y;
+        edgeY = hit.point.y - gradient * offset;
+        return true;
+    }
+
+    // 確認した継ぎ目だけを足元の必要分だけ持ち上げる。前進は通常の物理移動で行う。
+    private void ApplyPendingWalkableCrest()
+    {
+        var crest = pendingWalkableCrest;
+        pendingWalkableCrest = default;
+        if (crest.terrain == null || !crest.terrain.enabled || !crest.terrain.gameObject.activeInHierarchy ||
+            Time.fixedTimeAsDouble - crest.time > Time.fixedDeltaTime * 1.5d ||
+            !CanCorrectWalkableCrest() || ReadHorizontalMoveInput() * crest.direction <= 0f ||
+            !TryGetPlayerBodyBounds(out Bounds bounds))
+            return;
+
+        Vector3 position = playerRigidbody.position;
+        float feetY = bounds.min.y + position.y - playerRigidbody.transform.position.y;
+        float lift = crest.height - feetY + STAGE_RECOVERY_CLEARANCE;
+        if (lift <= 0f || lift > WALKABLE_CREST_MAX_LIFT ||
+            !CanSweepPlayerBody(Vector3.up, lift) ||
+            !IsPlayerBodyDestinationClear(position + Vector3.up * lift))
+            return;
+
+        playerRigidbody.position = position + Vector3.up * lift;
     }
 
     // 通常移動で本体が横から当たったときだけ、尖った地形のすべりを許可する。
@@ -3421,7 +3538,8 @@ public class SensorPlayerController : MonoBehaviour
 
         playerMidCollider.RecordContact(
             collision,
-            ResolvedImpactTerrainLayers
+            ResolvedImpactTerrainLayers,
+            this
         );
 
         // 衝突したフレームにも、壁方向の移動と歩行速度を止める。
@@ -4977,6 +5095,7 @@ public class SensorPlayerController : MonoBehaviour
     void OnDisable()
     {
         if (IsImpactFrameFrozen) impactFrameOwner.CancelForPlayer(this);
+        pendingWalkableCrest = default;
         wallRecoverySafePosition = null;
         wallRecoveryStepDistance = 0f;
         diggingContactSlowStart = float.NegativeInfinity;

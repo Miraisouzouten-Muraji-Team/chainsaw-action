@@ -37,8 +37,8 @@ public class PlayerAnimator : MonoBehaviour
         if (fallController == null || fallBody == null) return;
 
         bool grounded = fallController.TryGetGroundSupport(out _);
-        // 入力更新後にも空中の走り条件を解除する。
-        if (!grounded)
+        // 上り坂の一瞬の接触抜けでは歩行速度を維持し、離地したら解除する。
+        if (!grounded && !fallController.HasUphillSupportForAnimation)
             animator.SetFloat("Speed", 0f);
         float height = fallBody.position.y;
         if (grounded || !fallAirborne) fallPeakHeight = height;
@@ -723,9 +723,9 @@ public class PlayerAnimator : MonoBehaviour
         if (fallBody == null && fallController != null)
             fallBody = fallController.GetComponent<Rigidbody>();
 
-        // 空中と離陸直後は走り用の速度をゼロにし、着地後に通常の値を渡す。
+        // 空中と離陸直後は走り用の速度をゼロにする。上り坂の接触抜けには猶予を使う。
         bool airborne = fallController != null &&
-            !fallController.TryGetGroundSupport(out _);
+            !fallController.TryGetGroundSupport(out _) && !fallController.HasUphillSupportForAnimation;
         animator.SetFloat("Speed", isHurtAnimationActive || airborne ? 0f : Mathf.Abs(speed));
 
         // 食い込みアニメーション中かを通知。

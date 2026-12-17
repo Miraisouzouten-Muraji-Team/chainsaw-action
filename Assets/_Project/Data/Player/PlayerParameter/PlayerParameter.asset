@@ -13,10 +13,11 @@ MonoBehaviour:
   m_Name: PlayerParameter
   m_EditorClassIdentifier: Assembly-CSharp::PlayerParameter
   moveSpeed: 10
+  minimumMoveSpeed: 10
   acceleration: 20
   deceleration: 30
   attackMoveSpeedMultiplier: 0.6
-  moveDeadZone: 0.4
+  moveDeadZone: 0.5
   maxJumpCount: 2
   jumpForce: 50
   airJumpForce: 40

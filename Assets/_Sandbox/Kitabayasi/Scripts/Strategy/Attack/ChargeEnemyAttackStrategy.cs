@@ -28,7 +28,6 @@ public sealed class ChargeEnemyAttackStrategy :
     private const float DIRECTION_EPSILON = 0.001f;
     private const float CHARGE_ARRIVAL_TOLERANCE = 0.01f;
     private const float BLOCKING_NORMAL_THRESHOLD = 0.5f;
-    private const float GROUND_NORMAL_TRANSITION_ANGLE = 2f;
     private const int ANIMATION_BASE_LAYER_INDEX = 0;
     internal const string PREPARATION_ANIMATION_TAG = "ChargeEnemyPreparation";
     private static readonly int PreparationSpeedParameterHash =
@@ -540,7 +539,7 @@ public sealed class ChargeEnemyAttackStrategy :
         if (!groundChecker.TryGetTraversableGroundNormal(
                 attackDirectionSign,
                 expectedMovementDistance,
-                out Vector3 forwardGroundNormal,
+                out _,
                 out EnemyContactInfo blockingWall))
         {
             // 崖・段差・許容外の坂など、既存GroundCheckerが進行不能とした時点で
@@ -566,22 +565,12 @@ public sealed class ChargeEnemyAttackStrategy :
             return;
         }
 
-        Vector3 forwardNormal = new Vector3(
-            forwardGroundNormal.x, forwardGroundNormal.y, 0f).normalized;
         Vector3 supportNormal = new Vector3(
             supportingGroundNormal.x, supportingGroundNormal.y, 0f).normalized;
 
-        // 通行確認済みの前方が支持面より急な上り坂なら、その法線で登坂速度を作る。
-        // 下り坂や上り勾配が緩くなる境界は支持法線を優先して急な上下動を抑える。
-        float forwardRise = -forwardNormal.x * attackDirectionSign;
-        float supportRise = -supportNormal.x * attackDirectionSign;
-        bool isSteeperUphillAhead = forwardRise > DIRECTION_EPSILON &&
-            forwardRise > supportRise + DIRECTION_EPSILON;
-        Vector3 movementNormal = isSteeperUphillAhead ||
-            Vector3.Angle(forwardNormal, supportNormal) <= GROUND_NORMAL_TRANSITION_ANGLE
-                ? forwardNormal : supportNormal;
+        // 現在の支持面で速度を計算し、継ぎ目の高さはTrigger用Motorのカプセル掃引に任せる。
         Vector3 movementDirection = Vector3.ProjectOnPlane(
-            Vector3.right * attackDirectionSign, movementNormal).normalized;
+            Vector3.right * attackDirectionSign, supportNormal).normalized;
 
         float horizontalSpeedRatio = Mathf.Abs(movementDirection.x);
         if (horizontalSpeedRatio <= DIRECTION_EPSILON)
@@ -599,8 +588,7 @@ public sealed class ChargeEnemyAttackStrategy :
                 remainingDistance / (horizontalSpeedRatio * Time.fixedDeltaTime));
         }
 
-        // 法線切替時、旧水平速度を新しい斜面への食い込み速度として保持しない。
-        SetChargeVelocity(movementDirection, supportNormal, targetSpeed);
+        SetChargeVelocity(movementDirection * targetSpeed);
         PlayChargeMovementStart();
     }
 
@@ -925,10 +913,6 @@ public sealed class ChargeEnemyAttackStrategy :
         blockingContact = default;
         float strongestBlockingScore = blockingThreshold;
         bool hasBlockingContact = false;
-        bool isTraversableSlopeEntrance =
-            groundChecker.IsTraversableSlopeEntrance(
-                collision.OtherCollider,
-                moveDirectionSign);
         for (int i = 0; i < collision.ContactCount; i++)
         {
             EnemyContactInfo contact = collision.GetContact(i);
@@ -947,7 +931,7 @@ public sealed class ChargeEnemyAttackStrategy :
 
             // 回転Colliderの通行可能な坂では、入口端面だけが壁相当の法線になる。
             // 同じColliderの斜面上面が直前方へ連続すると確認できた場合だけ除外する。
-            if (isTraversableSlopeEntrance)
+            if (groundChecker.IsTraversableSlopeEntrance(contact, moveDirectionSign))
             {
                 continue;
             }
@@ -1108,25 +1092,12 @@ public sealed class ChargeEnemyAttackStrategy :
     }
 
     /// <summary>
-    /// 接地中だけ突進速度を地面接線へ合わせ、地面法線方向の落下速度は保持する。
+    /// 同じFixedUpdate内のTrigger用Motorへ接地中の突進速度を渡す。
     /// </summary>
-    private void SetChargeVelocity(
-        Vector3 movementDirection,
-        Vector3 groundNormal,
-        float targetSpeed)
+    private void SetChargeVelocity(Vector3 targetVelocity)
     {
-        Vector3 currentVelocity = enemyRigidbody.linearVelocity;
-        float normalVelocity = Mathf.Min(0f, Vector3.Dot(currentVelocity, groundNormal));
-        Vector3 targetVelocity = movementDirection * targetSpeed +
-            groundNormal * normalVelocity;
-        Vector3 velocityChange = targetVelocity - currentVelocity;
-        velocityChange.z = 0f;
-
-        if (velocityChange.sqrMagnitude > DIRECTION_EPSILON * DIRECTION_EPSILON)
-        {
-            enemyRigidbody.AddForce(velocityChange, ForceMode.VelocityChange);
-        }
-
+        targetVelocity.z = enemyRigidbody.linearVelocity.z;
+        enemyRigidbody.linearVelocity = targetVelocity;
         AlignVisualWithHorizontalDirection(attackDirectionSign);
     }
 
@@ -1136,25 +1107,9 @@ public sealed class ChargeEnemyAttackStrategy :
         AlignVisualWithHorizontalDirection(
             targetVelocityX);
 
-        float currentVelocityX =
-            enemyRigidbody.linearVelocity.x;
-
-        float velocityDifference =
-            targetVelocityX -
-            currentVelocityX;
-
-        if (Mathf.Abs(velocityDifference) <=
-            DIRECTION_EPSILON)
-        {
-            return;
-        }
-
-        enemyRigidbody.AddForce(
-            new Vector3(
-                velocityDifference,
-                0f,
-                0f),
-            ForceMode.VelocityChange);
+        Vector3 velocity = enemyRigidbody.linearVelocity;
+        velocity.x = targetVelocityX;
+        enemyRigidbody.linearVelocity = velocity;
     }
 
     /// <summary>

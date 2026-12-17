@@ -213,12 +213,11 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
             return false;
         }
 
-        float currentRayDistance = bounds.extents.y + enemyData.GroundCheckDownDistance;
-        if (!TryGetNearestGroundHit(bounds.center, currentRayDistance, out RaycastHit currentGround))
+        if (!TryGetCurrentPathGround(bounds, out RaycastHit currentGround))
         {
             LastFailureReason =
                 $"現在足元の地面RayがStage LayerにHitしませんでした。 " +
-                $"origin={bounds.center}, distance={currentRayDistance:F3}, " +
+                $"origin={bounds.center}, " +
                 $"stageLayerMask={enemyData.StageLayerMask.value}";
             return false;
         }
@@ -317,6 +316,29 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
     private bool TryGetSupportingGroundHit(Bounds bounds, out RaycastHit supportingHit)
     {
         supportingHit = default;
+        GetWorldCapsuleGeometry(Vector3.up * PROBE_SKIN, 0f,
+            out Vector3 pointA, out Vector3 pointB, out float radius);
+        int hitCount = Physics.CapsuleCastNonAlloc(pointA, pointB, radius, Vector3.down,
+            wallCastHitBuffer, STANDING_HEIGHT_TOLERANCE + PROBE_SKIN, enemyData.StageLayerMask,
+            QueryTriggerInteraction.Ignore);
+        float nearestDistance = float.PositiveInfinity;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = wallCastHitBuffer[i];
+            if (hit.collider != null && !IsEnemyOwnedCollider(hit.collider) &&
+                hit.distance > PATH_DISTANCE_EPSILON && hit.distance < nearestDistance &&
+                IsSlopeAllowed(hit.normal))
+            {
+                supportingHit = hit;
+                nearestDistance = hit.distance;
+            }
+        }
+        if (supportingHit.collider != null)
+        {
+            LastSupportFailureReason = string.Empty;
+            return true;
+        }
+
         float rayDistance = bounds.extents.y +
             Mathf.Max(enemyData.GroundCheckDownDistance, STANDING_HEIGHT_TOLERANCE);
 
@@ -344,6 +366,20 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
 
         supportingHit = default;
         return false;
+    }
+
+    private bool TryGetCurrentPathGround(Bounds bounds, out RaycastHit ground)
+    {
+        if (TryGetNearestGroundHit(bounds.center,
+                bounds.extents.y + enemyData.GroundCheckDownDistance, out ground))
+        {
+            return true;
+        }
+
+        // 斜面では中心の直下が遠くても、丸い底の上り側が地面に接している。
+        // 実際の支持点から中央まで地面を辿り、離れた下層を経路の起点にしない。
+        return TryGetSupportingGroundHit(bounds, out RaycastHit support) &&
+            TryTraceGroundPath(support, bounds.center.x, bounds.center.z, out ground, false);
     }
 
     private bool TryGetStandingHitAt(
@@ -431,10 +467,7 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
         // 探索距離が極端に長い場合は未検証区間へ進めない。
         float scanLimit = Mathf.Min(maximumDistance, PATH_SAMPLE_SPACING * MAX_PATH_SAMPLE_COUNT);
         Bounds bounds = enemyCollider.bounds;
-        if (!TryGetNearestGroundHit(
-                bounds.center,
-                bounds.extents.y + enemyData.GroundCheckDownDistance,
-                out RaycastHit startGround))
+        if (!TryGetCurrentPathGround(bounds, out RaycastHit startGround))
         {
             LastPathScanFailureReason = $"開始地点の地面Ray未Hit: center={bounds.center}";
             return 0f;
@@ -857,17 +890,6 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
                 continue;
             }
 
-            // 回転したステージColliderの坂入口端面や、許容された微小段差を除外する。
-            // 地面の上面を連続追跡できた場合に限定し、本物の壁は除外しない。
-            if (allowMinorStageConnections
-                    ? IsTraversableGroundEntrance(
-                        hit.collider, currentGround, traversableGroundAhead)
-                    : IsSameTraversableSlope(hit.collider, currentGround) ||
-                      IsSameTraversableSlope(hit.collider, traversableGroundAhead))
-            {
-                continue;
-            }
-
             Vector3 hitNormal = hit.normal;
             // Sweep開始時から重なっている場合、Physicsは進行方向の逆向き法線を
             // 返すことがある。そのまま壁扱いせず、実際の重なりの分離方向で判定する。
@@ -888,6 +910,17 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
             if (hitNormal.x * directionSign < -DIRECTION_EPSILON &&
                 !IsSlopeAllowed(hitNormal))
             {
+                // 回転したColliderの端面は、連続する上面の近くで接触した場合だけ除外する。
+                if (hit.distance > PATH_DISTANCE_EPSILON &&
+                    IsNearWalkableSurface(hit.collider, hit.point, directionSign) &&
+                    (allowMinorStageConnections
+                        ? IsTraversableGroundEntrance(hit.collider, currentGround, traversableGroundAhead)
+                        : IsSameTraversableSlope(hit.collider, currentGround) ||
+                          IsSameTraversableSlope(hit.collider, traversableGroundAhead)))
+                {
+                    continue;
+                }
+
                 closestHit = hit;
                 closestDistance = hit.distance;
                 closestNormal = hitNormal;
@@ -1003,10 +1036,7 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
 
         Bounds bounds = enemyCollider.bounds;
         if (bounds.size.sqrMagnitude <= DIRECTION_EPSILON ||
-            !TryGetNearestGroundHit(
-                bounds.center,
-                bounds.extents.y + enemyData.GroundCheckDownDistance,
-                out RaycastHit currentGround) ||
+            !TryGetCurrentPathGround(bounds, out RaycastHit currentGround) ||
             !IsSlopeAllowed(currentGround.normal))
         {
             return false;
@@ -1030,6 +1060,22 @@ public sealed class ChargeEnemyGroundChecker : IEnemyDebugRayProvider
                 candidateCollider, currentGround, traversableGroundAhead)
             : IsSameTraversableSlope(candidateCollider, currentGround) ||
               IsSameTraversableSlope(candidateCollider, traversableGroundAhead);
+    }
+
+    public bool IsTraversableSlopeEntrance(EnemyContactInfo contact, float directionSign)
+    {
+        return contact.HasSurfacePoint &&
+            IsNearWalkableSurface(contact.OtherCollider, contact.Point, directionSign) &&
+            IsTraversableSlopeEntrance(contact.OtherCollider, directionSign);
+    }
+
+    private bool IsNearWalkableSurface(Collider candidate, Vector3 contactPoint, float directionSign)
+    {
+        // 同じMeshColliderに坂と壁が含まれる場合があるため、接触箇所の直近で上面を確認する。
+        float tolerance = Mathf.Max(PROBE_SKIN, enemyData.GroundConnectionHeightTolerance);
+        Vector3 origin = contactPoint + new Vector3(directionSign * PROBE_SKIN, tolerance, 0f);
+        return candidate != null && candidate.Raycast(new Ray(origin, Vector3.down),
+            out RaycastHit surface, tolerance * 2f) && IsSlopeAllowed(surface.normal);
     }
 
     private bool IsTraversableGroundEntrance(

@@ -15,6 +15,7 @@ public sealed class EnemyTriggerMovementMotor
 {
     private const float MOVEMENT_SKIN = 0.003f;
     private const float GROUND_PROBE_DISTANCE = 0.025f;
+    private const float CHARGE_GROUND_REATTACH_DISTANCE = 0.12f;
     private const float MIN_MOVEMENT_DISTANCE = 0.00001f;
     private const float MIN_PLANAR_NORMAL = 0.0001f;
     private const int MAX_RECOVERY_ITERATIONS = 6;
@@ -27,6 +28,7 @@ public sealed class EnemyTriggerMovementMotor
     private readonly Collider bodyCollider;
     private readonly int stageLayer;
     private readonly int playerLayer;
+    private readonly ChargeEnemyData chargeGroundSettings;
     private readonly EnemyPlayerReference playerReference = new EnemyPlayerReference();
     private readonly RaycastHit[] castBuffer = new RaycastHit[QUERY_BUFFER_CAPACITY];
     private readonly RaycastHit[] groundRayBuffer = new RaycastHit[GROUND_RAY_BUFFER_CAPACITY];
@@ -41,7 +43,7 @@ public sealed class EnemyTriggerMovementMotor
     private bool hasLastSafePosition;
     private Vector3 lastSafePosition;
 
-    public EnemyTriggerMovementMotor(Rigidbody enemyRigidbody)
+    public EnemyTriggerMovementMotor(Rigidbody enemyRigidbody, ChargeEnemyData chargeGroundSettings = null)
     {
         this.enemyRigidbody = enemyRigidbody != null
             ? enemyRigidbody
@@ -83,6 +85,7 @@ public sealed class EnemyTriggerMovementMotor
         }
 
         bodyCollider.isTrigger = true;
+        this.chargeGroundSettings = chargeGroundSettings;
     }
 
     private EnemyContactInfo CreatePlayerContact(Collider otherCollider)
@@ -120,7 +123,8 @@ public sealed class EnemyTriggerMovementMotor
         Action<EnemyContactInfo> notifyAttackHit,
         bool stageMovementHandledExternally,
         bool allowPlayerPassThrough,
-        bool isStationary)
+        bool isStationary,
+        bool isChargeGroundMovement = false)
     {
         int historyVersion = contactHistoryVersion;
         currentContacts.Clear();
@@ -130,7 +134,7 @@ public sealed class EnemyTriggerMovementMotor
             {
                 // 復帰したステップだけ共通Motorで接地と移動先を再確認する。
                 ConstrainMovement(stageMovementHandledExternally && !restored,
-                    allowPlayerPassThrough);
+                    allowPlayerPassThrough, isChargeGroundMovement);
             }
         }
 
@@ -349,7 +353,8 @@ public sealed class EnemyTriggerMovementMotor
         enemyRigidbody.linearVelocity = velocity;
     }
 
-    private void ConstrainMovement(bool stageMovementHandledExternally, bool allowPlayerPassThrough)
+    private void ConstrainMovement(bool stageMovementHandledExternally, bool allowPlayerPassThrough,
+        bool isChargeGroundMovement = false)
     {
         int stageMask = stageMovementHandledExternally ? 0 : 1 << stageLayer;
         int movementMask = allowPlayerPassThrough ? stageMask : stageMask | (1 << playerLayer);
@@ -360,6 +365,12 @@ public sealed class EnemyTriggerMovementMotor
             : Vector3.zero;
         Vector3 predictedVelocity = velocity + gravityVelocityChange;
         predictedVelocity.z = 0f;
+        bool followsChargeGround = !stageMovementHandledExternally && chargeGroundSettings != null &&
+            TryFollowChargeGround(ref predictedVelocity, velocity, isChargeGroundMovement);
+        if (followsChargeGround)
+        {
+            velocity.y = predictedVelocity.y - gravityVelocityChange.y;
+        }
         float distance = predictedVelocity.magnitude * Time.fixedDeltaTime;
         float stageAllowedFraction = 1f;
         float groundAllowedFraction = 1f;
@@ -410,7 +421,7 @@ public sealed class EnemyTriggerMovementMotor
                         hit.collider, hit.point, normal, predictedVelocity,
                         hasSurfacePoint: hit.distance > 0f));
                     stageAllowedFraction = Mathf.Min(stageAllowedFraction, fraction);
-                    if (normal.y > 0.35f)
+                    if (IsGroundNormal(chargeGroundSettings == null ? normal : hit.normal))
                     {
                         groundAllowedFraction = Mathf.Min(groundAllowedFraction, fraction);
                     }
@@ -441,7 +452,7 @@ public sealed class EnemyTriggerMovementMotor
             RecordContact(groundContact);
             // 平坦な地面上ではGravityが次ステップで再度床へ侵入させないよう相殺する。
             // 坂の下り方向速度は残し、坂道移動を止めない。
-            if (enemyRigidbody.useGravity && groundContact.Normal.y > 0.95f &&
+            if (!followsChargeGround && enemyRigidbody.useGravity && groundContact.Normal.y > 0.95f &&
                 velocity.y <= 0f)
             {
                 velocity.y = -Physics.gravity.y * Time.fixedDeltaTime;
@@ -457,6 +468,128 @@ public sealed class EnemyTriggerMovementMotor
         {
             enemyRigidbody.linearVelocity = velocity;
         }
+    }
+
+    private bool TryFollowChargeGround(ref Vector3 predictedVelocity, Vector3 requestedVelocity,
+        bool isChargeGroundMovement)
+    {
+        float stepX = predictedVelocity.x * Time.fixedDeltaTime;
+        Vector3 start = enemyRigidbody.position;
+        float supportDistance = isChargeGroundMovement
+            ? CHARGE_GROUND_REATTACH_DISTANCE : GROUND_PROBE_DISTANCE;
+        if (Mathf.Abs(stepX) <= MIN_MOVEMENT_DISTANCE ||
+            !TryCastChargeGround(start + Vector3.up * MOVEMENT_SKIN,
+                supportDistance + MOVEMENT_SKIN, out RaycastHit support))
+        {
+            return false;
+        }
+
+        // ノックバックで支持面から離れる速度は維持し、落下して再接地するまで吸着させない。
+        if (!isChargeGroundMovement &&
+            Vector3.Dot(requestedVelocity, support.normal) > -Physics.gravity.y * Time.fixedDeltaTime)
+        {
+            return false;
+        }
+
+        // 移動先のXでカプセルを下へ掃引し、底面が実際に止まる高さを求める。
+        // 入口では坂側の丸い底面が先に接触し、頂上では平地に切り替わる。
+        GetBodyBoundsForGroundRay(start, out _, out _, out Vector2 extents);
+        float slopeLimit = Mathf.Clamp(chargeGroundSettings.MaxGroundSlopeAngle, 0f, 89.9f);
+        float stepRise = Mathf.Min(extents.y, Mathf.Abs(stepX) *
+            Mathf.Tan(slopeLimit * Mathf.Deg2Rad) + chargeGroundSettings.GroundConnectionHeightTolerance);
+        float supportGrade = support.normal.x / Mathf.Max(support.normal.y, MIN_PLANAR_NORMAL);
+        float supportClearance = Mathf.Max(0f, support.distance - MOVEMENT_SKIN);
+        float stepDrop = Mathf.Abs(stepX) * Mathf.Max(1f, Mathf.Abs(supportGrade)) +
+            supportClearance + GROUND_PROBE_DISTANCE;
+        Vector3 probeStart = start + new Vector3(stepX, stepRise + MOVEMENT_SKIN, 0f);
+        if (!TryCastChargeGround(probeStart, stepRise + stepDrop + MOVEMENT_SKIN, out RaycastHit nextGround))
+        {
+            return false;
+        }
+
+        // 位置は変更せず速度に反映し、後段のStage/Player掃引で壁や天井も検査する。
+        float stepY = probeStart.y - nextGround.distance + MOVEMENT_SKIN - start.y;
+        float nextGrade = Mathf.Abs(nextGround.normal.x) / Mathf.Max(nextGround.normal.y, MIN_PLANAR_NORMAL);
+        float connectionRise = Mathf.Max(Mathf.Abs(supportGrade), nextGrade) * Mathf.Abs(stepX) +
+            chargeGroundSettings.GroundConnectionHeightTolerance + MOVEMENT_SKIN;
+        if (stepY > connectionRise)
+        {
+            return false;
+        }
+
+        float tangentStepY = -supportGrade * stepX - supportClearance + MOVEMENT_SKIN;
+        if (tangentStepY > stepY + MOVEMENT_SKIN &&
+            HitsChargeGroundAlongStep(start, new Vector3(stepX, stepY, 0f)))
+        {
+            // 頂点では接地点間を結ぶ直線が床の角を横切り、水平移動まで止まる。
+            // 支持面の接線を上限として、掃引が通る最小限の高さを探す。
+            for (int i = 0; i < 4; i++)
+            {
+                float candidateY = (stepY + tangentStepY) * 0.5f;
+                if (HitsChargeGroundAlongStep(start, new Vector3(stepX, candidateY, 0f)))
+                {
+                    stepY = candidateY;
+                }
+                else
+                {
+                    tangentStepY = candidateY;
+                }
+            }
+            stepY = tangentStepY;
+        }
+
+        predictedVelocity.y = stepY / Time.fixedDeltaTime;
+        return true;
+    }
+
+    private bool HitsChargeGroundAlongStep(Vector3 start, Vector3 movement)
+    {
+        float distance = movement.magnitude;
+        Vector3 direction = movement / distance;
+        RaycastHit[] hits = CastBodyFromPosition(start, direction, distance + MOVEMENT_SKIN,
+            1 << stageLayer, out int count);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (IsBlocking(hit.collider) && IsGroundNormal(hit.normal) &&
+                Vector3.Dot(direction, hit.normal) < -0.01f &&
+                (hit.distance > MIN_MOVEMENT_DISTANCE || WouldPenetrateAfterMove(hit.collider, movement)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryCastChargeGround(Vector3 position, float distance, out RaycastHit closest)
+    {
+        closest = default;
+        RaycastHit[] hits = CastBodyFromPosition(position, Vector3.down, distance,
+            1 << stageLayer, out int count);
+        float closestDistance = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (hit.distance <= MIN_MOVEMENT_DISTANCE || hit.distance >= closestDistance ||
+                !IsBlocking(hit.collider) || !IsGroundNormal(hit.normal))
+            {
+                continue;
+            }
+
+            closest = hit;
+            closestDistance = hit.distance;
+        }
+
+        return closest.collider != null;
+    }
+
+    private bool IsGroundNormal(Vector3 normal)
+    {
+        return chargeGroundSettings == null
+            ? normal.y > GROUND_SURFACE_MIN_NORMAL_Y
+            : normal.y > MIN_PLANAR_NORMAL &&
+              Vector3.Angle(normal, Vector3.up) <= chargeGroundSettings.MaxGroundSlopeAngle;
     }
 
     private bool TryGetPlayerContact(
@@ -728,6 +861,14 @@ public sealed class EnemyTriggerMovementMotor
 
         float sampleOffset = horizontalAndVerticalExtents.x *
             GROUND_SAMPLE_HORIZONTAL_RATIO;
+        float lowestHeight = targetBottomHeight;
+        float greatestOverlap = float.NegativeInfinity;
+        float capsuleRadius = 0f;
+        if (chargeGroundSettings != null && bodyCollider is CapsuleCollider capsule &&
+            capsule.direction == 1 && Mathf.Abs(capsule.transform.up.y) > 0.999f)
+        {
+            capsuleRadius = horizontalAndVerticalExtents.x;
+        }
         bool foundGround = false;
         for (int sample = -1; sample <= 1; sample++)
         {
@@ -752,14 +893,26 @@ public sealed class EnemyTriggerMovementMotor
                 RaycastHit hit = hits[i];
                 if (!IsBlocking(hit.collider) ||
                     hit.collider.gameObject.layer != stageLayer ||
-                    hit.normal.y <= GROUND_SURFACE_MIN_NORMAL_Y)
+                    !IsGroundNormal(hit.normal))
                 {
                     continue;
                 }
 
-                if (!foundGround || hit.point.y > groundHit.point.y)
+                // 横のRayはカプセルの丸い底面の対応する高さと比較する。
+                // Boundsの最下端を全Rayに流用すると、斜面で非接触でも侵入扱いになる。
+                float offset = sampleOffset * sample;
+                float sampleBottom = lowestHeight;
+                if (capsuleRadius > 0f)
+                {
+                    sampleBottom += capsuleRadius -
+                        Mathf.Sqrt(Mathf.Max(0f, capsuleRadius * capsuleRadius - offset * offset));
+                }
+                float overlap = hit.point.y - sampleBottom;
+                if (!foundGround || overlap > greatestOverlap)
                 {
                     groundHit = hit;
+                    targetBottomHeight = sampleBottom;
+                    greatestOverlap = overlap;
                     foundGround = true;
                 }
             }
@@ -846,7 +999,7 @@ public sealed class EnemyTriggerMovementMotor
         {
             RaycastHit hit = hits[i];
             if (hit.collider == null || !IsBlocking(hit.collider) ||
-                hit.collider.gameObject.layer != stageLayer || hit.normal.y <= 0.35f)
+                hit.collider.gameObject.layer != stageLayer || !IsGroundNormal(hit.normal))
             {
                 continue;
             }

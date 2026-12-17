@@ -445,18 +445,6 @@ public sealed class ChargeEnemySearchStrategy :
             DecideReturnOrPatrol();
         }
 
-        // 軽微なめり込みは物理更新前に最小限の上方向だけへ分離する。
-        // 修正したRigidbody位置が反映されるまでは、旧Collider姿勢を使って経路検査しない。
-        if (groundChecker.TryGetGroundPenetrationRecovery(out float overlapLift))
-        {
-            enemyRigidbody.position += Vector3.up * overlapLift;
-            RemoveDownwardVelocity();
-            recentBlockingStageCollider = null;
-            ResetMovementDiagnostics();
-            LogSlopeDiagnostic("GroundOverlapRecovered", $"upwardDistance={overlapLift:F4}");
-            return false;
-        }
-
         // 帰還はSearch中の移動方法の1つとして扱い、
         // 帰還中でも通常と同じ条件でPlayerを索敵し続ける。
         if (TryDetectPlayer(
@@ -714,7 +702,7 @@ public sealed class ChargeEnemySearchStrategy :
         // 発生する。同じColliderの通行可能な斜面上面が直前方へ連続する場合だけ、
         // その端面ContactによるBeginTurnを抑止する。
         if (groundChecker.IsTraversableSlopeEntrance(
-                collision.OtherCollider,
+                blockingContact,
                 currentMoveDirectionSign))
         {
             return false;
@@ -1588,16 +1576,11 @@ public sealed class ChargeEnemySearchStrategy :
         }
 
         // 接地中の残留下降速度を毎ステップ持ち越すと、下り坂の継ぎ目へ押し込む。
-        // 支持面の接線速度だけを指定し、重力と接触解決は物理エンジンへ委ねる。
+        // 同じFixedUpdate内のTrigger用Motorがこの速度からStageとPlayerを掃引する。
         Vector3 currentVelocity = enemyRigidbody.linearVelocity;
         Vector3 targetVelocity = movementDirection * targetSpeed;
-        Vector3 velocityChange = targetVelocity - currentVelocity;
-        velocityChange.z = 0f;
-
-        if (velocityChange.sqrMagnitude > DIRECTION_EPSILON * DIRECTION_EPSILON)
-        {
-            enemyRigidbody.AddForce(velocityChange, ForceMode.VelocityChange);
-        }
+        targetVelocity.z = currentVelocity.z;
+        enemyRigidbody.linearVelocity = targetVelocity;
 
         RecordMovementCommandDiagnostic(
             currentVelocity,
@@ -1619,6 +1602,7 @@ public sealed class ChargeEnemySearchStrategy :
     {
         Collider blockingCollider = recentBlockingStageCollider;
         if (blockingCollider == null ||
+            groundChecker.LastUpwardConnectionRise <= DIRECTION_EPSILON ||
             Time.fixedTime - recentBlockingStageContactTime > GROUND_STEP_CONTACT_MAX_AGE ||
             Time.fixedTime - lastGroundStepTime < GROUND_STEP_RETRY_INTERVAL ||
             blockingCollider != groundChecker.LastTraversableGroundCollider ||
@@ -1982,10 +1966,11 @@ public sealed class ChargeEnemySearchStrategy :
         Vector3 playerPosition =
             playerTransform.position;
 
+        // 坂を挟んだ索敵でも、敵の高さに固定したRayが地面に遮られないようにする。
         Vector3 lineOfSightEndPosition =
             new Vector3(
                 playerPosition.x,
-                searchOrigin.y,
+                searchOrigin.y + playerPosition.y - enemyRigidbody.position.y,
                 searchOrigin.z);
 
         return playerDetectionSensor.CanDetectPlayer(

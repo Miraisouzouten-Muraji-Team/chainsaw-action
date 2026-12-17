@@ -325,7 +325,10 @@ public class EnemyStateMachine : MonoBehaviour
                 HandleAttackSweepHit,
                 droneStageCollisionMaskIsValid && isDroneMovement,
                 allowPlayerPassThrough,
-                isStationary: turretAttackStrategy != null);
+                isStationary: turretAttackStrategy != null,
+                isChargeGroundMovement: (ReferenceEquals(movementState, searchState) &&
+                    searchStrategy is ChargeEnemySearchStrategy) ||
+                    (allowPlayerPassThrough && attackStrategy is ChargeEnemyAttackStrategy));
 
             if (isDroneMovement && ReferenceEquals(CurrentState, movementState) &&
                 !enemyKnockbackMotor.IsKnockbackActive)
@@ -717,7 +720,7 @@ public class EnemyStateMachine : MonoBehaviour
         // Stateの初期化より先に、本体Colliderを1つだけTrigger化する。
         // ChargeのStrategyも同じColliderを地形Queryの形状として参照する。
         enemyTriggerMovementMotor =
-            new EnemyTriggerMovementMotor(enemyRigidbody);
+            new EnemyTriggerMovementMotor(enemyRigidbody, enemyData as ChargeEnemyData);
 
         enemyKnockbackMotor =
             new EnemyKnockbackMotor(

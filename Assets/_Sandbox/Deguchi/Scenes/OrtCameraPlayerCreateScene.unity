@@ -3721,6 +3721,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 385f652c3658c254baf718c254e02400, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawAttack
+  traceBindings: []
+  attackAssistSensor: {fileID: 0}
+  assistTarget: {fileID: 0}
+  weakHitCounts: {x: 0, y: 0, z: 0}
+  weakHitTime: {x: 0, y: 0}
+  traceSamples: 0
+  traceFps: 0
+  traceExpansion: 0
   attackParameter: {fileID: 0}
   hitBox: {fileID: 1474968308}
   weakFinisherHitBox: {fileID: 0}

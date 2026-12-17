@@ -227731,6 +227731,67 @@ ParticleSystem:
         m_PostInfinity: 2
         m_RotationOrder: 4
     vectorLabel1_3: W
+--- !u!1001 &1398367524
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 5772968574363460754, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_Name
+      value: PF_BossStab_Left
+      objectReference: {fileID: 0}
+    - target: {fileID: 5772968574363460754, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
 --- !u!1 &1406307049
 GameObject:
   m_ObjectHideFlags: 0
@@ -410327,6 +410388,18 @@ PrefabInstance:
     m_TransformParent: {fileID: 1959312776}
     m_Modifications:
     - target: {fileID: 1062210464413051585, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1062210464413051585, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1062210464413051585, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: m_LocalScale.z
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 1062210464413051585, guid: 2dc259b4466e17244b429253aca00430, type: 3}
       propertyPath: m_LocalPosition.x
       value: -4.5062
       objectReference: {fileID: 0}
@@ -410366,13 +410439,25 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 3336750177684444990, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: looping
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3336750177684444990, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: InitialModule.startSize.scalar
+      value: 6
+      objectReference: {fileID: 0}
+    - target: {fileID: 3336750177684444990, guid: 2dc259b4466e17244b429253aca00430, type: 3}
+      propertyPath: InitialModule.startSizeY.scalar
+      value: 6
+      objectReference: {fileID: 0}
     - target: {fileID: 7891545978497103647, guid: 2dc259b4466e17244b429253aca00430, type: 3}
       propertyPath: m_Name
       value: PF_Boss_Explosion_ver2
       objectReference: {fileID: 0}
     - target: {fileID: 7891545978497103647, guid: 2dc259b4466e17244b429253aca00430, type: 3}
       propertyPath: m_IsActive
-      value: 0
+      value: 1
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -410707,6 +410792,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: PF_BossStab
       objectReference: {fileID: 0}
+    - target: {fileID: 6462936835317087927, guid: 9793b19826db4e94bb33400ffb21a0d2, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -410829,6 +410918,10 @@ PrefabInstance:
     - target: {fileID: 7039008180323022396, guid: 5c1d85ad3224ad5428220fa12a02612d, type: 3}
       propertyPath: m_Name
       value: PF_Boss_ShieldReturn
+      objectReference: {fileID: 0}
+    - target: {fileID: 7039008180323022396, guid: 5c1d85ad3224ad5428220fa12a02612d, type: 3}
+      propertyPath: m_IsActive
+      value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -411556,9 +411649,17 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 6276339159231654236, guid: 4943051f4a95a3e4e8dd0878a2d268f0, type: 3}
+      propertyPath: looping
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 7200227418393362345, guid: 4943051f4a95a3e4e8dd0878a2d268f0, type: 3}
       propertyPath: m_Name
       value: PF_BossSlash
+      objectReference: {fileID: 0}
+    - target: {fileID: 7200227418393362345, guid: 4943051f4a95a3e4e8dd0878a2d268f0, type: 3}
+      propertyPath: m_IsActive
+      value: 1
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -412004,3 +412105,4 @@ SceneRoots:
   - {fileID: 3607070832704940431}
   - {fileID: 6734816454381037554}
   - {fileID: 1855103140049658634}
+  - {fileID: 1398367524}

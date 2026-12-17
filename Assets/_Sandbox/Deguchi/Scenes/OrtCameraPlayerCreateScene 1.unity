@@ -4914,6 +4914,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: PF_BossStab_Left
       objectReference: {fileID: 0}
+    - target: {fileID: 5772968574363460754, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 6526167452864305740, guid: 5d4dc127c0fb67e4195a117b2cf29afc, type: 3}
       propertyPath: m_LocalPosition.x
       value: -2.3

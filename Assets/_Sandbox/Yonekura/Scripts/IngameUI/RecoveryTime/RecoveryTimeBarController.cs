@@ -36,10 +36,14 @@ public class RecoveryTimeBarController : MonoBehaviour
             return;
         }
 
-        previousHealth = playerHealth.CurrentHealth;
-
         // 通常時はバーをMAXにする。
         SetFillAmount(1f);
+    }
+
+    private void Start()
+    {
+        // PlayerHealthの初期化が完了してから現在HPを取得する。
+        previousHealth = playerHealth.CurrentHealth;
     }
 
     private void OnEnable()

@@ -81,6 +81,7 @@ namespace Project.InGame.Boss
         private GameObject defeatEffect;
         private BossTurnState turnState;
         private BossFacingSettle facingSettle;
+        private BossDamageFlash[] damageFlashes;
 
         private EnemyPlayerReference playerReference;
         private Transform boundPlayer;
@@ -191,6 +192,7 @@ namespace Project.InGame.Boss
 
             Health = GetComponent<BossHealth>();
             Shield = GetComponent<BossShieldController>();
+            damageFlashes = GetComponentsInChildren<BossDamageFlash>(true);
 
             attackHitboxes ??= GetComponent<BossAttackHitboxController>();
             attackVisuals ??= GetComponent<BossAttackVisualController>();
@@ -830,7 +832,11 @@ namespace Project.InGame.Boss
         internal void BeginFacingSettle()
         {
             if (visualRoot != null && facingSettleShader != null && facingSettleShader.isSupported)
+            {
+                // 点滅を一旦戻してから、振り向き用の一時マテリアルを適用する。
+                SetDamageFlashesSuspended(true);
                 facingSettle = new BossFacingSettle(visualRoot, facingSettleShader);
+            }
 
             ApplyFacing(facing.TargetDirection);
         }
@@ -883,8 +889,21 @@ namespace Project.InGame.Boss
 
         private void EndFacingSettle()
         {
-            facingSettle?.Release();
+            if (facingSettle == null)
+                return;
+
+            facingSettle.Release();
             facingSettle = null;
+            SetDamageFlashesSuspended(false);
+        }
+
+        private void SetDamageFlashesSuspended(bool suspended)
+        {
+            foreach (BossDamageFlash flash in damageFlashes)
+            {
+                if (flash != null)
+                    flash.SetSuspended(suspended);
+            }
         }
 
         /// <summary>

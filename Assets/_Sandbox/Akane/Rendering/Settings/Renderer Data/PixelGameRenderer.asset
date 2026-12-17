@@ -172,6 +172,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerAutoRecoveryScreenFeature
   m_Active: 1
   effectMaterial: {fileID: 2100000, guid: 49a284c3e92e4fd4bc58f1756c7474a6, type: 2}
+  particleMaxHeight: 360
 --- !u!114 &2741325399967955328
 MonoBehaviour:
   m_ObjectHideFlags: 0

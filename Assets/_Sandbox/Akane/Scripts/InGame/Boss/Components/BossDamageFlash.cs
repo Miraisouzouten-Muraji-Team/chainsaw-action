@@ -21,6 +21,7 @@ namespace Project.InGame.Boss
         private float remaining;
         private float elapsed;
         private bool showingWhite;
+        private bool suspended;
 
         private sealed class FlashPart
         {
@@ -40,50 +41,72 @@ namespace Project.InGame.Boss
 
         public void Play()
         {
-            if (!isActiveAndEnabled || whiteMaterial == null || targetRenderers == null || duration <= 0f)
+            if (!isActiveAndEnabled || whiteMaterial == null || whiteMaterial.shader == null ||
+                !whiteMaterial.shader.isSupported || targetRenderers == null || duration <= 0f)
                 return;
 
             // 連続被弾では点滅の間隔を保ち、終了時刻を延ばす。
-            if (activeParts.Count == 0)
-            {
-                foreach (Renderer target in targetRenderers)
-                {
-                    if (target == null || !target.enabled || !target.gameObject.activeInHierarchy)
-                        continue;
-
-                    Material[] original = target.sharedMaterials;
-                    if (original.Length == 0)
-                        continue;
-
-                    var part = new FlashPart
-                    {
-                        Renderer = target,
-                        OriginalMaterials = original,
-                        WhiteMaterials = new Material[original.Length],
-                        RendererBlock = new MaterialPropertyBlock(),
-                        SlotBlocks = new MaterialPropertyBlock[original.Length]
-                    };
-                    target.GetPropertyBlock(part.RendererBlock);
-                    for (int i = 0; i < original.Length; i++)
-                    {
-                        part.WhiteMaterials[i] = whiteMaterial;
-                        part.SlotBlocks[i] = new MaterialPropertyBlock();
-                        target.GetPropertyBlock(part.SlotBlocks[i], i);
-                    }
-                    activeParts.Add(part);
-                }
-
-                if (activeParts.Count == 0)
-                    return;
-
-                SetWhite(true);
-            }
             remaining = duration;
+            if (!suspended && activeParts.Count == 0)
+                BeginFlash();
+        }
+
+        internal void SetSuspended(bool value)
+        {
+            if (suspended == value)
+                return;
+
+            suspended = value;
+            if (suspended)
+            {
+                SetWhite(false);
+                activeParts.Clear();
+                elapsed = 0f;
+            }
+            else if (remaining > 0f && isActiveAndEnabled)
+            {
+                BeginFlash();
+            }
+        }
+
+        private void BeginFlash()
+        {
+            foreach (Renderer target in targetRenderers)
+            {
+                if (target == null || !target.enabled || !target.gameObject.activeInHierarchy)
+                    continue;
+
+                Material[] original = target.sharedMaterials;
+                if (original.Length == 0)
+                    continue;
+
+                var part = new FlashPart
+                {
+                    Renderer = target,
+                    OriginalMaterials = original,
+                    WhiteMaterials = new Material[original.Length],
+                    RendererBlock = new MaterialPropertyBlock(),
+                    SlotBlocks = new MaterialPropertyBlock[original.Length]
+                };
+                target.GetPropertyBlock(part.RendererBlock);
+                for (int i = 0; i < original.Length; i++)
+                {
+                    part.WhiteMaterials[i] = whiteMaterial;
+                    part.SlotBlocks[i] = new MaterialPropertyBlock();
+                    target.GetPropertyBlock(part.SlotBlocks[i], i);
+                }
+                activeParts.Add(part);
+            }
+
+            if (activeParts.Count > 0)
+                SetWhite(true);
+            else
+                Stop();
         }
 
         private void Update()
         {
-            if (remaining <= 0f)
+            if (suspended || remaining <= 0f)
                 return;
 
             remaining -= Time.deltaTime;

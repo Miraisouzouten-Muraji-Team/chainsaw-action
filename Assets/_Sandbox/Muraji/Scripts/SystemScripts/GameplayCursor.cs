@@ -1,50 +1,73 @@
+
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.InputSystem;
 
+/// <summary>
+/// マウスカーソルの表示・非表示を管理するクラス。
+/// Cキーで表示状態を切り替える。
+/// </summary>
 public static class GameplayCursor
 {
-    private const string TITLE_PATH = "Assets/_Project/Scenes/TitleScene.unity";
-    private const string STAGE_1_PATH = "Assets/_Project/Scenes/Stage1.unity";
-    private const string STAGE_2_PATH = "Assets/_Project/Scenes/Stage2.unity";
-    private const string SELECTSCENE_PATH = "Assets/_Sandbox/Yonekura/Scenes/SelectScene.unity";
-    private const string STORYSCENE_PATH = "Assets/_Sandbox/Yonekura/Scenes/StoryScene.unity";
-    private const string LOADSCENE_PATH = "Assets/_Sandbox/Honjo/LoadSystem/LoadScene.unity";
+    // 現在のカーソル表示状態
+    private static bool m_isCursorVisible = false;
 
-    // 最初のシーンに表示状態を適用し、以降のシーン切り替えと終了を監視する。
+    // 最初のシーンに表示状態を適用し、入力監視と終了処理を登録する。
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Initialize()
     {
         SceneManager.activeSceneChanged -= OnActiveSceneChanged;
         SceneManager.activeSceneChanged += OnActiveSceneChanged;
+
         Application.quitting -= RestoreCursorOnQuit;
         Application.quitting += RestoreCursorOnQuit;
 
-        ApplySceneCursor(SceneManager.GetActiveScene());
+        InputSystem.onAfterUpdate -= CheckCursorInput;
+        InputSystem.onAfterUpdate += CheckCursorInput;
+
+        // ゲーム開始時はカーソルを非表示にする。
+        SetCursorVisible(false);
     }
 
-    // 切り替え先のシーンに合わせてカーソルの表示状態を更新する。
+    // Cキーの入力を監視する。
+    private static void CheckCursorInput()
+    {
+        if (Keyboard.current == null)
+            return;
+
+        // Cキーが押された瞬間に表示状態を切り替える。
+        if (Keyboard.current.cKey.wasPressedThisFrame)
+        {
+            SetCursorVisible(!m_isCursorVisible);
+        }
+    }
+
+    // カーソルの表示状態を変更する。
+    private static void SetCursorVisible(bool isVisible)
+    {
+        m_isCursorVisible = isVisible;
+
+        Cursor.visible = m_isCursorVisible;
+
+        // 表示中はロック解除、非表示中は画面中央にロックする。
+        Cursor.lockState = m_isCursorVisible
+            ? CursorLockMode.None
+            : CursorLockMode.Locked;
+    }
+
+    // シーン切り替え時はカーソルの状態を維持する。
     private static void OnActiveSceneChanged(Scene previousScene, Scene nextScene)
     {
-        ApplySceneCursor(nextScene);
+        SetCursorVisible(m_isCursorVisible);
     }
 
-    // プレイ用のシーンではカーソルを隠し、タイトルなどでは操作できる状態に戻す。
-    private static void ApplySceneCursor(Scene scene)
-    {
-        bool isGameplay = scene.path == TITLE_PATH || scene.path == STAGE_1_PATH || scene.path == STAGE_2_PATH ||
-            scene.path == SELECTSCENE_PATH || scene.path == STORYSCENE_PATH || scene.path == LOADSCENE_PATH;
-
-        if (!isGameplay)
-            Cursor.lockState = CursorLockMode.None;
-
-        Cursor.visible = !isGameplay;
-    }
-
-    // ゲーム終了時にカーソルを再表示し、登録したイベントを解除する。
+    // ゲーム終了時にカーソルを再表示する。
     private static void RestoreCursorOnQuit()
     {
+        InputSystem.onAfterUpdate -= CheckCursorInput;
         SceneManager.activeSceneChanged -= OnActiveSceneChanged;
         Application.quitting -= RestoreCursorOnQuit;
+
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
     }

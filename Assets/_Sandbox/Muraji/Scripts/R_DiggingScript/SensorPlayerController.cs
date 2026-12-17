@@ -1023,7 +1023,8 @@ public class SensorPlayerController : MonoBehaviour
         TryRecoverMissedCeilingContact();
 
         // 本体を壁から戻したステップでも、アクセルと各硬直の更新は続ける。
-        bool recoveredFromWall = TryRecoverFromWallPenetration(out var wallRecovery);
+        bool recoveredFromWall = TryRecoverFromWallPenetration(out var wallRecovery,
+            allowShallowSlopeContact: true);
 
         wallRecoveryStepDistance = playerRigidbody.linearVelocity.magnitude * deltaTime;
 
@@ -2731,7 +2732,7 @@ public class SensorPlayerController : MonoBehaviour
         }
     }
 
-    // 通常接地中の移動速度を斜面に沿わせ、地面へ軽く押し付ける。
+    // 通常接地中の移動速度を斜面に沿わせ、下りと停止時の接地を補助する。
     private void ApplyGroundSlopeMovement(
         ref Vector3 velocity,
         bool isKnockbackActive)
@@ -2757,13 +2758,10 @@ public class SensorPlayerController : MonoBehaviour
             0f).normalized;
 
         // 通常移動と攻撃の踏み込みを合わせた速度を、斜面方向へ向ける。
-        float moveSpeed = velocity.x;
-
-        velocity =
-            tangent * moveSpeed -
-            groundNormal * Mathf.Max(
-                0f,
-                playerParameter.slopeGroundStickSpeed);
+        velocity = tangent * velocity.x;
+        // 上りでは接線方向の移動だけで接地できる。坂へ押し込むと次の更新で押し戻しが起きる。
+        if (velocity.y <= 0f)
+            velocity -= groundNormal * Mathf.Max(0f, playerParameter.slopeGroundStickSpeed);
 
         ascentStartSpeed = 0f;
         fallElapsedTime = 0f;
@@ -3510,7 +3508,8 @@ public class SensorPlayerController : MonoBehaviour
 
     // 本体の重なりを直接照会し、壁の外か直前に通れた位置へ戻す。
     private bool TryRecoverFromWallPenetration(
-        out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery)
+        out (float normalX, Vector3 offset, bool wedged, Vector3 stageNormal) recovery,
+        bool allowShallowSlopeContact = false)
     {
         recovery = default;
         if (!isActiveAndEnabled || IsImpactFrameFrozen || playerRigidbody.isKinematic)
@@ -3528,7 +3527,8 @@ public class SensorPlayerController : MonoBehaviour
 
         Vector3 position = playerRigidbody.position;
         if (TryFindStageSeparation(position, bodyBounds, allowX, allowY, out Vector3 separation,
-                recordCeilingContact: true))
+                recordCeilingContact: true,
+                allowShallowSlopeContact: allowShallowSlopeContact && allowY && !impactConstraintsHeld))
             return TryResolveStagePenetration(position, bodyBounds, allowX, allowY, separation, out recovery);
 
         int terrainLayers = playerParameter.groundRayLayers.value | ResolvedImpactTerrainLayers |
@@ -3616,9 +3616,9 @@ public class SensorPlayerController : MonoBehaviour
             TryApplyStageRecovery(position, previous, out recovery);
     }
 
-    // 本体とStageの実形状を照会し、正の重なりなら深さにかかわらず補正量を求める。
+    // 本体とStageの実形状を照会し、直接解消する必要がある重なりの補正量を求める。
     private bool TryFindStageSeparation(Vector3 position, Bounds bounds, bool allowX, bool allowY,
-        out Vector3 separation, bool recordCeilingContact = false)
+        out Vector3 separation, bool recordCeilingContact = false, bool allowShallowSlopeContact = false)
     {
         separation = Vector3.zero;
         if (strictStageLayers == 0)
@@ -3642,6 +3642,11 @@ public class SensorPlayerController : MonoBehaviour
                         out Vector3 direction, out float depth) || depth <= 0f)
                     continue;
 
+                // 通常の物理更新では、坂のごく浅い接触はRigidbodyの衝突解決に任せる。
+                // 壁・天井・深い重なりと、座標変更後の検証には従来の押し出しを使う。
+                if (allowShallowSlopeContact && IsShallowWalkableSlopeContact(body, terrain, direction, depth))
+                    continue;
+
                 hasOverlap = true;
                 if (recordCeilingContact)
                     TryRecordStageCeilingPenetration(body, terrain, offset, direction, depth);
@@ -3656,6 +3661,17 @@ public class SensorPlayerController : MonoBehaviour
         }
 
         return hasOverlap;
+    }
+
+    // 接触余白内で、通常移動が可能な上向きの斜面かを確認する。
+    private bool IsShallowWalkableSlopeContact(Collider body, Collider terrain, Vector3 direction, float depth)
+    {
+        float contactTolerance = Mathf.Min(WALL_RECOVERY_CLEARANCE, body.contactOffset + terrain.contactOffset);
+        if (depth > contactTolerance || Mathf.Abs(direction.z) > 0.5f || direction.y <= 0f)
+            return false;
+
+        Vector3 normal = new Vector3(direction.x, direction.y, 0f).normalized;
+        return normal.y >= GroundNormalThreshold && normal.y < playerParameter.flatGroundNormalY;
     }
 
     // 押し出す前の実際の重なりを使い、物理通知がなくてもジャンプの天井接触を確定する。

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -7,6 +8,17 @@ using UnityEngine.SceneManagement;
 [DisallowMultipleComponent]
 public sealed class EnemyRespawnManager : MonoBehaviour
 {
+    // 既存の増援コンポーネントの公開メソッドには再登録・再起動がないため、復活時だけ参照する。
+    private const BindingFlags PRIVATE_INSTANCE = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly FieldInfo initialEnemiesField =
+        typeof(EnemySpawnArea).GetField("initialEnemies", PRIVATE_INSTANCE);
+    private static readonly FieldInfo spawnersField =
+        typeof(EnemySpawnArea).GetField("spawners", PRIVATE_INSTANCE);
+    private static readonly FieldInfo areaTriggeredField =
+        typeof(EnemySpawnArea).GetField("hasTriggered", PRIVATE_INSTANCE);
+    private static readonly FieldInfo spawnerSpawnedField =
+        typeof(EnemySpawner).GetField("hasSpawned", PRIVATE_INSTANCE);
+
     [Tooltip("再生前に、復活時に開始状態へ戻すLayerを選択します。個々の敵・Prefabの登録は不要です。対象のルートと、そのすべての子をまとめて初期化します。プレイヤー・この管理オブジェクトは除外します。")]
     [SerializeField] private LayerMask resetLayers;
 
@@ -14,6 +26,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
     {
         public GameObject Template;
         public GameObject Current;
+        public EnemyHealth[] CurrentEnemyHealth;
         public EnemyDeathNotifier[] OriginalEnemyNotifiers;
         public Transform Parent;
         public Vector3 LocalPosition;
@@ -97,6 +110,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
             {
                 Template = template,
                 Current = target,
+                CurrentEnemyHealth = target.GetComponentsInChildren<EnemyHealth>(true),
                 OriginalEnemyNotifiers = target.GetComponentsInChildren<EnemyDeathNotifier>(true),
                 Parent = source.parent,
                 LocalPosition = source.localPosition,
@@ -175,6 +189,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
             }
 
             restoredEnemyNotifiers.Clear();
+            var restoredEnemyHealth = new Dictionary<EnemyHealth, EnemyHealth>();
             // 全対象の位置・親・スケールを先に戻してから有効化し、初期化時の配置をそろえる。
             foreach (Snapshot snapshot in snapshots)
             {
@@ -207,6 +222,11 @@ public sealed class EnemyRespawnManager : MonoBehaviour
                 EnemyDeathNotifier[] restoredNotifiers = restored.GetComponentsInChildren<EnemyDeathNotifier>(true);
                 for (int i = 0; i < snapshot.OriginalEnemyNotifiers.Length; i++)
                     restoredEnemyNotifiers.Add(snapshot.OriginalEnemyNotifiers[i], restoredNotifiers[i]);
+                // 直前の個体をキーにする。復活を繰り返して参照が更新済みでも同じ枠へ紐付ける。
+                EnemyHealth[] restoredHealth = restored.GetComponentsInChildren<EnemyHealth>(true);
+                for (int i = 0; i < snapshot.CurrentEnemyHealth.Length; i++)
+                    restoredEnemyHealth.Add(snapshot.CurrentEnemyHealth[i], restoredHealth[i]);
+                snapshot.CurrentEnemyHealth = restoredHealth;
                 snapshot.Current = restored;
                 replacements.Add(restored);
             }
@@ -216,11 +236,64 @@ public sealed class EnemyRespawnManager : MonoBehaviour
 
             // 復元した敵を物理検索できるようにしてから、条件の再登録を通知する。
             Physics.SyncTransforms();
+            RebindEnemySpawnAreas(restoredEnemyHealth);
             LayerObjectsReset?.Invoke(this);
         }
         finally
         {
             resetting = false;
+        }
+    }
+
+    // 未クリアのエリアで、初期敵の死亡監視とスポナーの起動状態を復活前の個体から引き継ぎ直す。
+    private void RebindEnemySpawnAreas(Dictionary<EnemyHealth, EnemyHealth> restoredEnemyHealth)
+    {
+        if (restoredEnemyHealth.Count == 0) return;
+
+        if (initialEnemiesField == null || spawnersField == null ||
+            areaTriggeredField == null || spawnerSpawnedField == null)
+        {
+            Debug.LogError("増援の再登録に必要な項目が見つかりません。EnemySpawnAreaとEnemySpawnerの実装を確認してください。", this);
+            return;
+        }
+
+        foreach (EnemySpawnArea area in Object.FindObjectsByType<EnemySpawnArea>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (area.gameObject.scene != gameObject.scene || IsRetiredByReset(area)) continue;
+
+            if (area.TryGetComponent(out BattleAreaEnemiesCondition condition) && condition.IsCompleted)
+                continue;
+
+            var initialEnemies = (List<EnemyHealth>)initialEnemiesField.GetValue(area);
+            if (initialEnemies == null) continue;
+
+            bool replaced = false;
+            bool wasActive = area.isActiveAndEnabled;
+            for (int i = 0; i < initialEnemies.Count; i++)
+            {
+                EnemyHealth previous = initialEnemies[i];
+                // Unityの破棄済み判定ではなく、実際に参照が入っているかを確認する。
+                if (ReferenceEquals(previous, null) ||
+                    !restoredEnemyHealth.TryGetValue(previous, out EnemyHealth restored)) continue;
+
+                if (!replaced && wasActive) area.enabled = false;
+                initialEnemies[i] = restored;
+                replaced = true;
+            }
+            if (!replaced) continue;
+
+            // 第2フェーズ中に死亡した場合も、第1フェーズ全滅で再度増援を出せるようにする。
+            areaTriggeredField.SetValue(area, false);
+            var spawners = (List<EnemySpawner>)spawnersField.GetValue(area);
+            if (spawners != null)
+            {
+                foreach (EnemySpawner spawner in spawners)
+                    if (spawner != null) spawnerSpawnedField.SetValue(spawner, false);
+            }
+
+            // OnEnableで既存の登録処理を使い、更新済みの初期敵の死亡を監視する。
+            if (wasActive) area.enabled = true;
         }
     }
 

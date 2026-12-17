@@ -294,7 +294,7 @@ Transform:
   m_GameObject: {fileID: 1220468606656616108}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -2.5, y: 2, z: 0}
+  m_LocalPosition: {x: -0.893, y: 1.69, z: -0.3}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -2237,6 +2237,18 @@ MonoBehaviour:
     m_Bits: 128
   groundRayHeight: 1
   groundRayDistance: 50
+--- !u!114 &9073460919425799841
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8411000464735059551}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 64dfc453db414d90ad2164eed0d12cec, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossShieldDigging
 --- !u!114 &5837329782636173046
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2434,18 +2446,6 @@ MonoBehaviour:
   localOutward: {x: -1, y: 0, z: 0}
   negativeX: {fileID: 3723941151820913941}
   positiveX: {fileID: 4315303144889125324}
---- !u!114 &9073460919425799841
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 8411000464735059551}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 64dfc453db414d90ad2164eed0d12cec, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossShieldDigging
 --- !u!1 &9073460919425799842
 GameObject:
   m_ObjectHideFlags: 0
@@ -2510,7 +2510,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 22ea802b0c12c274f9c13c586b5a4e50, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ChainsawContactZone
   allowEnemyDigging: 1
   allowAttack: 0

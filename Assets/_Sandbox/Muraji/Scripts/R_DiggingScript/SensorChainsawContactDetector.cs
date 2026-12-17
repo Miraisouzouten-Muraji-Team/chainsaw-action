@@ -66,6 +66,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
     private Rigidbody ownerBody;
     private readonly List<Collider> ceilingBodyColliders = new List<Collider>();
     private float ceilingBodyContactOffset;
+    private int wallEntryStageLayers;
+    private const float WALL_ENTRY_SKIN = 0.005f;
     private const float CEILING_FOLLOW_SKIN = 0.005f;
     private const float CEILING_SEAM_SAMPLE_SPACING = 0.05f;
     private const float CEILING_SEAM_SIDE_PROBE = 0.008f;
@@ -301,6 +303,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
             ownerRoot = transform;
         }
 
+        // 壁用Triggerへの位置合わせでは、閉じた扉を含むステージ本体を必ず照会する。
+        wallEntryStageLayers = LayerMask.GetMask("StageCollider", "StageObject");
         configured =
             sensorRoot != null &&
             sensorRoot != ownerRoot &&
@@ -1467,33 +1471,73 @@ public class SensorChainsawContactDetector : MonoBehaviour
         if (normal.x * facing >= -0.1f) return true;
         Vector3 point = target.ClosestPoint(sensorCenter);
         Vector3 origin = new Vector3(ownerRoot.position.x, sensorCenter.y, sensorCenter.z);
-        if (!IsBlocked(origin, point, target))
+        if (!IsBlocked(origin, point, target) &&
+            TryGetSafeWallEntryPosition(target, zone, normal, out _))
             Consider(target, null, ChainsawSurface.Wall, point, normal,
                 preferred, currentSurface, ref contact, ref bestScore);
         return true;
     }
 
-    // 壁用Triggerへの食い込み開始時だけ、設定された本体の進入位置へ合わせる。
+    // 食い込み開始時と盾の追従時に、直前の姿勢で再確認してから本体を移動する。
     public void ApplyWallEntryPosition(Collider target)
     {
         ChainsawContactZone zone = ChainsawContactZone.GetZone(target);
-        if (zone == null || ownerRoot == null || !zone.TryGetWallNormal(target, out Vector3 normal)) return;
-        Vector3 currentPosition = ownerBody != null ? ownerBody.position : ownerRoot.position;
-        if (!zone.TryGetEntryPosition(currentPosition, out Vector3 position))
+        if (zone == null || !zone.TryGetWallNormal(target, out Vector3 normal) ||
+            !TryGetSafeWallEntryPosition(target, zone, normal, out Vector3 position))
+            return;
+
+        ownerBody.position = position;
+        Physics.SyncTransforms();
+    }
+
+    // 専用マーカーと盾の自動位置合わせの両方で、本体が通れる候補だけを返す。
+    private bool TryGetSafeWallEntryPosition(Collider target, ChainsawContactZone zone,
+        Vector3 normal, out Vector3 position)
+    {
+        position = default;
+        if (ownerRoot == null || !TryGetCeilingBodyBounds(out Bounds bodyBounds)) return false;
+
+        Vector3 currentPosition = ownerBody.position;
+        if (!zone.TryGetEntryPosition(currentPosition, out position))
         {
             // メッシュ原点ではなく、盾とプレイヤー本体の実際のCollider範囲から外側の位置を求める。
             // 移動先が未設定・盾自身・プレイヤー自身でも、盾の中心へ埋まらせない。
-            if (!TryGetCeilingBodyBounds(out Bounds bodyBounds)) return;
             Bounds wallBounds = target.bounds;
             float wallFaceX = normal.x < 0f ? wallBounds.min.x : wallBounds.max.x;
             float bodyFaceX = bodyBounds.center.x - normal.x * bodyBounds.extents.x;
-            float clearance = Mathf.Max(0.005f, ceilingBodyContactOffset);
+            float clearance = Mathf.Max(WALL_ENTRY_SKIN, ceilingBodyContactOffset);
             position = currentPosition;
             position.x += wallFaceX - bodyFaceX + normal.x * clearance;
         }
-        if (ownerBody != null) ownerBody.position = position;
-        else ownerRoot.position = position;
-        Physics.SyncTransforms();
+        return IsWallEntryPathClear(bodyBounds, position - currentPosition);
+    }
+
+    // 盾が横に倒れて目標点が扉の反対側へ飛んでも、途中の地形を越えさせない。
+    private bool IsWallEntryPathClear(Bounds body, Vector3 delta)
+    {
+        int layers = TerrainLayerMask | wallEntryStageLayers;
+        if (layers == 0) return false;
+        Vector3 half = body.extents;
+        // 接地したまま横に動けるよう、上下の接触余白だけを除く。
+        half.y = Mathf.Max(POINT_TOLERANCE, half.y - WALL_ENTRY_SKIN);
+        Vector3 end = body.center + delta;
+        if (delta.y == 0f)
+        {
+            // 横移動では始点の中心から移動先の全幅までを一度に照会する。
+            // 扉に接した状態からの移動でも、開始時の重なりでCastが抜けない。
+            float left = Mathf.Min(body.center.x, end.x - half.x);
+            float right = Mathf.Max(body.center.x, end.x + half.x);
+            end.x = (left + right) * 0.5f;
+            half.x = (right - left) * 0.5f;
+        }
+        else
+        {
+            // 高さも指定するマーカーでは、斜めの経路と到達位置を別々に調べる。
+            if (Physics.BoxCast(body.center, half, delta.normalized, Quaternion.identity,
+                delta.magnitude, layers, QueryTriggerInteraction.Ignore))
+                return false;
+        }
+        return !Physics.CheckBox(end, half, Quaternion.identity, layers, QueryTriggerInteraction.Ignore);
     }
 
     private void CollectWallContact(
@@ -1535,7 +1579,8 @@ public class SensorChainsawContactDetector : MonoBehaviour
 
             ChainsawContactZone zone = ChainsawContactZone.GetZone(hit.collider);
             bool isWallZone = zone != null &&
-                zone.TryGetWallNormal(hit.collider, out _);
+                zone.TryGetWallNormal(hit.collider, out Vector3 zoneOutward) &&
+                TryGetSafeWallEntryPosition(hit.collider, zone, zoneOutward, out _);
             if (hit.collider.isTrigger ? !isWallZone :
                 (contactDetectorParameter.TerrainLayers.value & (1 << hit.collider.gameObject.layer)) == 0)
                 continue;

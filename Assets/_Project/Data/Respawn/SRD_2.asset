@@ -26,10 +26,10 @@ MonoBehaviour:
     position: {x: 456.05, y: 12.149998, z: 0}
     faceRight: 0
   - areaNumber: 5
-    position: {x: 584.09, y: 12.179998, z: 0}
+    position: {x: 586.09, y: 12.1799965, z: 0}
     faceRight: 0
   - areaNumber: 6
-    position: {x: 753.20013, y: 17.29, z: 0}
+    position: {x: 755.20013, y: 17.289999, z: 0}
     faceRight: 0
   - areaNumber: 7
     position: {x: 906.2802, y: 59.199997, z: 0}

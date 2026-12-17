@@ -2,13 +2,8 @@ using System;
 using UnityEngine;
 
 /// <summary>
-/// Enemyが発射する共通Projectile。
-/// 発射時に確定した方向へ直進し、Player命中時のダメージ通知とPlayer・Stage命中後の消滅を担当する。
+/// Enemyが発射する共通の直進弾。Player・Stage命中時と寿命切れでプールへ戻る。
 /// </summary>
-/// <remarks>
-/// Playerと指定したStage Layer以外のColliderとの接触では消滅しない。
-/// 発射数、発射間隔、命中精度、照準表示は担当しない。
-/// </remarks>
 [RequireComponent(typeof(Rigidbody))]
 public sealed class EnemyProjectile : MonoBehaviour
 {
@@ -31,192 +26,137 @@ public sealed class EnemyProjectile : MonoBehaviour
     private LayerMask stageCollisionMask;
 
     public LayerMask StageCollisionMask => stageCollisionMask;
+    internal float LifeTime => lifeTime;
 
     private Rigidbody projectileRigidbody;
     private Collider[] projectileColliders;
-
+    private TrailRenderer[] trails;
+    private bool[] trailEmission;
+    private Collider[] ownerColliders;
     private EnemyPlayerReference playerReference;
     private ScriptableObject attackData;
-
+    private double expirationTime;
     private float damage;
-    private bool isInitialized;
+    private bool isInFlight;
     private bool hasResolvedHit;
 
-    private void Awake()
+    internal void CacheComponents()
     {
-        projectileRigidbody =
-            GetComponent<Rigidbody>();
+        if (projectileRigidbody != null)
+            return;
 
-        projectileColliders =
-            GetComponentsInChildren<Collider>(
-                true);
+        projectileRigidbody = GetComponent<Rigidbody>();
+        projectileColliders = GetComponentsInChildren<Collider>(true);
+        if (projectileColliders.Length == 0)
+            throw new InvalidOperationException($"{nameof(EnemyProjectile)}には{nameof(Collider)}が必要です。");
+
+        trails = GetComponentsInChildren<TrailRenderer>(true);
+        trailEmission = new bool[trails.Length];
+        for (int i = 0; i < trails.Length; i++)
+        {
+            trailEmission[i] = trails[i].emitting;
+            trails[i].emitting = false;
+        }
     }
 
-    /// <summary>
-    /// 発射方向と今回の攻撃情報を確定し、Projectileを発射する。
-    /// </summary>
-    /// <param name="direction">
-    /// 発射時に確定したワールド方向。発射後はPlayerを追尾しない。
-    /// </param>
-    /// <param name="ignoredOwnerColliders">
-    /// 発射元Enemy自身との衝突だけを無効化するためのCollider一覧。
-    /// </param>
-    public void Initialize(
-        Vector3 direction,
-        ScriptableObject attackData,
-        float damage,
-        EnemyPlayerReference playerReference,
-        Collider[] ignoredOwnerColliders)
+    internal void Launch(Vector3 position, Quaternion rotation, Vector3 direction,
+        ScriptableObject data, float shotDamage, EnemyPlayerReference targetReference, Collider[] ignoredOwnerColliders)
     {
-        if (direction.sqrMagnitude <=
-            DIRECTION_EPSILON * DIRECTION_EPSILON)
-        {
-            throw new ArgumentException(
-                "Projectileの発射方向が0です。",
-                nameof(direction));
-        }
+        if (direction.sqrMagnitude <= DIRECTION_EPSILON * DIRECTION_EPSILON)
+            throw new ArgumentException("Projectileの発射方向が0です。", nameof(direction));
 
-        this.attackData =
-            attackData
-            ? attackData
-            : throw new ArgumentNullException(
-                nameof(attackData));
+        attackData = data ? data : throw new ArgumentNullException(nameof(data));
+        playerReference = targetReference ?? throw new ArgumentNullException(nameof(targetReference));
+        damage = Mathf.Max(0f, shotDamage);
+        ownerColliders = ignoredOwnerColliders;
+        hasResolvedHit = false;
+        expirationTime = Time.timeAsDouble + Mathf.Max(0f, lifeTime);
 
-        this.playerReference =
-            playerReference
-            ?? throw new ArgumentNullException(
-                nameof(playerReference));
+        transform.SetPositionAndRotation(position, rotation);
+        gameObject.SetActive(true);
+        SetOwnerCollisionIgnored(true);
 
-        this.damage =
-            Mathf.Max(
-                0f,
-                damage);
-
-        if (projectileColliders == null ||
-            projectileColliders.Length == 0)
-        {
-            throw new InvalidOperationException(
-                $"{nameof(EnemyProjectile)}には{nameof(Collider)}が必要です。");
-        }
-
-        IgnoreOwnerCollisions(
-            ignoredOwnerColliders);
-
-        // Projectileは仕様上直進弾なので、PrefabのGravity / Kinematic設定に依存させない。
         projectileRigidbody.isKinematic = false;
         projectileRigidbody.useGravity = false;
-        projectileRigidbody.collisionDetectionMode =
-            CollisionDetectionMode.ContinuousDynamic;
-        projectileRigidbody.linearVelocity =
-            direction.normalized *
-            movementSpeed;
+        projectileRigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        projectileRigidbody.angularVelocity = Vector3.zero;
+        projectileRigidbody.linearVelocity = direction.normalized * movementSpeed;
+        projectileRigidbody.WakeUp();
 
-        isInitialized = true;
-
-        if (lifeTime <= 0f)
+        for (int i = 0; i < trails.Length; i++)
         {
-            Destroy(gameObject);
-            return;
+            trails[i].Clear();
+            trails[i].emitting = trailEmission[i];
         }
 
-        Destroy(
-            gameObject,
-            lifeTime);
+        isInFlight = true;
     }
 
-    private void OnTriggerEnter(
-        Collider other)
+    internal bool IsReadyToReturn(double now) => !isInFlight || hasResolvedHit || now >= expirationTime;
+
+    internal void ResetForPool()
     {
-        ResolveHit(
-            other);
-    }
-
-    private void OnCollisionEnter(
-        Collision collision)
-    {
-        ResolveHit(
-            collision?.collider);
-    }
-
-    private void ResolveHit(
-        Collider hitCollider)
-    {
-        if (!isInitialized ||
-            hasResolvedHit ||
-            hitCollider == null)
+        isInFlight = false;
+        hasResolvedHit = false;
+        expirationTime = 0;
+        if (gameObject.activeSelf)
         {
-            return;
-        }
-
-        bool isPlayerHit =
-            playerReference.IsPlayerCollider(
-                hitCollider);
-
-        bool isStageHit =
-            (stageCollisionMask.value &
-             (1 << hitCollider.gameObject.layer)) != 0;
-
-        if (!isPlayerHit &&
-            !isStageHit)
-        {
-            return;
-        }
-
-        hasResolvedHit = true;
-
-        // Stage命中時にはダメージを送らず、Projectileのみ消滅させる。
-        if (isPlayerHit &&
-            playerReference.TryGetAttackHitReceiver(
-                requireActiveAndEnabled: true,
-                out IAttackHitReceiver playerAttackHitReceiver,
-                out _))
-        {
-            playerAttackHitReceiver.ReceiveAttackHit(
-                new EnemyAttackHitData(
-                    attackData,
-                    damage));
-        }
-
-        Destroy(gameObject);
-    }
-
-    private void IgnoreOwnerCollisions(
-        Collider[] ignoredOwnerColliders)
-    {
-        if (ignoredOwnerColliders == null ||
-            projectileColliders == null)
-        {
-            return;
-        }
-
-        for (int projectileIndex = 0;
-             projectileIndex < projectileColliders.Length;
-             projectileIndex++)
-        {
-            Collider projectileCollider =
-                projectileColliders[projectileIndex];
-
-            if (projectileCollider == null)
+            SetOwnerCollisionIgnored(false);
+            projectileRigidbody.linearVelocity = Vector3.zero;
+            projectileRigidbody.angularVelocity = Vector3.zero;
+            for (int i = 0; i < trails.Length; i++)
             {
-                continue;
+                trails[i].emitting = false;
+                trails[i].Clear();
             }
 
-            for (int ownerIndex = 0;
-                 ownerIndex < ignoredOwnerColliders.Length;
-                 ownerIndex++)
+            gameObject.SetActive(false);
+        }
+
+        ownerColliders = null;
+        playerReference = null;
+        attackData = null;
+        damage = 0;
+    }
+
+    private void OnTriggerEnter(Collider other) => ResolveHit(other);
+
+    private void OnCollisionEnter(Collision collision) => ResolveHit(collision?.collider);
+
+    private void ResolveHit(Collider hitCollider)
+    {
+        if (!isInFlight || hasResolvedHit || hitCollider == null)
+            return;
+
+        bool isPlayerHit = playerReference.IsPlayerCollider(hitCollider);
+        bool isStageHit = (stageCollisionMask.value & (1 << hitCollider.gameObject.layer)) != 0;
+        if (!isPlayerHit && !isStageHit)
+            return;
+
+        // Keep the lease until the pool's LateUpdate, after collision callbacks for this frame.
+        hasResolvedHit = true;
+
+        if (isPlayerHit && playerReference.TryGetAttackHitReceiver(requireActiveAndEnabled: true,
+                out IAttackHitReceiver receiver, out _))
+        {
+            receiver.ReceiveAttackHit(new EnemyAttackHitData(attackData, damage));
+        }
+    }
+
+    private void SetOwnerCollisionIgnored(bool ignore)
+    {
+        if (ownerColliders == null)
+            return;
+
+        foreach (Collider projectileCollider in projectileColliders)
+        {
+            if (projectileCollider == null)
+                continue;
+
+            foreach (Collider ownerCollider in ownerColliders)
             {
-                Collider ownerCollider =
-                    ignoredOwnerColliders[ownerIndex];
-
-                if (ownerCollider == null)
-                {
-                    continue;
-                }
-
-                Physics.IgnoreCollision(
-                    projectileCollider,
-                    ownerCollider,
-                    true);
+                if (ownerCollider != null)
+                    Physics.IgnoreCollision(projectileCollider, ownerCollider, ignore);
             }
         }
     }

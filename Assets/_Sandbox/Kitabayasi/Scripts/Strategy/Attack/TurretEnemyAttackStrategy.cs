@@ -91,7 +91,8 @@ public sealed class TurretEnemyAttackStrategy :
 
         projectileShooter.Initialize(
             enemyObject,
-            playerReference);
+            playerReference,
+            this.enemyData.AttackPreparationDuration);
 
         InitializeTurretRotation(visualRoot);
     }

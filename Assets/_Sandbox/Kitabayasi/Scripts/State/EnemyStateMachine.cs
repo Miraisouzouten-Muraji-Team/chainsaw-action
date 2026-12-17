@@ -112,6 +112,13 @@ public class EnemyStateMachine : MonoBehaviour
     private bool[] activityShieldEnabled;
 
     public bool IsActivitySuspended => isActivitySuspended;
+    internal float ProjectileDetectionRadius => searchStrategy switch
+    {
+        NewDroneEnemySearchStrategy drone => drone.DetectionRadius,
+        TurretEnemySearchStrategy turret => turret.DetectionRadius,
+        _ => 0f
+    };
+
     internal bool CanPlaySound => isActiveAndEnabled && isInitialized && !isAppearing &&
         !isActivitySuspended && !enemyHealth.IsDead;
 

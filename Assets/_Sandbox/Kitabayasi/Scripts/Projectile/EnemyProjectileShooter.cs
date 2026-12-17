@@ -97,6 +97,10 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     private int firedShotCount;
 
     private bool isInitialized;
+    private EnemyProjectilePool.PrefabPool projectilePool;
+    private Vector2 initialSearchPosition;
+    private float detectionRadius;
+    private float preparationDuration;
     private bool isBurstActive;
     private bool isAttackWarningActive;
     private bool hasRuntimeAimTarget;
@@ -121,6 +125,8 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     // 発射時の弾Collider形状を射撃地点判定へ渡す。発射仕様自体は変更しない。
     public Transform ProjectilePrefabRoot => projectilePrefab != null ? projectilePrefab.transform : null;
     public Collider[] ProjectilePrefabColliders => projectilePrefabColliders;
+    internal EnemyProjectile ProjectilePrefab => projectilePrefab;
+    internal int EffectiveShotCount => Mathf.Max(1, shotCount);
 
     public LayerMask ProjectileStageCollisionMask =>
         projectilePrefab != null ? projectilePrefab.StageCollisionMask : default;
@@ -137,6 +143,8 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         HideAim();
         HideAttackWarning();
     }
+
+    private void OnDestroy() => projectilePool?.Unregister(this);
 
     private void LateUpdate()
     {
@@ -229,7 +237,8 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     /// </summary>
     public void Initialize(
         GameObject ownerObject,
-        EnemyPlayerReference playerReference)
+        EnemyPlayerReference playerReference,
+        float attackPreparationDuration = 0f)
     {
         if (ownerObject == null)
         {
@@ -264,10 +273,31 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         projectilePrefabColliders =
             projectilePrefab.GetComponentsInChildren<Collider>(true);
 
+        initialSearchPosition = ownerObject.transform.position;
+        detectionRadius = ownerObject.TryGetComponent(out EnemyStateMachine stateMachine)
+            ? stateMachine.ProjectileDetectionRadius
+            : 0f;
+        preparationDuration = attackPreparationDuration;
+        if (Application.isPlaying)
+            ConnectProjectilePool();
+
         isInitialized = true;
         HideAim();
         HideAttackWarning();
     }
+
+    internal void ConnectProjectilePool()
+    {
+        if (projectilePool != null && projectilePool.IsFor(gameObject.scene, projectilePrefab))
+            return;
+
+        projectilePool?.Unregister(this);
+        projectilePool = EnemyProjectilePool.Register(this);
+    }
+
+    internal EnemyProjectilePool.FiringArea GetFiringArea(float projectileLifeTime) =>
+        new(initialSearchPosition, detectionRadius, EffectiveShotCount, shotInterval,
+            preparationDuration, projectileLifeTime);
 
     /// <summary>
     /// Sceneビュー用に照準位置を保持する。旧LineRendererはゲーム中に描画しない。
@@ -483,13 +513,9 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         Vector3 shotDirection =
             GetShotDirection();
 
-        EnemyProjectile projectile =
-            Instantiate(
-                projectilePrefab,
-                firePoint.position,
-                projectilePrefab.transform.rotation);
-
-        projectile.Initialize(
+        ConnectProjectilePool();
+        projectilePool.Fire(
+            firePoint.position,
             shotDirection,
             currentAttackData,
             currentDamage,
@@ -499,10 +525,7 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         firedShotCount++;
         enemySound?.PlayShot();
 
-        if (firedShotCount <
-            Mathf.Max(
-                1,
-                shotCount))
+        if (firedShotCount < EffectiveShotCount)
         {
             return;
         }

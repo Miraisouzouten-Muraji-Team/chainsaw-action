@@ -19,7 +19,7 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
     private const float MIN_PROJECTILE_RADIUS = 0.0001f;
 
     [Header("射撃")]
-    [Tooltip("新型Droneに配置したEnemyProjectileShooter。5発/0.1秒/Accuracy20%はShooter側で設定する。")]
+    [Tooltip("新型Droneに配置したEnemyProjectileShooter。発射数・間隔・命中精度はShooter側で設定する。")]
     [SerializeField]
     private EnemyProjectileShooter projectileShooter;
 
@@ -123,7 +123,7 @@ public sealed class NewDroneEnemyAttackStrategy : IEnemyAttackStrategy
             this.enemyData.NavigationStallDetectionDuration);
 
         playerReference.TryGetPlayerTransform(out _);
-        projectileShooter.Initialize(enemyObject, playerReference);
+        projectileShooter.Initialize(enemyObject, playerReference, this.enemyData.AttackPreparationDuration);
 
         if (!projectileShooter.HasAttackWarningLine)
         {

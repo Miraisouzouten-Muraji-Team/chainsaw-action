@@ -168,6 +168,11 @@ public class StageWarpController : MonoBehaviour
             {
                 progress = value;
 
+                // ワープ進行度30%までにクリアマークをフェードアウトする。
+                float clearMarkProgress = Mathf.Clamp01(progress / 0.3f);
+
+                targetCardView.SetClearMarkAlpha(1f - clearMarkProgress);
+
                 // 共通の進行度から各段階の進行度を求める。
                 float firstProgress = Mathf.Clamp01(
                     progress / firstPhaseEnd

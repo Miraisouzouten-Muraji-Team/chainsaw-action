@@ -112,6 +112,9 @@ public class StageSelectController : MonoBehaviour
     [SerializeField]
     private CubemapPreviewController cubemapPreviewController;
 
+    [Header("SE設定")]
+    [SerializeField] private StageSelectSEController seController;
+
     private Vector3 leftArrowBaseScale;
     private Vector3 rightArrowBaseScale;
 
@@ -202,6 +205,29 @@ public class StageSelectController : MonoBehaviour
 
         if (cancelAction != null)
             cancelAction.action.Disable();
+    }
+
+    /// <summary>
+    /// StageDatabaseからステージのシーン名を取得する。
+    /// </summary>
+    public string[] GetStageSceneNames()
+    {
+        if (stageDatabase == null ||
+            stageDatabase.Areas == null)
+        {
+            Debug.LogError("StageDatabaseが設定されていません。");
+            return null;
+        }
+
+        StageAreaData[] areas = stageDatabase.Areas;
+        string[] sceneNames = new string[areas.Length];
+
+        for (int i = 0; i < areas.Length; i++)
+        {
+            sceneNames[i] = areas[i].sceneName;
+        }
+
+        return sceneNames;
     }
 
     // 各エリアのシーン名を取得する。
@@ -518,7 +544,6 @@ public class StageSelectController : MonoBehaviour
 
         return slideDuration / speedMultiplier;
     }
-
     private void Update()
     {
         // 戻る入力を最優先で確認する。
@@ -667,7 +692,12 @@ public class StageSelectController : MonoBehaviour
     {
         cardSlideSequence?.Kill();
 
+        // 決定SE
+        seController.PlaySelectMove();
+
+        // 決定後の入力を受け付けない。
         isAnimating = true;
+
         activeSlideDirection = direction;
         targetIndex = destinationIndex;
 
@@ -1017,6 +1047,9 @@ public class StageSelectController : MonoBehaviour
             lockMessageText.gameObject.SetActive(false);
         }
 
+        // 決定SE
+        seController.PlayConfirm();
+
         // 決定後の入力を受け付けない。
         isAnimating = true;
 
@@ -1035,8 +1068,6 @@ public class StageSelectController : MonoBehaviour
             Debug.LogError(
                 "StageWarpControllerが設定されていません。",
                 this);
-
-            isAnimating = false;
         }
     }
 
@@ -1082,6 +1113,9 @@ public class StageSelectController : MonoBehaviour
 
             return;
         }
+
+        // 戻るSE
+        seController.PlayCancel();
 
         isAnimating = true;
 

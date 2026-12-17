@@ -33,6 +33,7 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)] private float groundRayDistance = 50f;
 
         private CancellationTokenSource motionCancellation;
+        private GameObject returnEffectInstance;
         private Vector3 equippedShieldScale;
         private Renderer heldShieldRenderer;
 
@@ -232,8 +233,12 @@ namespace Project.InGame.Boss
 
                 token.ThrowIfCancellationRequested();
 
+                returnEffectInstance = parameters.ReturnEffect?.Play(shieldRoot.position, shieldRoot.rotation,
+                    useLifetime: parameters.UseReturnEffectLifetime);
+                if (returnEffectInstance != null)
+                    returnEffectInstance.transform.SetParent(shieldRoot, worldPositionStays: true);
+
                 // 復路は往路と独立した命中履歴を持つ。
-                parameters.ReturnEffect?.Play(shieldBody.position, shieldBody.rotation);
                 attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
@@ -466,6 +471,10 @@ namespace Project.InGame.Boss
 
         public void SnapToSocket()
         {
+            if (returnEffectInstance != null)
+                Destroy(returnEffectInstance);
+            returnEffectInstance = null;
+
             if (shieldRoot == null || shieldSocket == null) { return; }
 
             if (shieldBody != null)

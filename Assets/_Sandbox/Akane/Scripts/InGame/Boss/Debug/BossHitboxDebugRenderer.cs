@@ -60,8 +60,9 @@ namespace Project.InGame.Boss
 
 
 #if UNITY_EDITOR
-        private readonly BossScreenSpaceOverlap laserProjection = new();
-        private readonly List<(float Time, BossLaserDebugShape Shape)> recentLaserHits = new();
+        private readonly BossScreenSpaceOverlap inactiveProjection = new();
+        private readonly BossHitboxSnapshot inactiveSnapshot = new();
+        private readonly List<(float Time, BossHitboxSnapshot Shape)> recentLaserHits = new();
         private BossLaserController laserController;
 
         /// <summary>
@@ -184,7 +185,7 @@ namespace Project.InGame.Boss
                 RefreshHitboxes();
 
             if (settings.Content != BossHitboxDebugContent.PreviewOnly)
-                DrawActualHitboxes(null, drawGizmos: true);
+                DrawActualHitboxes(gameCamera != null ? gameCamera : Camera.main, drawGizmos: true);
 
             if (IsPreviewVisible())
             {
@@ -246,34 +247,52 @@ namespace Project.InGame.Boss
                 Color color = HasLiveDisplay(hitbox) || triggeredDisplay ? settings.ActiveColor : settings.InactiveColor;
                 if (sweep == null)
                 {
-                    DrawBox(camera, box, color, drawGizmos);
-                    continue;
-                }
-
-                foreach (BossAttackBox sample in sweep.Boxes)
-                    DrawBox(camera, sample, color, drawGizmos);
-
-                if (sweep.Camera == null)
-                    continue;
-
-                foreach ((Vector3 from, Vector3 to) in sweep.ViewportEdges)
-                {
-                    if (drawGizmos)
+                    if (camera != null && !triggeredDisplay && !hitbox.IsWindowOpen)
                     {
-                        Gizmos.color = color;
-                        Gizmos.DrawLine(sweep.Camera.ViewportToWorldPoint(from), sweep.Camera.ViewportToWorldPoint(to));
+                        if (inactiveProjection.SetBlade(camera, box.Center, box.HalfExtents, box.Rotation))
+                        {
+                            inactiveSnapshot.Begin(camera, -1f);
+                            inactiveSnapshot.AddOutline(inactiveProjection.BladeOutline, camera.WorldToViewportPoint(box.Center).z);
+                            DrawSnapshot(camera, inactiveSnapshot, color, drawGizmos);
+                        }
                     }
                     else
                     {
-                        DrawViewportLine(sweep.Camera, from, to, color);
+                        DrawBox(camera, box, color, drawGizmos);
                     }
+                    continue;
                 }
+
+                DrawSnapshot(camera, sweep, color, drawGizmos);
             }
 
             DrawLaserHitboxes(camera, drawGizmos);
         }
 
-        internal void CaptureLaserHit(BossLaserDebugShape shape)
+        private void DrawSnapshot(Camera fallbackCamera, BossHitboxSnapshot snapshot, Color color, bool drawGizmos)
+        {
+            foreach (BossAttackBox sample in snapshot.Boxes)
+                DrawBox(fallbackCamera, sample, color, drawGizmos);
+
+            Camera camera = snapshot.Camera;
+            if (camera == null)
+                return;
+
+            foreach ((Vector3 from, Vector3 to) in snapshot.ViewportEdges)
+            {
+                if (drawGizmos)
+                {
+                    Gizmos.color = color;
+                    Gizmos.DrawLine(camera.ViewportToWorldPoint(from), camera.ViewportToWorldPoint(to));
+                }
+                else
+                {
+                    DrawViewportLine(camera, from, to, color);
+                }
+            }
+        }
+
+        internal void CaptureLaserHit(BossHitboxSnapshot shape)
         {
             if (settings == null || settings.Timing != BossHitboxDebugTiming.OnActualHit)
                 return;
@@ -289,7 +308,7 @@ namespace Project.InGame.Boss
                 foreach (var hit in recentLaserHits)
                 {
                     if (IsRecent(hit.Time))
-                        DrawLaserShape(camera, hit.Shape, drawGizmos);
+                        DrawSnapshot(camera, hit.Shape, settings.ActiveColor, drawGizmos);
                 }
                 return;
             }
@@ -305,48 +324,13 @@ namespace Project.InGame.Boss
 
                 if (settings.Timing == BossHitboxDebugTiming.OnActivation)
                 {
-                    if (IsRecent(projectile.DebugOpenedAt) && projectile.DebugOpenedBox is BossAttackBox openedBox)
-                        DrawBox(camera, openedBox, settings.ActiveColor, drawGizmos);
+                    if (IsRecent(projectile.DebugOpenedAt))
+                        DrawSnapshot(camera, projectile.DebugOpeningProjection, settings.ActiveColor, drawGizmos);
                 }
                 else
                 {
-                    DrawLaserShape(camera, projectile.ReadDebugShape(), drawGizmos);
+                    DrawSnapshot(camera, projectile.DebugProjection, settings.ActiveColor, drawGizmos);
                 }
-            }
-        }
-
-        private void DrawLaserShape(Camera camera, BossLaserDebugShape shape, bool drawGizmos)
-        {
-            Color color = settings.ActiveColor;
-            if (shape.Box is BossAttackBox box)
-                DrawBox(camera, box, color, drawGizmos);
-            if (!shape.SphereCast.HasValue)
-                return;
-
-            var (start, end, radius) = shape.SphereCast.Value;
-            if (drawGizmos)
-            {
-                Gizmos.color = color;
-                Gizmos.DrawWireSphere(start, radius);
-                Gizmos.DrawWireSphere(end, radius);
-                if ((end - start).sqrMagnitude <= Mathf.Epsilon)
-                    return;
-
-                Quaternion axes = Quaternion.LookRotation(end - start);
-                Vector3 a = axes * Vector3.right * radius;
-                Vector3 b = axes * Vector3.up * radius;
-                Gizmos.DrawLine(start + a, end + a);
-                Gizmos.DrawLine(start - a, end - a);
-                Gizmos.DrawLine(start + b, end + b);
-                Gizmos.DrawLine(start - b, end - b);
-                return;
-            }
-
-            if (camera != null && laserProjection.SetSweepCapsule(camera, start, end, radius))
-            {
-                IReadOnlyList<Vector2> outline = laserProjection.BladeOutline;
-                for (int i = 0; i < outline.Count; i++)
-                    DrawViewportLine(camera, outline[i], outline[(i + 1) % outline.Count], color);
             }
         }
 
@@ -354,7 +338,7 @@ namespace Project.InGame.Boss
             Time.realtimeSinceStartup - time <= settings.MomentDuration;
 
         private bool TryGetActualGeometry(
-            BossAttackHitbox hitbox, out BossWeaponSweepSnapshot sweep, out BossAttackBox box)
+            BossAttackHitbox hitbox, out BossHitboxSnapshot sweep, out BossAttackBox box)
         {
             sweep = null;
             box = default;
@@ -362,19 +346,22 @@ namespace Project.InGame.Boss
                 return false;
 
             hitbox.TryGetComponent(out BossWeaponSweepProbe probe);
+            if (probe != null && !probe.isActiveAndEnabled)
+                probe = null;
             switch (settings.Timing)
             {
                 case BossHitboxDebugTiming.OnActualHit when IsRecent(hitbox.LastHitAt):
                     if (probe != null && probe.DebugSweepHitAt == hitbox.LastHitAt)
                         sweep = probe.DebugHitSweep;
+                    else if (hitbox.LastWindowUsedScreenSpace && probe == null)
+                        sweep = hitbox.DebugHitProjection;
                     box = hitbox.HitBoxAtContact;
                     return true;
                 case BossHitboxDebugTiming.OnActivation when IsRecent(hitbox.LastOpenedAt):
-                    if (hitbox.LastWindowUsedScreenSpace && probe != null)
+                    if (hitbox.LastWindowUsedScreenSpace)
                     {
-                        if (probe.DebugOpeningSweep.OpenedAt != hitbox.LastOpenedAt)
-                            return false;
-                        sweep = probe.DebugOpeningSweep;
+                        sweep = probe != null ? probe.DebugOpeningSweep : hitbox.DebugOpeningProjection;
+                        return sweep.OpenedAt == hitbox.LastOpenedAt;
                     }
                     box = hitbox.OpenedBox;
                     return true;
@@ -387,10 +374,15 @@ namespace Project.InGame.Boss
             }
             if (hitbox.UsesScreenSpace && probe != null)
                 return false;
+            if (hitbox.UsesScreenSpace || IsRecent(hitbox.LastInstantCheckAt))
+            {
+                sweep = hitbox.UsesScreenSpace ? hitbox.DebugProjection : hitbox.DebugOpeningProjection;
+                return true;
+            }
             if (probe != null && probe.HasAuthoredShapes)
                 return false;
 
-            box = IsRecent(hitbox.LastInstantCheckAt) ? hitbox.OpenedBox : new BossAttackBox(hitbox.HitCollider);
+            box = new BossAttackBox(hitbox.HitCollider);
             return true;
         }
 

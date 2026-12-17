@@ -22,6 +22,10 @@ MonoBehaviour:
   animatorState: ShieldThrow
   noShieldAnimatorState: 
   useAnimationEvents: 1
+  preparationEffect:
+    prefab: {fileID: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    lifetime: 3
   activeEffect:
     prefab: {fileID: 611251065, guid: bcda155259314965b1fc6a8ec4611f23, type: 3}
     positionOffset: {x: 0, y: 0, z: 0}
@@ -47,9 +51,10 @@ MonoBehaviour:
           positionOffset: {x: 0, y: 0, z: 0}
           lifetime: 4
         returnEffect:
-          prefab: {fileID: 611251065, guid: bcda155259314965b1fc6a8ec4611f23, type: 3}
+          prefab: {fileID: 4749980201479958301, guid: a4cbca814b838a5458720cd2f8d6a501, type: 3}
           positionOffset: {x: 0, y: 0, z: 0}
-          lifetime: 1.5
+          lifetime: 999
+        returnEffectDuration: 1
         accelerationDuration: 5
         accelerationCurve:
           serializedVersion: 2

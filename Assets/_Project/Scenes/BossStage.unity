@@ -64446,6 +64446,18 @@ PrefabInstance:
       propertyPath: m_Name
       value: TestBoss
       objectReference: {fileID: 0}
+    - target: {fileID: 8663925041302661109, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: shieldedCoreColor.b
+      value: 0.02352941
+      objectReference: {fileID: 0}
+    - target: {fileID: 8663925041302661109, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: shieldedCoreColor.g
+      value: 0.35931432
+      objectReference: {fileID: 0}
+    - target: {fileID: 8663925041302661109, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: coreWarningFlashDuration
+      value: 1
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -96328,6 +96340,55 @@ PrefabInstance:
       insertIndex: -1
       addedObject: {fileID: 1506903051}
   m_SourcePrefab: {fileID: 100100000, guid: db4111ca2698d3c469a020e833fe953e, type: 3}
+--- !u!1 &1019379284088374651
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1019379284088374652}
+  - component: {fileID: 1019379284088374653}
+  m_Layer: 0
+  m_Name: Boss Stage Bloom
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1019379284088374652
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1019379284088374651}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1019379284088374653
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1019379284088374651}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.Volume
+  m_IsGlobal: 1
+  priority: 5
+  blendDistance: 0
+  weight: 1
+  sharedProfile: {fileID: 11400000, guid: 691ac8f3d29343459ddcbe2f64fabbb2, type: 2}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -96358,3 +96419,4 @@ SceneRoots:
   - {fileID: 68315005}
   - {fileID: 36032672}
   - {fileID: 972580992}
+  - {fileID: 1019379284088374652}

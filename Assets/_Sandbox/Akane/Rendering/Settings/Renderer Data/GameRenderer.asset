@@ -113,7 +113,8 @@ MonoBehaviour:
   - {fileID: 8378362383342218171}
   - {fileID: -4432953328512687642}
   - {fileID: -7017103792857020219}
-  m_RendererFeatureMap: 5cc3595a7aa7bbef4d7664bbef0e72222835536e892a9faf03760ff5165ca238d4af3ad498bafa48bbab9b7a32ec4574e6a11d3c6ffc7ac2c508b652473d9e9e
+  - {fileID: 3175994315782940736}
+  m_RendererFeatureMap: 5cc3595a7aa7bbef4d7664bbef0e72222835536e892a9faf03760ff5165ca238d4af3ad498bafa48bbab9b7a32ec4574e6a11d3c6ffc7ac2c508b652473d9e9e40e8e6c80066132c
   m_UseNativeRenderPass: 0
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -142,6 +143,22 @@ MonoBehaviour:
   m_DepthTextureFormat: 0
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 1
+--- !u!114 &3175994315782940736
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a4a0124afbca465b945f4a659b6791af, type: 3}
+  m_Name: Boss Core Streak
+  m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.BossCoreStreakRendererFeature
+  m_Active: 1
+  streakShader: {fileID: 4800000, guid: 0e6c97bf6a674a2bbf594c9ecdf64be5, type: 3}
+  streakLength: 0.085
+  streakIntensity: 2.2
 --- !u!114 &2482062767438460493
 MonoBehaviour:
   m_ObjectHideFlags: 0

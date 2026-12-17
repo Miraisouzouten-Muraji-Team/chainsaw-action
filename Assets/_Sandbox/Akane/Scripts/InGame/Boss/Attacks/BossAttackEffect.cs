@@ -18,10 +18,11 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 指定した地点にワンショットのエフェクトを生成する。
         /// </summary>
-        internal void Play(Vector3 position, Quaternion rotation, bool mirrorHorizontally = false)
+        internal GameObject Play(Vector3 position, Quaternion rotation, bool mirrorHorizontally = false,
+            bool useLifetime = true)
         {
             if (prefab == null)
-                return;
+                return null;
 
             Vector3 offset = positionOffset;
             if (mirrorHorizontally)
@@ -31,7 +32,9 @@ namespace Project.InGame.Boss
             if (mirrorHorizontally)
                 MirrorInstance(effect);
 
-            Object.Destroy(effect, Lifetime);
+            if (useLifetime)
+                Object.Destroy(effect, Lifetime);
+            return effect;
         }
 
         public static void MirrorInstance(GameObject effect)

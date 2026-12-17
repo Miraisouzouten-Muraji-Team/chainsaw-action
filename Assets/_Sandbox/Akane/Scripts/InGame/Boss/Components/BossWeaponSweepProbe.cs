@@ -46,9 +46,9 @@ namespace Project.InGame.Boss
         private Matrix4x4 previousThrustPose;
 
 #if UNITY_EDITOR
-        internal readonly BossWeaponSweepSnapshot DebugSweep = new();
-        internal readonly BossWeaponSweepSnapshot DebugOpeningSweep = new();
-        internal readonly BossWeaponSweepSnapshot DebugHitSweep = new();
+        internal readonly BossHitboxSnapshot DebugSweep = new();
+        internal readonly BossHitboxSnapshot DebugOpeningSweep = new();
+        internal readonly BossHitboxSnapshot DebugHitSweep = new();
         internal float DebugSweepHitAt { get; private set; } = -1f;
         internal bool HasAuthoredShapes => thrustMesh != null || slashShape != null;
 #endif
@@ -207,20 +207,19 @@ namespace Project.InGame.Boss
             Matrix4x4 pose = slashShape.transform.localToWorldMatrix;
             // 半円と長方形を別々に判定し、切り下ろしの外側にある凹みを保つ。
             if (screenOverlap.SetPolygon(camera, slashShape.Arc, pose))
-                HitProjectedPlayers(camera);
-            if (screenOverlap.SetPolygon(camera, slashShape.Drop, pose))
-                HitProjectedPlayers(camera);
-
-#if UNITY_EDITOR
-            Vector3[] outline = slashShape.Outline;
-            for (int i = 0; i < outline.Length; i++)
             {
-                Vector3 a = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(outline[i]));
-                Vector3 b = camera.WorldToViewportPoint(pose.MultiplyPoint3x4(outline[(i + 1) % outline.Length]));
-                if (BossHitboxDebugRenderer.ClipViewportLine(camera, ref a, ref b))
-                    DebugSweep.ViewportEdges.Add((a, b));
-            }
+#if UNITY_EDITOR
+                DebugSweep.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(slashShape.transform.position).z);
 #endif
+                HitProjectedPlayers(camera);
+            }
+            if (screenOverlap.SetPolygon(camera, slashShape.Drop, pose))
+            {
+#if UNITY_EDITOR
+                DebugSweep.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(slashShape.transform.position).z);
+#endif
+                HitProjectedPlayers(camera);
+            }
         }
 
         private void HitInScreenSpace(Camera camera, BossAttackBox sample)
@@ -273,7 +272,7 @@ namespace Project.InGame.Boss
     }
 
 #if UNITY_EDITOR
-    internal sealed class BossWeaponSweepSnapshot
+    internal sealed class BossHitboxSnapshot
     {
         public readonly List<BossAttackBox> Boxes = new();
         public readonly List<(Vector3 From, Vector3 To)> ViewportEdges = new();
@@ -298,7 +297,7 @@ namespace Project.InGame.Boss
             }
         }
 
-        public void CopyFrom(BossWeaponSweepSnapshot source)
+        public void CopyFrom(BossHitboxSnapshot source)
         {
             Begin(source.Camera, source.OpenedAt);
             Boxes.AddRange(source.Boxes);

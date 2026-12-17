@@ -426,6 +426,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: df0386a04c20416e8f8db29dc8ad640e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossLaserProjectile
+  projectileShape: {fileID: 1101594156630511909}
+  projectileVisual: {fileID: 4022670044476200713}
   sweepRadius: 0.075
 --- !u!96 &2468028644558649727
 TrailRenderer:

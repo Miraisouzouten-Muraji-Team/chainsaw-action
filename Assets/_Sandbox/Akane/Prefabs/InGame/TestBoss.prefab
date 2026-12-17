@@ -2001,6 +2001,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackTelegraph
   indicator: {fileID: 4641969244029024786}
   startScaleRatio: 0.5
+  coreRenderers:
+  - {fileID: 9124126055169155815}
+  - {fileID: 6866010177069819455}
+  shieldedCoreColor: {r: 1, g: 0.43, b: 0.025, a: 1}
+  shieldedCoreEmission: {r: 2.67, g: 1.15, b: 0.04, a: 1}
+  coreWarningLeadTime: 0.2
+  coreWarningIntensity: 2.5
+  coreWarningFlashDuration: 0.24
 --- !u!114 &6196545318531722976
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2060,8 +2068,8 @@ MonoBehaviour:
   animationController: {fileID: 8735554094279728835}
   attackTelegraph: {fileID: 8663925041302661109}
   attackPower: 50
-  debugAttackSelection: 0
-  debugAttackType: 1
+  debugAttackSelection: 1
+  debugAttackType: 4
 --- !u!114 &228818340398777850
 MonoBehaviour:
   m_ObjectHideFlags: 0

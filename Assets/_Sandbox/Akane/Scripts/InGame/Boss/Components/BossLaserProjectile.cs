@@ -12,6 +12,10 @@ namespace Project.InGame.Boss
         private const int HIT_BUFFER_SIZE = 32;
 
         [Header("高速移動の判定")]
+        [SerializeField] private CapsuleCollider projectileShape;
+        [SerializeField, Tooltip("設定すると判定の中心をこの弾の見た目の中心にそろえます。")]
+        private MeshFilter projectileVisual;
+        [Tooltip("CapsuleColliderが未設定の弾の判定半径です。")]
         [SerializeField, Min(0.01f)] private float sweepRadius = 0.075f;
 
         private readonly RaycastHit[] hitBuffer =
@@ -34,20 +38,20 @@ namespace Project.InGame.Boss
 #if UNITY_EDITOR
         internal BossHitboxDebugRenderer DebugRenderer { get; set; }
         internal float DebugOpenedAt { get; private set; }
-        internal BossAttackBox? DebugOpenedBox { get; private set; }
         internal bool DebugIsActive => initialized && !hitResolved;
-        private (Vector3 Start, Vector3 End, float Radius)? lastSphereCast;
-
-        internal BossLaserDebugShape ReadDebugShape()
-        {
-            var box = GetComponent<BoxCollider>();
-            return new BossLaserDebugShape(box != null ? new BossAttackBox(box) : null, lastSphereCast);
-        }
+        internal readonly BossHitboxSnapshot DebugProjection = new();
+        internal readonly BossHitboxSnapshot DebugOpeningProjection = new();
 #endif
 
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
+            projectileShape ??= GetComponent<CapsuleCollider>();
+            if (projectileShape != null && projectileVisual != null && projectileVisual.sharedMesh != null)
+            {
+                Vector3 visualCenter = projectileVisual.transform.TransformPoint(projectileVisual.sharedMesh.bounds.center);
+                projectileShape.center = projectileShape.transform.InverseTransformPoint(visualCenter);
+            }
         }
 
         /// <summary>
@@ -71,7 +75,7 @@ namespace Project.InGame.Boss
             speed = Mathf.Max(0f, shotSpeed);
             ownerColliders.Clear();
 
-            Collider projectileCollider = GetComponent<Collider>();
+            Collider projectileCollider = projectileShape != null ? projectileShape : GetComponent<Collider>();
 
             if (ignoredOwnerColliders != null)
             {
@@ -100,8 +104,9 @@ namespace Project.InGame.Boss
             hitResolved = false;
 #if UNITY_EDITOR
             DebugOpenedAt = Time.realtimeSinceStartup;
-            lastSphereCast = null;
-            DebugOpenedBox = projectileCollider is BoxCollider box ? new BossAttackBox(box) : null;
+            ReadSweepShape(out Vector3 center, out Vector3 halfAxis, out float radius);
+            ProjectSweep(center, center, halfAxis, radius, Camera.main);
+            DebugOpeningProjection.CopyFrom(DebugProjection);
 #endif
 
             Destroy(gameObject, Mathf.Max(0.1f, lifeTime));
@@ -113,22 +118,55 @@ namespace Project.InGame.Boss
                 return;
 
             float distance = speed * Time.fixedDeltaTime;
-            Vector3 start = body.position;
-            bool hitsStage = TryFindStageHit(start, distance, out RaycastHit stageHit);
+            ReadSweepShape(out Vector3 start, out Vector3 halfAxis, out float radius);
+            bool hitsStage = TryFindStageHit(start, halfAxis, radius, distance, out RaycastHit stageHit);
             // 地形で止まる位置までをプレイヤー判定に使う。
             Vector3 end = start + direction * (hitsStage ? stageHit.distance : distance);
-#if UNITY_EDITOR
-            lastSphereCast = (start, end, sweepRadius);
-#endif
-            if (!TryHitProjectedPlayer(start, end) && hitsStage)
+            Camera camera = Camera.main;
+            bool hitsPlayer = ProjectSweep(start, end, halfAxis, radius, camera) &&
+                TryHitProjectedPlayer(start, end, camera);
+            if (!hitsPlayer && hitsStage)
                 FinishHit(stageHit.point);
         }
 
-        private bool TryFindStageHit(Vector3 start, float distance, out RaycastHit nearestHit)
+        private void ReadSweepShape(out Vector3 center, out Vector3 halfAxis, out float radius)
         {
-            int hitCount = Physics.SphereCastNonAlloc(
-                start, sweepRadius, direction, hitBuffer, distance,
-                stageMask.value, QueryTriggerInteraction.Ignore);
+            center = body.position;
+            halfAxis = Vector3.zero;
+            radius = sweepRadius;
+            if (projectileShape == null)
+                return;
+
+            Transform shape = projectileShape.transform;
+            int axis = projectileShape.direction;
+            Vector3 localAxis = Vector3.zero;
+            localAxis[axis] = 1f;
+            Vector3 scale = shape.lossyScale;
+            radius = projectileShape.radius * Mathf.Max(Mathf.Abs(scale[(axis + 1) % 3]), Mathf.Abs(scale[(axis + 2) % 3]));
+            float halfSegment = Mathf.Max(0f, 0.5f * projectileShape.height * Mathf.Abs(scale[axis]) - radius);
+            halfAxis = shape.TransformDirection(localAxis) * halfSegment;
+            center += shape.TransformPoint(projectileShape.center) - body.transform.position;
+        }
+
+        private bool ProjectSweep(Vector3 start, Vector3 end, Vector3 halfAxis, float radius, Camera camera)
+        {
+#if UNITY_EDITOR
+            DebugProjection.Begin(camera, DebugOpenedAt);
+#endif
+            if (camera == null || !screenOverlap.SetSweepCapsule(camera, start, end, halfAxis, radius))
+                return false;
+#if UNITY_EDITOR
+            DebugProjection.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(end).z);
+#endif
+            return true;
+        }
+
+        private bool TryFindStageHit(Vector3 start, Vector3 halfAxis, float radius, float distance, out RaycastHit nearestHit)
+        {
+            int hitCount = halfAxis == Vector3.zero
+                ? Physics.SphereCastNonAlloc(start, radius, direction, hitBuffer, distance, stageMask, QueryTriggerInteraction.Ignore)
+                : Physics.CapsuleCastNonAlloc(start - halfAxis, start + halfAxis, radius, direction, hitBuffer, distance,
+                    stageMask, QueryTriggerInteraction.Ignore);
 
             nearestHit = default;
             float nearestDistance = float.PositiveInfinity;
@@ -144,11 +182,9 @@ namespace Project.InGame.Boss
             return nearestHit.collider != null;
         }
 
-        private bool TryHitProjectedPlayer(Vector3 start, Vector3 end)
+        private bool TryHitProjectedPlayer(Vector3 start, Vector3 end, Camera camera)
         {
-            Camera camera = Camera.main;
-            if (camera == null || !screenOverlap.SetSweepCapsule(camera, start, end, sweepRadius) ||
-                !playerReference.TryGetPlayerColliders(playerColliders))
+            if (!playerReference.TryGetPlayerColliders(playerColliders))
                 return false;
 
             foreach (Collider target in playerColliders)
@@ -165,7 +201,7 @@ namespace Project.InGame.Boss
                     ? target.bounds.center : target.ClosestPoint((start + end) * 0.5f);
                 FinishHit(point);
 #if UNITY_EDITOR
-                DebugRenderer?.CaptureLaserHit(ReadDebugShape());
+                DebugRenderer?.CaptureLaserHit(DebugProjection);
 #endif
                 receiver.ReceiveAttackHit(new EnemyAttackHitData(definition, damage));
                 return true;
@@ -205,17 +241,4 @@ namespace Project.InGame.Boss
         }
     }
 
-#if UNITY_EDITOR
-    internal readonly struct BossLaserDebugShape
-    {
-        public readonly BossAttackBox? Box;
-        public readonly (Vector3 Start, Vector3 End, float Radius)? SphereCast;
-
-        public BossLaserDebugShape(BossAttackBox? box, (Vector3, Vector3, float)? sphereCast)
-        {
-            Box = box;
-            SphereCast = sphereCast;
-        }
-    }
-#endif
 }

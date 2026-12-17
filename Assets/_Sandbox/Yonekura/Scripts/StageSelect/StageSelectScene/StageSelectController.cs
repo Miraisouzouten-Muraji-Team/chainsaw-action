@@ -544,7 +544,6 @@ public class StageSelectController : MonoBehaviour
 
         return slideDuration / speedMultiplier;
     }
-    
     private void Update()
     {
         // 戻る入力を最優先で確認する。

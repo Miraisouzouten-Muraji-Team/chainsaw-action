@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using Project.InGame.Boss;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -18,6 +19,9 @@ public sealed class EnemyRespawnManager : MonoBehaviour
         typeof(EnemySpawnArea).GetField("hasTriggered", PRIVATE_INSTANCE);
     private static readonly FieldInfo spawnerSpawnedField =
         typeof(EnemySpawner).GetField("hasSpawned", PRIVATE_INSTANCE);
+    // 扉の撃破条件が保持するボス参照を、個体を復元したときだけ差し替える。
+    private static readonly FieldInfo bossDefeatTargetField =
+        typeof(BossDefeatedCondition).GetField("boss", PRIVATE_INSTANCE);
 
     [Tooltip("再生前に、復活時に開始状態へ戻すLayerを選択します。個々の敵・Prefabの登録は不要です。対象のルートと、そのすべての子をまとめて初期化します。プレイヤー・この管理オブジェクトは除外します。")]
     [SerializeField] private LayerMask resetLayers;
@@ -27,6 +31,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
         public GameObject Template;
         public GameObject Current;
         public EnemyHealth[] CurrentEnemyHealth;
+        public BossController[] CurrentBosses;
         public EnemyDeathNotifier[] OriginalEnemyNotifiers;
         public Transform Parent;
         public Vector3 LocalPosition;
@@ -111,6 +116,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
                 Template = template,
                 Current = target,
                 CurrentEnemyHealth = target.GetComponentsInChildren<EnemyHealth>(true),
+                CurrentBosses = target.GetComponentsInChildren<BossController>(true),
                 OriginalEnemyNotifiers = target.GetComponentsInChildren<EnemyDeathNotifier>(true),
                 Parent = source.parent,
                 LocalPosition = source.localPosition,
@@ -190,6 +196,7 @@ public sealed class EnemyRespawnManager : MonoBehaviour
 
             restoredEnemyNotifiers.Clear();
             var restoredEnemyHealth = new Dictionary<EnemyHealth, EnemyHealth>();
+            var restoredBosses = new Dictionary<BossController, BossController>();
             // 全対象の位置・親・スケールを先に戻してから有効化し、初期化時の配置をそろえる。
             foreach (Snapshot snapshot in snapshots)
             {
@@ -227,6 +234,15 @@ public sealed class EnemyRespawnManager : MonoBehaviour
                 for (int i = 0; i < snapshot.CurrentEnemyHealth.Length; i++)
                     restoredEnemyHealth.Add(snapshot.CurrentEnemyHealth[i], restoredHealth[i]);
                 snapshot.CurrentEnemyHealth = restoredHealth;
+
+                if (snapshot.CurrentBosses.Length > 0)
+                {
+                    // 同じ階層の複製位置で対応付け、複数回の復活でも直前のボスから追跡する。
+                    BossController[] bosses = restored.GetComponentsInChildren<BossController>(true);
+                    for (int i = 0; i < snapshot.CurrentBosses.Length; i++)
+                        restoredBosses.Add(snapshot.CurrentBosses[i], bosses[i]);
+                    snapshot.CurrentBosses = bosses;
+                }
                 snapshot.Current = restored;
                 replacements.Add(restored);
             }
@@ -236,12 +252,38 @@ public sealed class EnemyRespawnManager : MonoBehaviour
 
             // 復元した敵を物理検索できるようにしてから、条件の再登録を通知する。
             Physics.SyncTransforms();
+            RebindBossDefeatConditions(restoredBosses);
             RebindEnemySpawnAreas(restoredEnemyHealth);
             LayerObjectsReset?.Invoke(this);
         }
         finally
         {
             resetting = false;
+        }
+    }
+
+    // 未達成の扉条件を復元後のボスへ結び直し、既存の撃破演出の完了判定を継続する。
+    private void RebindBossDefeatConditions(Dictionary<BossController, BossController> restoredBosses)
+    {
+        if (restoredBosses.Count == 0) return;
+
+        if (bossDefeatTargetField == null)
+        {
+            Debug.LogError("扉の撃破条件にあるボス参照を更新できません。BossDefeatedConditionを確認してください。", this);
+            return;
+        }
+
+        foreach (BossDefeatedCondition condition in Object.FindObjectsByType<BossDefeatedCondition>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (condition.gameObject.scene != gameObject.scene ||
+                condition.IsCompleted || IsRetiredByReset(condition)) continue;
+
+            var previous = (BossController)bossDefeatTargetField.GetValue(condition);
+            // 破棄済みのUnity参照も辞書のキーに使う。Inspectorで未指定の条件だけを除く。
+            if (!ReferenceEquals(previous, null) &&
+                restoredBosses.TryGetValue(previous, out BossController restored))
+                bossDefeatTargetField.SetValue(condition, restored);
         }
     }
 

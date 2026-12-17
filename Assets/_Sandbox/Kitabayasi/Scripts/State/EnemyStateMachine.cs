@@ -85,6 +85,7 @@ public class EnemyStateMachine : MonoBehaviour
     private float lastDetectedFacingDirectionSign = 1f;
     private bool hasAlertFacingTarget;
 
+    private EnemySound enemySound;
     private EnemySearchState searchState;
     private EnemyAlertState alertState;
     private EnemyAttackState attackState;
@@ -111,6 +112,12 @@ public class EnemyStateMachine : MonoBehaviour
     private bool[] activityShieldEnabled;
 
     public bool IsActivitySuspended => isActivitySuspended;
+    internal bool CanPlaySound => isActiveAndEnabled && isInitialized && !isAppearing &&
+        !isActivitySuspended && !enemyHealth.IsDead;
+
+    internal bool CanPlayPatrolFootstep => CanPlaySound && ReferenceEquals(CurrentState, searchState) &&
+        searchStrategy is ChargeEnemySearchStrategy chargeSearch && chargeSearch.IsPatrolling;
+
     public bool SupportsActivityGate =>
         searchStrategy is ChargeEnemySearchStrategy ||
         searchStrategy is OldDroneEnemySearchStrategy ||
@@ -149,6 +156,8 @@ public class EnemyStateMachine : MonoBehaviour
 
         enemyRigidbody =
             GetComponent<Rigidbody>();
+
+        enemySound = GetComponent<EnemySound>();
 
         try
         {
@@ -235,6 +244,10 @@ public class EnemyStateMachine : MonoBehaviour
 
         // 演出終了後の物理更新で、現在の接地状態からSearchを開始する。
         needsActivitySearch = !inProgress;
+        if (inProgress)
+        {
+            enemySound?.StopPlayback();
+        }
     }
 
     /// <summary>
@@ -288,13 +301,14 @@ public class EnemyStateMachine : MonoBehaviour
             // 共通Motorは通常Playerへの侵入を止め、Stageの二重補正を避ける。
             // Charge/OldDroneの攻撃中に限りPlayerへの移動制限も解除する。
             // Alert/Damage中はPlanarMotorによる移動制限がないのでStageも保護する。
-            bool stageMovementHandledByDrone = droneStageCollisionMaskIsValid && (
-                (ReferenceEquals(CurrentState, searchState) &&
+            IEnemyState movementState = CurrentState;
+            bool isDroneMovement =
+                (ReferenceEquals(movementState, searchState) &&
                  (searchStrategy is OldDroneEnemySearchStrategy ||
                   searchStrategy is NewDroneEnemySearchStrategy)) ||
-                (ReferenceEquals(CurrentState, attackState) &&
+                (ReferenceEquals(movementState, attackState) &&
                  (attackStrategy is OldDroneEnemyAttackStrategy ||
-                  attackStrategy is NewDroneEnemyAttackStrategy)));
+                  attackStrategy is NewDroneEnemyAttackStrategy));
 
             // 対象2種の攻撃中はPlayerを移動障害物にせず、命中判定だけを残す。
             // Preparation中や他のEnemyは従来どおりPlayerへの侵入を防ぐ。
@@ -309,9 +323,15 @@ public class EnemyStateMachine : MonoBehaviour
                 HandleMotorContact,
                 HandleContactExit,
                 HandleAttackSweepHit,
-                stageMovementHandledByDrone,
+                droneStageCollisionMaskIsValid && isDroneMovement,
                 allowPlayerPassThrough,
                 isStationary: turretAttackStrategy != null);
+
+            if (isDroneMovement && ReferenceEquals(CurrentState, movementState) &&
+                !enemyKnockbackMotor.IsKnockbackActive)
+            {
+                enemySound?.ObserveDroneMovement(enemyRigidbody.linearVelocity);
+            }
         }
     }
 
@@ -405,6 +425,7 @@ public class EnemyStateMachine : MonoBehaviour
             shooter.enabled = false; // OnDisableは既存の射撃・照準終了処理のみ。
         }
         isActivitySuspended = true;
+        enemySound?.StopPlayback();
         return true;
     }
 
@@ -530,6 +551,8 @@ public class EnemyStateMachine : MonoBehaviour
 
     private void OnDisable()
     {
+        enemySound?.StopPlayback();
+
         if (enemyHealth != null)
         {
             enemyHealth.Died -= HandleDied;
@@ -824,6 +847,8 @@ public class EnemyStateMachine : MonoBehaviour
 
         attackState.SetInitialAttackDirection(
             initialAttackDirectionSign);
+
+        enemySound?.PlayAlert();
 
         // Alertへの遷移時は向きを即時確定せず、既存の予告時間内で回転する。
         FacePlayerAndChangeState(
@@ -1203,6 +1228,7 @@ public class EnemyStateMachine : MonoBehaviour
     {
         try
         {
+            enemySound?.StopPlayback();
             RestoreActivityComponents();
             needsActivitySearch = false;
 

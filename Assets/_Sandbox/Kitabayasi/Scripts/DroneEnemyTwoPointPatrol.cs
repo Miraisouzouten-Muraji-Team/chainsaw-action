@@ -25,6 +25,7 @@ public sealed class DroneEnemyTwoPointPatrol
     private readonly Rigidbody enemyRigidbody;
     private readonly BoxCollider enemyBoxCollider;
     private readonly DroneEnemyPlanarMotor planarMotor;
+    private readonly EnemySound enemySound;
     private readonly EnemyPlayerReference playerReference;
     private readonly LayerMask navigationObstacleMask;
 
@@ -111,6 +112,8 @@ public sealed class DroneEnemyTwoPointPatrol
 
         this.navigationObstacleMask =
             navigationObstacleMask;
+
+        enemySound = enemyTransform.GetComponent<EnemySound>();
 
         ValidatePatrolPoints();
 
@@ -730,6 +733,7 @@ public sealed class DroneEnemyTwoPointPatrol
                 GetNextPatrolTargetPosition());
 
         isTurning = true;
+        enemySound?.PlayDronePatrolTurn(turnTargetRotation * Vector3.forward);
 
         if (turnDuration <= 0f)
         {

@@ -545,6 +545,7 @@ GameObject:
   - component: {fileID: 7772943691846023869}
   - component: {fileID: 2208696386936269057}
   - component: {fileID: 4471598786171443050}
+  - component: {fileID: 5327226391023418831}
   m_Layer: 6
   m_Name: TurretEnemy
   m_TagString: Untagged
@@ -1117,3 +1118,25 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 3809369105424508829, guid: 875a3c81d6d30c641a71ab758bd01582, type: 3}
   m_PrefabInstance: {fileID: 6832137931109091967}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8971459978354202689}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  aimWindup:
+    clip: {fileID: 8300000, guid: 1de4786e37746c449adf67960db7d625, type: 3}
+    volume: 1
+  shot:
+    clip: {fileID: 8300000, guid: d12472aabc32c7d4baac8d4b7257c3da, type: 3}
+    volume: 1

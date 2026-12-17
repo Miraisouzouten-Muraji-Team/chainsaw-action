@@ -121,6 +121,8 @@ GameObject:
   - component: {fileID: 2400979624633459438}
   - component: {fileID: 3509794673822183511}
   - component: {fileID: 1916198067662340591}
+  - component: {fileID: 5327226391023418831}
+  - component: {fileID: 5367743092324639657}
   m_Layer: 6
   m_Name: ChargeEnemy
   m_TagString: Untagged
@@ -781,6 +783,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
       insertIndex: -1
       addedObject: {fileID: 4544060214574678339}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 5247360730161648759}
   m_SourcePrefab: {fileID: 100100000, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
 --- !u!4 &2829931636852938510 stripped
 Transform:
@@ -854,3 +859,64 @@ SkinnedMeshRenderer:
   m_CorrespondingSourceObject: {fileID: -2826752239632088601, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
   m_PrefabInstance: {fileID: 2364203617537175781}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  footstepRight:
+    clip: {fileID: 8300000, guid: 5660e1453a3d21d4d876ff5ea0f68e87, type: 3}
+    volume: 1
+  footstepLeft:
+    clip: {fileID: 8300000, guid: 8ecc71ba6f0d212459b526911c452b96, type: 3}
+    volume: 1
+  chargeWindup:
+    clip: {fileID: 8300000, guid: 6e96efc142cb91d4c9a75983773f6880, type: 3}
+    volume: 1
+  charge:
+    clip: {fileID: 8300000, guid: cf0e5e7d11135a7409c8a89cd73eb88d, type: 3}
+    volume: 1
+  crash:
+    clip: {fileID: 8300000, guid: 5fa33f295a290284a92e924e659a1b98, type: 3}
+    volume: 1
+--- !u!114 &5247360730161648759
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3174544572440251828}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a07cee8ec0f244caa6152bada3c77932, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::ChargeEnemyFootstepEvents
+  enemySound: {fileID: 5327226391023418831}
+  activityGate: {fileID: 5367743092324639657}
+--- !u!114 &5367743092324639657
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 12d8c8ae67e94c38b6cd804b1a23a81f, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyActivityGate
+  activationDistance: 20
+  deactivationDistance: 25
+  distanceCheckInterval: 0.2
+  visibilityPadding: 2

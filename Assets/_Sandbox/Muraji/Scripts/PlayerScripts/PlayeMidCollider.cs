@@ -34,10 +34,21 @@ public class PlayeMidCollider : MonoBehaviour
     private readonly Dictionary<Collider, int> contacts =
         new Dictionary<Collider, int>();
 
+    // 斜面が合流する先端を横壁として検出した接触だけ、水平法線を保持する。
+    private readonly Dictionary<Collider, (float normalX, Collider body)> tipWallNormals =
+        new Dictionary<Collider, (float normalX, Collider body)>();
+
     private readonly List<Collider> removalBuffer =
         new List<Collider>();
 
     private int blockedDirections;
+    private int strictStageLayers;
+
+    // 明示的な地形レイヤーは初期化時に取得し、物理更新ごとの文字列照会を避ける。
+    private void Awake()
+    {
+        strictStageLayers = LayerMask.GetMask("StageObject", "StageCollider");
+    }
 
     public void RefreshContacts(int fallbackLayers)
     {
@@ -46,7 +57,7 @@ public class PlayeMidCollider : MonoBehaviour
 
         foreach (KeyValuePair<Collider, int> pair in contacts)
         {
-            if (!IsValidTerrain(pair.Key, fallbackLayers))
+            if (!IsValidTerrain(pair.Key, fallbackLayers, tipWallNormals.ContainsKey(pair.Key)))
             {
                 removalBuffer.Add(pair.Key);
             }
@@ -60,6 +71,7 @@ public class PlayeMidCollider : MonoBehaviour
         foreach (Collider target in removalBuffer)
         {
             contacts.Remove(target);
+            tipWallNormals.Remove(target);
         }
     }
 
@@ -67,7 +79,8 @@ public class PlayeMidCollider : MonoBehaviour
     public void RecordContact(
         Collision collision,
         int fallbackLayers,
-        SensorPlayerController controller = null)
+        SensorPlayerController controller = null,
+        float tipWallNormalX = 0f, Collider tipWallBody = null)
     {
         if (!isActiveAndEnabled)
         {
@@ -76,13 +89,16 @@ public class PlayeMidCollider : MonoBehaviour
 
         Collider target = collision.collider;
 
-        if (!IsValidTerrain(target, fallbackLayers))
+        if (!IsValidTerrain(target, fallbackLayers, tipWallNormalX != 0f))
         {
             RemoveContact(target, fallbackLayers);
             return;
         }
 
-        int directions = 0;
+        // 尖った側面の法線はControllerで実形状から確認済み。斜面扱いで消さない。
+        int directions = tipWallNormalX > 0f ? BLOCK_LEFT : tipWallNormalX < 0f ? BLOCK_RIGHT : 0;
+        if (directions != 0) tipWallNormals[target] = (tipWallNormalX, tipWallBody);
+        else tipWallNormals.Remove(target);
 
         for (int i = 0; i < collision.contactCount; i++)
         {
@@ -107,7 +123,8 @@ public class PlayeMidCollider : MonoBehaviour
                 continue;
             }
 
-            if (controller != null && controller.TryRecordWalkableCrestContact(target, contact, normal))
+            if (tipWallNormalX == 0f && controller != null &&
+                controller.TryRecordWalkableCrestContact(target, contact, normal))
                 continue;
 
             // 法線は壁からプレイヤー側へ向く。
@@ -141,9 +158,24 @@ public class PlayeMidCollider : MonoBehaviour
         if (target != null)
         {
             contacts.Remove(target);
+            tipWallNormals.Remove(target);
         }
 
         RefreshContacts(fallbackLayers);
+    }
+
+    // Controllerの先端照会にも通常の壁レイヤー・有効条件を使用する。
+    internal bool CanRecordTerrain(Collider target, int fallbackLayers)
+    {
+        return isActiveAndEnabled && IsValidTerrain(target, fallbackLayers);
+    }
+
+    // 有効な先端壁の水平法線だけを、Stageの押し出し処理へ渡す。
+    internal float GetTipWallNormal(Collider target, Collider body)
+    {
+        return isActiveAndEnabled && target != null && target.enabled &&
+            target.gameObject.activeInHierarchy && tipWallNormals.TryGetValue(target, out var tip) &&
+            tip.body == body ? tip.normalX : 0f;
     }
 
     public bool IsBlocked(float horizontalSpeed)
@@ -168,11 +200,13 @@ public class PlayeMidCollider : MonoBehaviour
 
     private bool IsValidTerrain(
         Collider target,
-        int fallbackLayers)
+        int fallbackLayers, bool confirmedTip = false)
     {
         int layers = wallLayers.value != 0
             ? wallLayers.value
             : fallbackLayers;
+        // Controllerで本体との衝突を確認したStageの先端だけは、壁設定との違いで捨てない。
+        if (confirmedTip) layers |= strictStageLayers;
 
         return target != null &&
             target.enabled &&
@@ -186,6 +220,7 @@ public class PlayeMidCollider : MonoBehaviour
     public void ClearContacts()
     {
         contacts.Clear();
+        tipWallNormals.Clear();
         removalBuffer.Clear();
         blockedDirections = 0;
     }

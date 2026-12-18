@@ -20,6 +20,22 @@ public sealed class PlayerGroundProbe
         new Dictionary<Collider, List<ContactPoint>>();
     // 各地形の接触が最後に物理エンジンから届いた時刻を保存する。
     private readonly Dictionary<Collider, double> contactTimes = new Dictionary<Collider, double>();
+    // 横壁と確定した先端は、胴体付近の上向き面を足元の支持として使わない。
+    private readonly Dictionary<Collider, float> sideTipWalls = new Dictionary<Collider, float>();
+    // 物理通知とは別に、今回の物理更新で横から塞がれていると確認した地形。
+    private readonly HashSet<Collider> predictedSideWalls = new HashSet<Collider>();
+
+    // 次の物理更新の前方照会結果で置き換える。
+    public void ClearPredictedSideWalls()
+    {
+        predictedSideWalls.Clear();
+    }
+
+    // 先読みで確認済みの側面を接地候補から除外するために記録する。
+    public void AddPredictedSideWall(Collider target)
+    {
+        if (target != null) predictedSideWalls.Add(target);
+    }
     private readonly List<Collider> invalidContacts = new List<Collider>();
 
     private readonly List<Collider> bodyColliders = new List<Collider>();
@@ -56,10 +72,13 @@ public sealed class PlayerGroundProbe
     }
 
     // 最新の物理接触点を地形ごとに保存する。面の選択はRefreshで行う。
-    public void RecordContact(Collision collision)
+    public void RecordContact(Collision collision, float? sideTipY = null)
     {
         Collider target = collision.collider;
         if (target == null) return;
+
+        if (sideTipY.HasValue) sideTipWalls[target] = sideTipY.Value;
+        else sideTipWalls.Remove(target);
 
         if (!contacts.TryGetValue(target, out List<ContactPoint> points))
         {
@@ -79,6 +98,7 @@ public sealed class PlayerGroundProbe
         if (target == null) return;
         contacts.Remove(target);
         contactTimes.Remove(target);
+        sideTipWalls.Remove(target);
     }
 
     // 無効化時などに接地状態と接触記録をすべて解除する。
@@ -86,6 +106,8 @@ public sealed class PlayerGroundProbe
     {
         contacts.Clear();
         contactTimes.Clear();
+        sideTipWalls.Clear();
+        predictedSideWalls.Clear();
         invalidContacts.Clear();
         recentUphillCollider = null;
         ResetSupport();
@@ -147,7 +169,7 @@ public sealed class PlayerGroundProbe
             {
                 // 上半身の接触を足元の支持面として扱わない。
                 if (point.point.y > body.worldCenterOfMass.y ||
-                    !TryGetFloorNormal(point.normal, out Vector3 normal)) continue;
+                    !TryGetFloorNormal(pair.Key, point.point, point.normal, out Vector3 normal)) continue;
                 if (!continuing && Vector3.Dot(velocity, normal) > SEPARATION_SPEED) continue;
                 // 歩行用の接触採用は従来どおりにする。
                 // 本体との距離による追加制限は、後段のHasJumpSupportだけに適用する。
@@ -166,6 +188,7 @@ public sealed class PlayerGroundProbe
         {
             contacts.Remove(target);
             contactTimes.Remove(target);
+            sideTipWalls.Remove(target);
         }
 
         // 実接触がない初期フレームや物理停止中は、既存の3本Rayを補助にする。
@@ -196,7 +219,7 @@ public sealed class PlayerGroundProbe
             float distance = Mathf.Min(UPHILL_STEP_CONTACT_DISTANCE, settings.slopeGroundSnapDistance);
             if (distance > 0f && TryGetNearestSweep(-previousNormal, distance, terrainLayers, out RaycastHit uphill) &&
                 uphill.point.y <= body.worldCenterOfMass.y &&
-                TryGetFloorNormal(uphill.normal, out Vector3 uphillNormal) &&
+                TryGetFloorNormal(uphill.collider, uphill.point, uphill.normal, out Vector3 uphillNormal) &&
                 Vector3.Dot(uphillNormal, previousNormal) >= UPHILL_NORMAL_ALIGNMENT)
             {
                 SetSupport(uphill.collider, uphill.point, uphillNormal, "上り追従");
@@ -208,7 +231,7 @@ public sealed class PlayerGroundProbe
         if (!IsGrounded && continuing && settings.slopeGroundSnapDistance > 0f &&
             TryGetNearestSweep(Vector3.down, settings.slopeGroundSnapDistance,
                 terrainLayers, out RaycastHit below) &&
-            TryGetFloorNormal(below.normal, out Vector3 belowNormal))
+            TryGetFloorNormal(below.collider, below.point, below.normal, out Vector3 belowNormal))
         {
             SetSupport(below.collider, below.point, belowNormal, "下り追従");
         }
@@ -224,7 +247,7 @@ public sealed class PlayerGroundProbe
 
             Vector3 forward = new Vector3(walkingNormal.y, -walkingNormal.x, 0f) * direction;
             if (TryGetNearestSweep(forward, distance, terrainLayers, out RaycastHit ahead, approachingOnly: true) &&
-                TryGetFloorNormal(ahead.normal, out Vector3 aheadNormal))
+                TryGetFloorNormal(ahead.collider, ahead.point, ahead.normal, out Vector3 aheadNormal))
             {
                 float currentRise = -Normal.x * direction / Normal.y;
                 float aheadRise = -aheadNormal.x * direction / aheadNormal.y;
@@ -303,7 +326,7 @@ public sealed class PlayerGroundProbe
             }
 
             if (nearest.collider == null ||
-                !TryGetFloorNormal(nearest.normal, out Vector3 normal)) continue;
+                !TryGetFloorNormal(nearest.collider, nearest.point, nearest.normal, out Vector3 normal)) continue;
             float gap = nearest.distance - startHeight;
             if (Mathf.Abs(gap) > tolerance) continue;
             if (!continuing && Vector3.Dot(velocity, normal) > SEPARATION_SPEED) continue;
@@ -387,7 +410,7 @@ public sealed class PlayerGroundProbe
 
             // 地形自身へ照会するため、先読み面が遠くても現在の支持としては採用しない。
             if (!target.Raycast(ray, out RaycastHit hit, bounds.extents.magnitude + tolerance) ||
-                !TryGetFloorNormal(hit.normal, out Vector3 hitNormal) ||
+                !TryGetFloorNormal(hit.collider, hit.point, hit.normal, out Vector3 hitNormal) ||
                 hit.point.y > body.worldCenterOfMass.y ||
                 Vector3.Dot(velocity, hitNormal) > SEPARATION_SPEED)
                 continue;
@@ -422,7 +445,7 @@ public sealed class PlayerGroundProbe
             Vector3.down, searchDistance, QueryTriggerInteraction.Ignore))
         {
             if (!IsTerrain(hit.collider, layers) || hit.distance < 0f ||
-                !TryGetFloorNormal(hit.normal, out Vector3 normal) ||
+                !TryGetFloorNormal(hit.collider, hit.point, hit.normal, out Vector3 normal) ||
                 hit.point.y > body.worldCenterOfMass.y ||
                 Vector3.Dot(velocity, normal) > SEPARATION_SPEED)
                 continue;
@@ -494,11 +517,22 @@ public sealed class PlayerGroundProbe
         Source = source;
     }
 
-    // XY平面で歩ける上向きの面かを判定する。
-    private bool TryGetFloorNormal(Vector3 rawNormal, out Vector3 normal)
+    // XY平面で歩ける上向きの面かを判定する。側面の先端で接地や坂登りを発生させない。
+    // 同じ地形でも実際に足元まで降りた面や、別の床に着地した場合は使用できる。
+    private bool TryGetFloorNormal(Collider target, Vector3 point, Vector3 rawNormal, out Vector3 normal)
     {
         normal = new Vector3(rawNormal.x, rawNormal.y, 0f).normalized;
-        return Mathf.Abs(rawNormal.z) <= NORMAL_Z_LIMIT && normal.y >= NormalThreshold;
+        if (Mathf.Abs(rawNormal.z) > NORMAL_Z_LIMIT || normal.y < NormalThreshold)
+            return false;
+
+        // 横から当たった面は足元より上の支持にしない。足元の本物の床は同一Colliderでも維持する。
+        if (predictedSideWalls.Contains(target) || sideTipWalls.ContainsKey(target))
+        {
+            float feetY = feet.position.y + body.position.y - body.transform.position.y;
+            float tolerance = Mathf.Max(settings.groundRayContactTolerance, CONTACT_POINT_TOLERANCE);
+            if (point.y > feetY + tolerance) return false;
+        }
+        return true;
     }
 
     // 自分自身・Trigger・対象外レイヤー・無効な地形を除外する。

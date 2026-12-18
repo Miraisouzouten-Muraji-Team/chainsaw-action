@@ -16,8 +16,6 @@ namespace Project.Rendering.Pixel
         private const int INPUT_COUNT = 6;
         private const string PIXEL_EFFECT_ENABLED = "_PixelEffectEnabled";
         private const string SCENE_NORMAL_PREVIEW_ENABLED = "_SceneNormalPreviewEnabled";
-        private const string COMPOSITE_DEPTH_NAME = "_PixelCompositeDepthTex";
-        private const string COMPOSITE_NORMAL_NAME = "_PixelCompositeNormalTex";
 
         private static readonly string[] INPUT_NAMES =
         {
@@ -38,10 +36,6 @@ namespace Project.Rendering.Pixel
 
         // Game / Scene別の統合用Material。
         private readonly Material[] _materials = new Material[VIEW_COUNT];
-
-        // Game / Scene別の統合結果。
-        private readonly RTHandle[] _depthTextures = new RTHandle[VIEW_COUNT];
-        private readonly RTHandle[] _normalTextures = new RTHandle[VIEW_COUNT];
 
         // Capture RTをRender Graphへ登録するための参照。
         private readonly RTHandle[,] _inputHandles = new RTHandle[VIEW_COUNT, INPUT_COUNT];
@@ -134,41 +128,13 @@ namespace Project.Rendering.Pixel
         }
 
         /// <summary>
-        /// 指定フォーマットの統合RTを確保する。
-        /// </summary>
-        private static void AllocateTexture(ref RTHandle texture, RenderTextureDescriptor descriptor, GraphicsFormat format, string textureName)
-        {
-            descriptor.graphicsFormat = format;
-            descriptor.depthBufferBits = 0;
-            descriptor.stencilFormat = GraphicsFormat.None;
-            descriptor.msaaSamples = 1;
-            descriptor.useMipMap = false;
-            descriptor.autoGenerateMips = false;
-            descriptor.sRGB = false;
-
-            RenderingUtils.ReAllocateHandleIfNeeded(
-                ref texture,
-                descriptor,
-                FilterMode.Point,
-                TextureWrapMode.Clamp,
-                name: textureName);
-        }
-
-        /// <summary>
-        /// 統合DepthとNormalの出力RTを確保する。
-        /// </summary>
-        private void EnsureOutputTextures(int viewIndex, RenderTextureDescriptor descriptor)
-        {
-            AllocateTexture(ref _depthTextures[viewIndex], descriptor, GraphicsFormat.R32_SFloat, $"PixelCompositeDepth_{viewIndex}");
-            AllocateTexture(ref _normalTextures[viewIndex], descriptor, GraphicsFormat.R16G16B16A16_SFloat, $"PixelCompositeNormal_{viewIndex}");
-        }
-
-        /// <summary>
         /// Render GraphのMRT描画を実行するPass。
         /// </summary>
         private sealed class CompositePass : ScriptableRenderPass
         {
             private readonly PixelOpaqueCompositeRendererFeature _owner;
+            private readonly RenderTexture[] _inputTextures = new RenderTexture[INPUT_COUNT];
+            private readonly TextureHandle[] _inputs = new TextureHandle[INPUT_COUNT];
 
             private sealed class PassData
             {
@@ -197,36 +163,45 @@ namespace Project.Rendering.Pixel
                 if (sourceMaterial == null || compositeMaterial == null) return;
 
                 // Capture側から渡されたDepthとNormalを取得する。
-                RenderTexture[] inputTextures = new RenderTexture[INPUT_COUNT];
                 for (int i = 0; i < INPUT_COUNT; i++)
                 {
-                    inputTextures[i] = sourceMaterial.GetTexture(INPUT_NAMES[i]) as RenderTexture;
-                    if (inputTextures[i] == null || !inputTextures[i].IsCreated()) return;
+                    _inputTextures[i] = sourceMaterial.GetTexture(INPUT_NAMES[i]) as RenderTexture;
+                    if (_inputTextures[i] == null || !_inputTextures[i].IsCreated()) return;
                 }
 
-                // メイン画面の解像度で統合RTを確保する。
-                _owner.EnsureOutputTextures(viewIndex, cameraData.cameraTargetDescriptor);
-
-                // 統合DepthとNormalをRender Graphへ登録する。
-                TextureHandle depthOutput = renderGraph.ImportTexture(_owner._depthTextures[viewIndex]);
-                TextureHandle normalOutput = renderGraph.ImportTexture(_owner._normalTextures[viewIndex]);
-                TextureHandle[] inputs = new TextureHandle[INPUT_COUNT];
+                // 統合結果はこのカメラのRender Graph内で使い切る。
+                TextureDesc output = new(cameraData.cameraTargetDescriptor)
+                {
+                    name = "Pixel Composite Depth",
+                    format = GraphicsFormat.R32_SFloat,
+                    msaaSamples = MSAASamples.None,
+                    bindTextureMS = false,
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    useMipMap = false,
+                    autoGenerateMips = false,
+                    clearBuffer = false
+                };
+                TextureHandle depthOutput = renderGraph.CreateTexture(output);
+                output.name = "Pixel Composite Normal";
+                output.format = GraphicsFormat.R16G16B16A16_SFloat;
+                TextureHandle normalOutput = renderGraph.CreateTexture(output);
 
                 // 同じCameraの後続Passが参照できるようにTextureHandleを共有する。
                 PixelOpaqueFrameData opaqueFrameData = frameData.GetOrCreate<PixelOpaqueFrameData>();
 
                 // Near / Middle / Farの元解像度を後続のOutline Passへ共有する。
                 opaqueFrameData.NearResolution = new Vector2Int(
-                    inputTextures[0].width,
-                    inputTextures[0].height);
+                    _inputTextures[0].width,
+                    _inputTextures[0].height);
 
                 opaqueFrameData.MiddleResolution = new Vector2Int(
-                    inputTextures[1].width,
-                    inputTextures[1].height);
+                    _inputTextures[1].width,
+                    _inputTextures[1].height);
 
                 opaqueFrameData.FarResolution = new Vector2Int(
-                    inputTextures[2].width,
-                    inputTextures[2].height);
+                    _inputTextures[2].width,
+                    _inputTextures[2].height);
 
                 opaqueFrameData.Depth = depthOutput;
                 opaqueFrameData.Normal = normalOutput;
@@ -234,7 +209,7 @@ namespace Project.Rendering.Pixel
                 for (int i = 0; i < INPUT_COUNT; i++)
                 {
                     // Capture済みRenderTextureを取得する。
-                    RenderTexture inputTexture = inputTextures[i];
+                    RenderTexture inputTexture = _inputTextures[i];
 
                     // 既存のRenderTextureを参照するRTHandleを取得する。
                     RTHandle inputHandle = _owner.GetOrCreateInputHandle(viewIndex, i, inputTexture);
@@ -251,7 +226,7 @@ namespace Project.Rendering.Pixel
                     };
 
                     // RTHandleがRenderTargetIdentifierを保持するため、情報を明示してImportする。
-                    inputs[i] = renderGraph.ImportTexture(inputHandle, inputInfo);
+                    _inputs[i] = renderGraph.ImportTexture(inputHandle, inputInfo);
 
                     // ShaderからCapture済みテクスチャを参照できるようにする。
                     compositeMaterial.SetTexture(INPUT_NAMES[i], inputTexture);
@@ -266,20 +241,12 @@ namespace Project.Rendering.Pixel
                     // Capture済みRTを読み取りリソースとして登録する。
                     for (int i = 0; i < INPUT_COUNT; i++)
                     {
-                        builder.UseTexture(inputs[i], AccessFlags.Read);
+                        builder.UseTexture(_inputs[i], AccessFlags.Read);
                     }
 
                     // MRTの0番へDepth、1番へNormalを出力する。
                     builder.SetRenderAttachment(depthOutput, 0, AccessFlags.WriteAll);
                     builder.SetRenderAttachment(normalOutput, 1, AccessFlags.WriteAll);
-
-                    // 後続の描画処理から参照できるようにする。
-                    builder.SetGlobalTextureAfterPass(depthOutput, Shader.PropertyToID(COMPOSITE_DEPTH_NAME));
-                    builder.SetGlobalTextureAfterPass(normalOutput, Shader.PropertyToID(COMPOSITE_NORMAL_NAME));
-
-                    // 後続のPassが参照するため、不要なPassとして削除しない。
-                    builder.AllowPassCulling(false);
-                    builder.AllowGlobalStateModification(true);
 
                     builder.SetRenderFunc(static (PassData data, RasterGraphContext context) =>
                     {
@@ -299,11 +266,6 @@ namespace Project.Rendering.Pixel
 
             for (int viewIndex = 0; viewIndex < VIEW_COUNT; viewIndex++)
             {
-                _depthTextures[viewIndex]?.Release();
-                _normalTextures[viewIndex]?.Release();
-                _depthTextures[viewIndex] = null;
-                _normalTextures[viewIndex] = null;
-
                 for (int inputIndex = 0; inputIndex < INPUT_COUNT; inputIndex++)
                 {
                     _inputHandles[viewIndex, inputIndex]?.Release();

@@ -1,12 +1,11 @@
 using System.Collections.Generic;
+using System.Threading;
+using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Project.Rendering.Pixel
 {
-    /// <summary>
-    /// Renderer単位でPixel描画先を管理する。
-    /// GameObject.layerは変更せず、Rendering Layerを使用する。
-    /// </summary>
     [ExecuteAlways]
     public sealed class PixelRenderLayerManager : MonoBehaviour
     {
@@ -20,354 +19,533 @@ namespace Project.Rendering.Pixel
         [Header("Dynamic Renderer Discovery")]
         [SerializeField, Min(0.01f)] private float _discoveryInterval = 0.25f;
 
-        private readonly HashSet<Renderer> _renderers = new();
-        private readonly List<Renderer> _removedRenderers = new();
+        private static readonly ProfilerMarker DISCOVERY = new("PixelRenderLayer.Discovery");
+        private static readonly ProfilerMarker REGISTER = new("PixelRenderLayer.Register");
+        private static readonly ProfilerMarker CLASSIFY = new("PixelRenderLayer.Classify");
+        private static readonly ProfilerMarker UPDATE_DYNAMIC = new("PixelRenderLayer.UpdateDynamic");
+        private static readonly ProfilerMarker UPDATE_STATIC = new("PixelRenderLayer.UpdateStatic");
+        private static readonly ProfilerMarker APPLY_MASK = new("PixelRenderLayer.ApplyMask");
+        private static readonly ProfilerMarker REMOVE_DESTROYED = new("PixelRenderLayer.RemoveDestroyed");
 
-        // Play中に変更したRendererの元のRendering Layerを保存する。
-        private readonly Dictionary<Renderer, uint> _originalMasks = new();
+        private sealed class Registration
+        {
+            public Renderer Renderer;
+            public GameObject GameObject;
+            public HierarchySettings Settings;
+            public PixelRenderGroup Group;
+            public Bounds Bounds;
+            public float StaticFrontDepth;
+            public uint OriginalBits;
+            public uint AppliedBits;
+            public bool OwnsBits;
+            public bool IsSprite;
+            public bool SupportsDistance;
+            public bool IsStatic;
+        }
 
+        private struct HierarchySettings
+        {
+            public PixelRenderGroup Group;
+            public bool Canvas;
+            public bool FixedBounds;
+        }
+
+        private readonly Dictionary<Renderer, Registration> _registered = new();
+        private readonly HashSet<Registration> _dynamic = new();
+        private readonly HashSet<Registration> _static = new();
+        private readonly HashSet<Registration> _sprites = new();
+        private readonly List<Renderer> _destroyed = new();
+        private readonly List<GameObject> _roots = new();
+        private readonly List<Renderer> _found = new();
+        private readonly Dictionary<Transform, HierarchySettings> _hierarchy = new();
+        private readonly HashSet<Transform> _dirtyRoots = new();
+
+        private Scene _persistentScene;
+        private Camera _observedCamera;
+        private Camera _classifiedCamera;
+        private Vector3 _forward;
+        private Vector3 _absoluteForward;
+        private Vector3 _cameraPosition;
+        private float _cameraDepth;
+        private float _classifiedNear;
+        private float _classifiedFar;
         private float _nextDiscoveryTime;
+        private int _overrideVersion;
+        private bool _running;
+        private bool _runtime;
+
+        private static int s_overrideVersion;
+        private static event System.Action<Transform> HierarchyChanged;
+        private static event System.Action<Camera> PixelRenderingChanged;
 
         private void OnEnable()
         {
-            DiscoverRenderers();
-            _nextDiscoveryTime = 0f;
+            if (!Application.IsPlaying(gameObject)) return;
+            _runtime = true;
 
-            if (Application.isPlaying && _targetCamera != null)
-                RefreshForCamera(_targetCamera);
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
+            HierarchyChanged += QueueHierarchy;
+            PixelRenderingChanged += OnPixelRenderingChanged;
+            UpdateRunningState();
+        }
+
+        private void OnDisable()
+        {
+            _runtime = false;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            HierarchyChanged -= QueueHierarchy;
+            PixelRenderingChanged -= OnPixelRenderingChanged;
+            StopTracking();
+        }
+
+        internal static void NotifyPixelRenderingChanged(Camera camera)
+        {
+            PixelRenderingChanged?.Invoke(camera);
+        }
+
+        public static void NotifyHierarchyChanged(Transform root)
+        {
+            if (root != null) HierarchyChanged?.Invoke(root);
+        }
+
+        internal static void NotifyOverrideValidated()
+        {
+            Interlocked.Increment(ref s_overrideVersion);
+        }
+
+        private void OnPixelRenderingChanged(Camera camera)
+        {
+            if (camera == _targetCamera) UpdateRunningState();
+        }
+
+        private void UpdateRunningState()
+        {
+            _observedCamera = _targetCamera;
+            bool shouldRun = _targetCamera != null &&
+                (!_targetCamera.TryGetComponent(out PixelLayerRenderController controller) ||
+                 controller.PixelRenderingEnabled);
+
+            if (shouldRun == _running) return;
+
+            if (!shouldRun)
+            {
+                StopTracking();
+                return;
+            }
+
+            if (!_persistentScene.IsValid())
+            {
+                // SceneManagerの一覧に含まれない永続シーンも補完検索の対象にする。
+                GameObject probe = new("Pixel Rendering Scene Probe") { hideFlags = HideFlags.HideInHierarchy };
+                DontDestroyOnLoad(probe);
+                _persistentScene = probe.scene;
+                Destroy(probe);
+            }
+
+            _running = true;
+            DiscoverRenderers();
+        }
+
+        private void StopTracking()
+        {
+            foreach (Registration entry in _registered.Values)
+                RestoreOriginalPixelBits(entry);
+
+            _running = false;
+            _classifiedCamera = null;
+            _registered.Clear();
+            _dynamic.Clear();
+            _static.Clear();
+            _sprites.Clear();
+            _dirtyRoots.Clear();
         }
 
         private void LateUpdate()
         {
-            // Edit Modeの更新はEditor Capture側で行う。
-            if (!Application.isPlaying || _targetCamera == null) return;
+            if (!_runtime) return;
+            if (!ReferenceEquals(_observedCamera, _targetCamera)) UpdateRunningState();
+            if (!_running || _targetCamera == null) return;
 
-            // Overrideがない動的生成物も一定間隔で収集する。
-            if (Time.unscaledTime >= _nextDiscoveryTime)
+            bool refreshStatic = CacheCamera(out bool forwardChanged);
+            if (Time.unscaledTime >= _nextDiscoveryTime ||
+                _overrideVersion != Volatile.Read(ref s_overrideVersion))
             {
-                DiscoverRenderers();
+                DiscoverLoadedScenes();
+                RemoveDestroyed();
                 _nextDiscoveryTime = Time.unscaledTime + _discoveryInterval;
             }
 
-            RefreshForCamera(_targetCamera);
-        }
-
-        /// <summary>
-        /// 自身と子のRendererを登録する。
-        /// Play中は登録直後に描画先を反映する。
-        /// </summary>
-        public void RegisterHierarchy(Transform root)
-        {
-            if (root == null) return;
-
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-
-            foreach (Renderer renderer in renderers)
+            if (_dirtyRoots.Count != 0)
             {
-                if (renderer == null) continue;
-
-                _renderers.Add(renderer);
-
-                // EditorではCapture時以外にRendering Layerを変更しない。
-                if (Application.isPlaying &&
-                    isActiveAndEnabled &&
-                    _targetCamera != null)
+                using var marker = REGISTER.Auto();
+                foreach (Transform root in _dirtyRoots)
                 {
-                    RefreshRenderer(renderer, _targetCamera);
+                    if (root != null) ScanHierarchy(root.gameObject);
+                }
+
+                _dirtyRoots.Clear();
+                _hierarchy.Clear();
+            }
+
+            if (refreshStatic)
+            {
+                using (UPDATE_STATIC.Auto())
+                {
+                    foreach (Registration entry in _static)
+                    {
+                        if (entry.Renderer != null) UpdateStatic(entry, forwardChanged);
+                    }
+                }
+            }
+
+            using (UPDATE_DYNAMIC.Auto())
+            {
+                foreach (Registration entry in _dynamic)
+                {
+                    if (entry.Renderer != null && entry.GameObject.activeInHierarchy)
+                        ClassifyDynamic(entry);
                 }
             }
         }
 
-        /// <summary>
-        /// シーン内のRendererを収集する。
-        /// </summary>
+        private void QueueHierarchy(Transform root)
+        {
+            if (_running && root != null) _dirtyRoots.Add(root);
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (!_running) return;
+
+            // LateUpdateでカメラとシーン初期化が確定してから登録する。
+            _nextDiscoveryTime = 0f;
+        }
+
+        private void OnSceneUnloaded(Scene scene)
+        {
+            if (_running) RemoveDestroyed();
+        }
+
         [ContextMenu("Refresh Pixel Renderers")]
         public void DiscoverRenderers()
         {
-            Renderer[] renderers = FindObjectsByType<Renderer>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None);
+            if (!_running) return;
+            DiscoverLoadedScenes();
+            RemoveDestroyed();
+            _nextDiscoveryTime = Time.unscaledTime + _discoveryInterval;
+        }
 
-            foreach (Renderer renderer in renderers)
+        private void DiscoverLoadedScenes()
+        {
+            using var marker = DISCOVERY.Auto();
+            _overrideVersion = Volatile.Read(ref s_overrideVersion);
+            _dirtyRoots.Clear();
+            // 通知できない外部生成、Canvasの追加、祖先の付け替えも拾う。
+            if (_classifiedCamera == null) CacheCamera(out _);
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                ScanScene(SceneManager.GetSceneAt(i));
+            ScanScene(_persistentScene);
+            _hierarchy.Clear();
+        }
+
+        private void ScanScene(Scene scene)
+        {
+            if (!scene.IsValid() || !scene.isLoaded) return;
+
+            scene.GetRootGameObjects(_roots);
+            foreach (GameObject root in _roots)
+                ScanHierarchy(root);
+            _roots.Clear();
+        }
+
+        private void ScanHierarchy(GameObject root)
+        {
+            root.GetComponentsInChildren(true, _found);
+            foreach (Renderer renderer in _found)
             {
-                if (renderer != null)
+                if (renderer != null) Register(renderer, GetHierarchySettings(renderer.transform));
+            }
+
+            _found.Clear();
+        }
+
+        private HierarchySettings GetHierarchySettings(Transform target)
+        {
+            if (_hierarchy.TryGetValue(target, out HierarchySettings settings)) return settings;
+
+            Transform parent = target.parent;
+            settings = parent == null ? default : GetHierarchySettings(parent);
+            if (!settings.Canvas) settings.Canvas = target.TryGetComponent<Canvas>(out _);
+            if (!settings.Canvas &&
+                target.TryGetComponent(out PixelRenderOverride renderOverride) &&
+                renderOverride.enabled)
+            {
+                // 非アクティブ階層でも、再有効化時に有効になるOverrideを先に反映する。
+                settings.Group = renderOverride.Group;
+                settings.FixedBounds = renderOverride.FixedBounds;
+            }
+
+            _hierarchy.Add(target, settings);
+            return settings;
+        }
+
+        private void Register(Renderer renderer, HierarchySettings settings)
+        {
+            bool isNew = !_registered.TryGetValue(renderer, out Registration entry);
+            if (isNew)
+            {
+                entry = new Registration
                 {
-                    _renderers.Add(renderer);
+                    Renderer = renderer,
+                    GameObject = renderer.gameObject,
+                    IsSprite = renderer is SpriteRenderer,
+                    SupportsDistance = IsSupported(renderer)
+                };
+                _registered.Add(renderer, entry);
+                if (entry.IsSprite) _sprites.Add(entry);
+            }
+
+            bool auto = !settings.Canvas && entry.SupportsDistance && settings.Group == PixelRenderGroup.Auto;
+            bool isStatic = auto && renderer is MeshRenderer &&
+                (settings.FixedBounds || renderer.isPartOfStaticBatch);
+            bool settingsChanged = isNew || entry.Settings.Canvas != settings.Canvas ||
+                entry.Settings.Group != settings.Group || entry.IsStatic != isStatic;
+
+            if (settingsChanged)
+            {
+                using var marker = REGISTER.Auto();
+                _static.Remove(entry);
+                _dynamic.Remove(entry);
+                entry.Settings = settings;
+                entry.IsStatic = isStatic;
+
+                if (settings.Canvas)
+                {
+                    RestoreOriginalPixelBits(entry);
+                    return;
+                }
+
+                if (auto)
+                {
+                    using var classify = CLASSIFY.Auto();
+                    if (isStatic)
+                    {
+                        _static.Add(entry);
+                        entry.Bounds = renderer.bounds;
+                        UpdateStatic(entry, true, true);
+                    }
+                    else
+                    {
+                        _dynamic.Add(entry);
+                        ClassifyDynamic(entry, true);
+                    }
+                    return;
+                }
+
+                ApplyRenderingLayer(entry, entry.SupportsDistance ? settings.Group : PixelRenderGroup.Auto);
+            }
+            else if (isStatic)
+            {
+                // Boundsの明示的な変更やプール再利用時の形状変更を検出する。
+                Bounds bounds = renderer.bounds;
+                if (!entry.Bounds.Equals(bounds))
+                {
+                    entry.Bounds = bounds;
+                    UpdateStatic(entry, true);
                 }
             }
         }
 
-        /// <summary>
-        /// Editor Capture用にRendererの収集と振り分けを行う。
-        /// </summary>
-        public void DiscoverAndRefresh(Camera camera)
+        private bool CacheCamera(out bool forwardChanged)
         {
-            DiscoverRenderers();
-            RefreshForCamera(camera);
+            Transform cameraTransform = _targetCamera.transform;
+            Vector3 forward = cameraTransform.forward;
+            Vector3 position = cameraTransform.position;
+            float cameraDepth = Vector3.Dot(position, forward);
+            // 横スクロールによる浮動小数点誤差では静的グループを再分類しない。
+            forwardChanged = !_forward.Equals(forward);
+            bool cameraChanged = _classifiedCamera != _targetCamera || forwardChanged ||
+                Mathf.Abs(cameraDepth - _cameraDepth) > 0.0001f ||
+                _classifiedNear != _nearDistance || _classifiedFar != _farDistance;
+
+            _cameraPosition = position;
+            if (!cameraChanged) return false;
+
+            _classifiedCamera = _targetCamera;
+            _forward = forward;
+            _absoluteForward = new Vector3(Mathf.Abs(forward.x), Mathf.Abs(forward.y), Mathf.Abs(forward.z));
+            _cameraDepth = cameraDepth;
+            _classifiedNear = _nearDistance;
+            _classifiedFar = _farDistance;
+            return true;
         }
 
-        /// <summary>
-        /// 指定Cameraの位置を基準に全登録Rendererを更新する。
-        /// </summary>
-        public void RefreshForCamera(Camera camera)
+        private void UpdateStatic(Registration entry, bool updateProjection, bool forceApply = false)
         {
-            if (camera == null || !isActiveAndEnabled) return;
-
-            _removedRenderers.Clear();
-
-            foreach (Renderer renderer in _renderers)
+            if (updateProjection)
             {
-                if (renderer == null)
-                {
-                    _removedRenderers.Add(renderer);
-                    continue;
-                }
-
-                RefreshRenderer(renderer, camera);
+                Bounds bounds = entry.Bounds;
+                entry.StaticFrontDepth = Vector3.Dot(bounds.center, _forward) -
+                    Vector3.Dot(bounds.extents, _absoluteForward);
             }
 
-            // 破棄されたRendererの参照を解放する。
-            foreach (Renderer renderer in _removedRenderers)
-            {
-                _renderers.Remove(renderer);
-                _originalMasks.Remove(renderer);
-            }
+            PixelRenderGroup group = ResolveGroup(entry.StaticFrontDepth - _cameraDepth);
+            if (forceApply || group != entry.Group) ApplyRenderingLayer(entry, group);
         }
 
-        /// <summary>
-        /// 単一Rendererの描画先を決定して適用する。
-        /// </summary>
-        private void RefreshRenderer(Renderer renderer, Camera camera)
+        private void ClassifyDynamic(Registration entry, bool forceApply = false)
         {
-            if (renderer == null) return;
-
-            // Canvas配下のRendererはPixel振り分け対象外にする。
-            if (renderer.GetComponentInParent<Canvas>(true) != null)
-            {
-                if (Application.isPlaying)
-                {
-                    RestoreOriginalPixelBits(renderer);
-                }
-
-                return;
-            }
-
-            // Sprite以外の透明Rendererも従来と同じ描画対象にする。
-            // 距離振り分け非対応のRendererでは元のOpaqueグループを維持する。
-            if (!IsSupported(renderer))
-            {
-                ApplyRenderingLayer(renderer, PixelRenderGroup.Auto);
-                return;
-            }
-
-            PixelRenderOverride renderOverride = FindOverride(renderer.transform);
-            PixelRenderGroup group = ResolveGroup(renderer, renderOverride, camera);
-
-            ApplyRenderingLayer(renderer, group);
+            Bounds bounds = entry.Renderer.bounds;
+            float depth = Vector3.Dot(bounds.center - _cameraPosition, _forward) -
+                Vector3.Dot(bounds.extents, _absoluteForward);
+            PixelRenderGroup group = ResolveGroup(depth);
+            if (forceApply || group != entry.Group) ApplyRenderingLayer(entry, group);
         }
 
-        /// <summary>
-        /// 最も近い有効なOverrideを取得する。
-        /// 子のAuto指定も親の指定より優先する。
-        /// </summary>
-        private static PixelRenderOverride FindOverride(Transform target)
+        private PixelRenderGroup ResolveGroup(float depth)
         {
-            Transform current = target;
-
-            while (current != null)
-            {
-                if (current.TryGetComponent(out PixelRenderOverride renderOverride) &&
-                    renderOverride.isActiveAndEnabled)
-                {
-                    return renderOverride;
-                }
-
-                current = current.parent;
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Rendererの描画グループを決定する。
-        /// 平行投影ではカメラの奥行き方向を基準に判定する。
-        /// </summary>
-        private PixelRenderGroup ResolveGroup(
-            Renderer renderer,
-            PixelRenderOverride renderOverride,
-            Camera camera)
-        {
-            // 手動指定を優先する。
-            if (renderOverride != null &&
-                renderOverride.Group != PixelRenderGroup.Auto)
-            {
-                return renderOverride.Group;
-            }
-
-            Bounds bounds = renderer.bounds;
-            Vector3 forward = camera.transform.forward;
-            Vector3 extents = bounds.extents;
-
-            // RendererのBoundsをカメラの正面方向に投影する。
-            float radius =
-                Mathf.Abs(forward.x) * extents.x +
-                Mathf.Abs(forward.y) * extents.y +
-                Mathf.Abs(forward.z) * extents.z;
-
-            // カメラから最も手前にある面までの奥行きを取得する。
-            float centerDepth = Vector3.Dot(
-                bounds.center - camera.transform.position,
-                forward);
-
-            float depth = Mathf.Max(0f, centerDepth - radius);
-
-            if (depth < _nearDistance)
-                return PixelRenderGroup.Near;
-
-            if (depth < _farDistance)
-                return PixelRenderGroup.Middle;
-
+            depth = Mathf.Max(0f, depth);
+            if (depth < _nearDistance) return PixelRenderGroup.Near;
+            if (depth < _farDistance) return PixelRenderGroup.Middle;
             return PixelRenderGroup.Far;
         }
 
-        /// <summary>
-        /// Pixel専用ビットのみを更新する。
-        /// Play中は変更前のビットを保存する。
-        /// </summary>
-        private void ApplyRenderingLayer(Renderer renderer, PixelRenderGroup group)
+        private void ApplyRenderingLayer(Registration entry, PixelRenderGroup group)
         {
-            uint currentMask = renderer.renderingLayerMask;
-
-            uint groupMask = IsSupported(renderer)
-                ? PixelRenderingLayerMask.GetMask(group)
-                : currentMask & PixelRenderingLayerMask.ALL;
-
-            uint transparentMask = renderer is SpriteRenderer
-                ? PixelRenderingLayerMask.GetSpriteMask(group)
-                : PixelRenderingLayerMask.TRANSPARENT_EFFECT;
-
-            uint updatedMask =
-                (currentMask & ~PixelRenderingLayerMask.MANAGED) |
-                groupMask |
-                transparentMask;
-
-            if (currentMask == updatedMask) return;
-
-            if (Application.isPlaying && !_originalMasks.ContainsKey(renderer))
+            using var marker = APPLY_MASK.Auto();
+            entry.Group = group;
+            uint current = entry.Renderer.renderingLayerMask;
+            uint currentBits = current & PixelRenderingLayerMask.MANAGED;
+            uint desiredBits = GetPixelBits(current, group, entry.SupportsDistance, entry.IsSprite);
+            if (entry.OwnsBits)
             {
-                _originalMasks.Add(renderer, currentMask);
+                uint externallyChanged = currentBits ^ entry.AppliedBits;
+                entry.OriginalBits = (entry.OriginalBits & ~externallyChanged) | (currentBits & externallyChanged);
+            }
+            else if (currentBits != desiredBits)
+            {
+                entry.OriginalBits = currentBits;
+                entry.OwnsBits = true;
             }
 
-            renderer.renderingLayerMask = updatedMask;
+            entry.AppliedBits = desiredBits;
+            if (currentBits != desiredBits)
+                entry.Renderer.renderingLayerMask = (current & ~PixelRenderingLayerMask.MANAGED) | desiredBits;
         }
 
-        /// <summary>
-        /// Managerが変更したPixel専用ビットを元に戻す。
-        /// 他のRendering Layerの変更は維持する。
-        /// </summary>
-        private void RestoreOriginalPixelBits(Renderer renderer)
+        private static uint GetPixelBits(uint current, PixelRenderGroup group, bool supportsDistance, bool isSprite)
         {
-            if (renderer == null ||
-                !_originalMasks.TryGetValue(renderer, out uint originalMask))
-            {
-                return;
-            }
-
-            uint currentMask = renderer.renderingLayerMask;
-
-            uint restoredMask =
-                (currentMask & ~PixelRenderingLayerMask.MANAGED) |
-                (originalMask & PixelRenderingLayerMask.MANAGED);
-
-            if (currentMask != restoredMask)
-            {
-                renderer.renderingLayerMask = restoredMask;
-            }
-
-            _originalMasks.Remove(renderer);
+            uint opaque = supportsDistance ? PixelRenderingLayerMask.GetMask(group) : current & PixelRenderingLayerMask.ALL;
+            return opaque | (isSprite ? PixelRenderingLayerMask.GetSpriteMask(group) : PixelRenderingLayerMask.TRANSPARENT_EFFECT);
         }
 
-        /// <summary>
-        /// 距離別Pixel描画対象として扱うRendererを判定する。
-        /// </summary>
+        private static void RestoreOriginalPixelBits(Registration entry)
+        {
+            if (!entry.OwnsBits || entry.Renderer == null) return;
+
+            uint current = entry.Renderer.renderingLayerMask;
+            uint ownedBits = (entry.OriginalBits ^ entry.AppliedBits) & ~(current ^ entry.AppliedBits);
+            uint restored = (current & ~ownedBits) | (entry.OriginalBits & ownedBits);
+            if (restored != current) entry.Renderer.renderingLayerMask = restored;
+            entry.OwnsBits = false;
+        }
+
+        private void RemoveDestroyed()
+        {
+            using var marker = REMOVE_DESTROYED.Auto();
+            foreach (Renderer renderer in _registered.Keys)
+                if (renderer == null) _destroyed.Add(renderer);
+
+            foreach (Renderer renderer in _destroyed)
+            {
+                Registration entry = _registered[renderer];
+                _dynamic.Remove(entry);
+                _static.Remove(entry);
+                _sprites.Remove(entry);
+                _registered.Remove(renderer);
+            }
+
+            _destroyed.Clear();
+        }
+
         private static bool IsSupported(Renderer renderer)
         {
-            return renderer is SpriteRenderer ||
-                   renderer is MeshRenderer ||
-                   renderer is SkinnedMeshRenderer ||
-                   renderer is ParticleSystemRenderer ||
-                   renderer is TrailRenderer ||
-                   renderer is LineRenderer;
+            return renderer is SpriteRenderer or MeshRenderer or SkinnedMeshRenderer or
+                ParticleSystemRenderer or TrailRenderer or LineRenderer;
         }
 
-        /// <summary>
-        /// 描画対象となるSpriteRendererが存在するグループを返す。
-        /// 空のSpriteグループの描画を省略するために使用する。
-        /// </summary>
         public uint GetActiveSpriteGroups(Camera camera)
         {
             if (camera == null) return 0u;
 
             uint groups = 0u;
-
-            foreach (Renderer renderer in _renderers)
+            int cullingMask = camera.cullingMask;
+            foreach (Registration entry in _sprites)
             {
-                if (renderer == null ||
-                    renderer is not SpriteRenderer sprite ||
-                    !sprite.enabled ||
-                    !sprite.gameObject.activeInHierarchy ||
-                    sprite.forceRenderingOff ||
-                    sprite.sprite == null)
-                {
-                    continue;
-                }
-
-                if ((camera.cullingMask & (1 << sprite.gameObject.layer)) == 0)
-                    continue;
+                SpriteRenderer sprite = (SpriteRenderer)entry.Renderer;
+                if (sprite == null || !sprite.enabled || !sprite.gameObject.activeInHierarchy ||
+                    sprite.forceRenderingOff || sprite.sprite == null ||
+                    (cullingMask & (1 << sprite.gameObject.layer)) == 0) continue;
 
                 groups |= sprite.renderingLayerMask & PixelRenderingLayerMask.SPRITE_ALL;
-
-                if (groups == PixelRenderingLayerMask.SPRITE_ALL)
-                    break;
+                if (groups == PixelRenderingLayerMask.SPRITE_ALL) break;
             }
 
             return groups;
         }
+
+#if UNITY_EDITOR
+        public void ApplyPreviewLayers(Camera camera, Dictionary<Renderer, uint> originalMasks)
+        {
+            if (camera == null || !isActiveAndEnabled) return;
+
+            Transform cameraTransform = camera.transform;
+            Vector3 position = cameraTransform.position;
+            Vector3 forward = cameraTransform.forward;
+            Vector3 absoluteForward = new(Mathf.Abs(forward.x), Mathf.Abs(forward.y), Mathf.Abs(forward.z));
+
+            foreach (Renderer renderer in FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                if (renderer.GetComponentInParent<Canvas>(true) != null) continue;
+
+                bool supported = IsSupported(renderer);
+                PixelRenderGroup group = PixelRenderGroup.Auto;
+                if (supported)
+                {
+                    for (Transform target = renderer.transform; target != null; target = target.parent)
+                    {
+                        if (!target.TryGetComponent(out PixelRenderOverride renderOverride) ||
+                            !renderOverride.isActiveAndEnabled) continue;
+
+                        group = renderOverride.Group;
+                        break;
+                    }
+
+                    if (group == PixelRenderGroup.Auto)
+                    {
+                        Bounds bounds = renderer.bounds;
+                        group = ResolveGroup(Vector3.Dot(bounds.center - position, forward) -
+                            Vector3.Dot(bounds.extents, absoluteForward));
+                    }
+                }
+
+                uint current = renderer.renderingLayerMask;
+                uint updated = (current & ~PixelRenderingLayerMask.MANAGED) |
+                    GetPixelBits(current, group, supported, renderer is SpriteRenderer);
+                if (updated == current) continue;
+                originalMasks.Add(renderer, current);
+                renderer.renderingLayerMask = updated;
+            }
+        }
+#endif
 
         private void OnValidate()
         {
             _nearDistance = Mathf.Max(0f, _nearDistance);
             _farDistance = Mathf.Max(_nearDistance, _farDistance);
             _discoveryInterval = Mathf.Max(0.01f, _discoveryInterval);
-        }
-
-        private void OnDisable()
-        {
-            // Edit ModeではPrefabやシーンの設定を書き換えない。
-            if (Application.isPlaying)
-            {
-                foreach (KeyValuePair<Renderer, uint> entry in _originalMasks)
-                {
-                    Renderer renderer = entry.Key;
-
-                    if (renderer == null) continue;
-
-                    uint currentMask = renderer.renderingLayerMask;
-
-                    uint restoredMask =
-                        (currentMask & ~PixelRenderingLayerMask.MANAGED) |
-                        (entry.Value & PixelRenderingLayerMask.MANAGED);
-
-                    if (currentMask != restoredMask)
-                    {
-                        renderer.renderingLayerMask = restoredMask;
-                    }
-                }
-            }
-
-            _originalMasks.Clear();
-            _removedRenderers.Clear();
-            _renderers.Clear();
         }
     }
 }

@@ -90,20 +90,7 @@ Shader "Custom/VolumetricFog"
         ZTest Always
         Cull Off
 
-        Pass
-        {
-            Name "VolumetricFog"
-
-            HLSLPROGRAM
-
-            #pragma target 4.5
-            #pragma vertex Vert
-            #pragma fragment Frag
-
-            // Directional LightのShadow Mapに対応する。
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _ _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-
+        HLSLINCLUDE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
@@ -122,6 +109,8 @@ Shader "Custom/VolumetricFog"
 
             // Point / Spot Lightの3D照明テクスチャ。
             TEXTURE3D(_PointLightVolumeTex);
+            TEXTURE2D_X(_FogScatteringTexture);
+            float4 _FogScatteringSize;
 
             // Point Light Volumeの最大計算距離。
             float _PointVolumeMaxDistance;
@@ -257,18 +246,8 @@ Shader "Custom/VolumetricFog"
                 float2 screenUv,
                 float viewDistance)
             {
-                if (_PointLightVolumeEnabled < 0.5)
-                {
-                    return float3(0.0, 0.0, 0.0);
-                }
-
                 float maxDistance =
                     _PointVolumeMaxDistance;
-
-                if (maxDistance <= 0.0001)
-                {
-                    return float3(0.0, 0.0, 0.0);
-                }
 
                 // 3D照明の計算範囲外は参照しない。
                 if (viewDistance < 0.0 ||
@@ -406,44 +385,10 @@ Shader "Custom/VolumetricFog"
             // Fragment
             // ----------------------------------------------------
 
-            half4 Frag(Varyings input) : SV_Target
+            float4 EvaluateFog(float2 colorUv, float2 depthUv)
             {
-                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-
-                // ----------------------------------------------------
-                // 1. Screen UV / Scene Color
-                // ----------------------------------------------------
-
-                float2 colorUv =
-                    input.texcoord.xy;
-
-                float2 depthUv =
-                    input.positionCS.xy / _ScaledScreenParams.xy;
-
-                half4 sceneColor = SAMPLE_TEXTURE2D_X_LOD(
-                    _BlitTexture,
-                    sampler_LinearClamp,
-                    colorUv,
-                    _BlitMipLevel);
-
-                // Sceneビューの通常表示では重複適用しない。
-                if (_SceneNormalPreviewEnabled > 0.5)
-                {
-                    return sceneColor;
-                }
-
-                // ----------------------------------------------------
-                // 2. Debug Volume
-                // ----------------------------------------------------
-
-                // 3D照明を直接確認するデバッグ表示。
-                // 通常のFog計算は実行しない。
-                if (_PointLightDebugMode > 1.5)
-                {
-                    return half4(
-                        GetPointLightDebugVolume(depthUv));
-                }
-
+                if (_Density <= 0.000001)
+                    return float4(0.0, 0.0, 0.0, _PointLightDebugMode > 0.5 ? 0.0 : 1.0);
                 // ----------------------------------------------------
                 // 3. Scene Depth
                 // ----------------------------------------------------
@@ -535,7 +480,7 @@ Shader "Custom/VolumetricFog"
                 // 表面までの距離が無効な場合は描画しない。
                 if (!isSky && surfaceDistance < 0.0001)
                 {
-                    return sceneColor;
+                    return float4(0.0, 0.0, 0.0, 1.0);
                 }
 
                 // ----------------------------------------------------
@@ -565,10 +510,10 @@ Shader "Custom/VolumetricFog"
                 {
                     if (_PointLightDebugMode > 0.5)
                     {
-                        return half4(0.0, 0.0, 0.0, 1.0);
+                        return float4(0.0, 0.0, 0.0, 0.0);
                     }
 
-                    return sceneColor;
+                    return float4(0.0, 0.0, 0.0, 1.0);
                 }
 
                 // ----------------------------------------------------
@@ -653,7 +598,9 @@ Shader "Custom/VolumetricFog"
 
                 // Point / Spotの計算が必要か。
                 bool pointEnabled =
-                    _PointLightVolumeEnabled > 0.5;
+                    _PointLightVolumeEnabled > 0.5 &&
+                    _PointVolumeMaxDistance > 0.0001 &&
+                    _PointLightScatteringIntensity != 0.0;
 
                 // Point Onlyデバッグを使うか。
                 bool pointDebugEnabled =
@@ -719,8 +666,7 @@ Shader "Custom/VolumetricFog"
 
                             // Directional Lightのリアルタイム影を取得する。
                             float sampledShadow =
-                                GetMainLight(
-                                    shadowCoord).shadowAttenuation;
+                                MainLightRealtimeShadow(shadowCoord);
 
                             // 0では影なし、1ではShadow Mapの結果を使用。
                             shadowAttenuation = lerp(
@@ -835,9 +781,7 @@ Shader "Custom/VolumetricFog"
                         fogStrength *
                         _PointLightDebugGain;
 
-                    return half4(
-                        saturate(debugPointLighting),
-                        1.0);
+                    return float4(saturate(debugPointLighting), 0.0);
                 }
 
                 // ----------------------------------------------------
@@ -857,18 +801,116 @@ Shader "Custom/VolumetricFog"
                     scattering *
                     fogStrength;
 
-                // 元の画面色と散乱光を合成する。
-                float3 finalColor =
-                    sceneColor.rgb *
-                    appliedTransmittance +
-                    appliedScattering;
-
-                // HDRを維持して後続のBloomへ渡す。
-                return half4(
-                    finalColor,
-                    sceneColor.a);
+                return float4(appliedScattering, appliedTransmittance);
             }
 
+            half4 Frag(Varyings input) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+
+                float2 colorUv = input.texcoord.xy;
+                float2 depthUv = input.positionCS.xy / _ScaledScreenParams.xy;
+                half4 sceneColor = SAMPLE_TEXTURE2D_X_LOD(_BlitTexture, sampler_LinearClamp, colorUv, _BlitMipLevel);
+                if (_SceneNormalPreviewEnabled > 0.5) return sceneColor;
+                if (_PointLightDebugMode > 1.5) return half4(GetPointLightDebugVolume(depthUv));
+
+                float4 fog = EvaluateFog(colorUv, depthUv);
+                if (_PointLightDebugMode > 0.5 && fog.a == 0.0) return half4(fog.rgb, 1.0);
+                return half4(sceneColor.rgb * fog.a + fog.rgb, sceneColor.a);
+            }
+
+            float4 FragScattering(Varyings input) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                float2 uv = input.positionCS.xy * _FogScatteringSize.zw;
+                return EvaluateFog(uv, uv);
+            }
+
+            float FogEyeDepth(float rawDepth)
+            {
+                return unity_OrthoParams.w > 0.5
+                    ? LinearDepthToEyeDepth(rawDepth)
+                    : LinearEyeDepth(rawDepth, _ZBufferParams);
+            }
+
+            half4 FragUpsample(Varyings input) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                float2 colorUv = input.texcoord.xy;
+                float2 depthUv = input.positionCS.xy / _ScaledScreenParams.xy;
+                half4 sceneColor = SAMPLE_TEXTURE2D_X_LOD(_BlitTexture, sampler_LinearClamp, colorUv, _BlitMipLevel);
+                float rawDepth = GetCompositeDepth(colorUv, depthUv);
+                bool sky = IsSkyDepth(rawDepth);
+                float eyeDepth = sky ? 0.0 : FogEyeDepth(rawDepth);
+                float depthTolerance = max(0.05, eyeDepth * 0.005);
+
+                float2 texel = depthUv * _FogScatteringSize.xy - 0.5;
+                float2 nearby = floor(texel);
+                float2 fraction = frac(texel);
+                float4 fog = 0.0;
+                float totalWeight = 0.0;
+
+                [unroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    float2 offset = float2(i & 1, i >> 1);
+                    float2 sampleTexel = clamp(nearby + offset, 0.0, _FogScatteringSize.xy - 1.0);
+                    float2 sampleUv = (sampleTexel + 0.5) * _FogScatteringSize.zw;
+                    float nearbyDepth = GetCompositeDepth(sampleUv, sampleUv);
+                    bool nearbySky = IsSkyDepth(nearbyDepth);
+                    if (nearbySky != sky || (!sky && abs(FogEyeDepth(nearbyDepth) - eyeDepth) > depthTolerance))
+                        continue;
+
+                    float2 weight = lerp(1.0 - fraction, fraction, offset);
+                    float sampleWeight = weight.x * weight.y;
+                    fog += SAMPLE_TEXTURE2D_X_LOD(_FogScatteringTexture, sampler_PointClamp, sampleUv, 0) * sampleWeight;
+                    totalWeight += sampleWeight;
+                }
+
+                // 細い輪郭で有効な近傍がなければ、その画素の深度で計算する。
+                [branch]
+                if (totalWeight < 0.001)
+                    fog = EvaluateFog(colorUv, depthUv);
+                else
+                    fog /= totalWeight;
+
+                return half4(sceneColor.rgb * fog.a + fog.rgb, sceneColor.a);
+            }
+        ENDHLSL
+
+        Pass
+        {
+            Name "VolumetricFog"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _ _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogScattering"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment FragScattering
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _ _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogUpsample"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment FragUpsample
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _ _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             ENDHLSL
         }
     }

@@ -8,22 +8,27 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
-#define MAX_LIGHTS_PER_TILE 64
+#define VOLUME_LIGHTS_PER_TILE 64
 #define MAX_SHADOW_CHECKS_PER_SAMPLE 4
 #define FROXEL_DEPTH_SAMPLES 2
+#define TILE_COUNT_MASK 127u
+#define TILE_SLICE_MASK 1023u
+#define TILE_MIN_SLICE_SHIFT 7u
+#define TILE_MAX_SLICE_SHIFT 17u
 
 // 診断時のみ変更する。
 #define DEBUG_FORCE_ALL_LIGHTS 0
 #define DEBUG_DISABLE_SHADOWS 0
 #define DEBUG_OUTPUT_MODE 0
 
-// C#のPointLightDataと同じ64バイトの配置にする。
+// C#のPointLightDataと同じ80バイトの配置にする。
 struct VolumetricLightData
 {
     float4 PositionRange; // xyz=位置, w=照射範囲
     float4 ColorIntensity; // rgb=光色×強度
     float4 DirectionType; // xyz=照射方向, w=Point:0 / Spot:1
     float4 SpotParams; // x=内側cos, y=外側cos, z=影番号+1
+    float4 ViewPosition; // xyz=カメラ基準の位置, w=照射範囲の二乗
 };
 
 StructuredBuffer<VolumetricLightData> _PointLights;
@@ -64,10 +69,9 @@ float3 GetFroxelPosition(uint3 index, float subSlicePosition)
 }
 
 // 照射範囲の終端で連続的に減衰する。
-float GetDistanceAttenuation(float distanceSq, float range)
+float GetDistanceAttenuation(float distanceSq, float rangeSq)
 {
-    float rangeSq = max(range * range, 0.0001);
-    float normalizedSq = distanceSq / rangeSq;
+    float normalizedSq = distanceSq / max(rangeSq, 0.0001);
     float fade = saturate(1.0 - normalizedSq * normalizedSq);
     return fade * fade / max(distanceSq, 0.1);
 }
@@ -76,27 +80,20 @@ float GetDistanceAttenuation(float distanceSq, float range)
 float GetPhaseRatio(float cosTheta)
 {
     float g = clamp(_PointAnisotropy, -0.9, 0.9);
+    if (g == 0.0) return 1.0;
     float g2 = g * g;
     float denominator = max(1.0 + g2 - 2.0 * g * cosTheta, 0.0001);
     return min((1.0 - g2) / pow(denominator, 1.5), 8.0);
 }
 
-float GetSpotAttenuation(VolumetricLightData light, float3 samplePositionWS)
+float GetSpotAttenuation(VolumetricLightData light, float3 toLight, float distanceSq)
 {
-    if (light.DirectionType.w < 0.5)
+    if (light.DirectionType.w < 0.5 || distanceSq < 1e-8)
     {
         return 1.0;
     }
 
-    float3 fromLight = samplePositionWS - light.PositionRange.xyz;
-    float distanceToSample = length(fromLight);
-    if (distanceToSample < 0.0001)
-    {
-        return 1.0;
-    }
-
-    fromLight /= distanceToSample;
-    float cosine = dot(normalize(light.DirectionType.xyz), fromLight);
+    float cosine = dot(light.DirectionType.xyz, -toLight) * rsqrt(distanceSq);
     float innerCos = light.SpotParams.x;
     float outerCos = light.SpotParams.y;
     float attenuation = saturate(
@@ -106,19 +103,12 @@ float GetSpotAttenuation(VolumetricLightData light, float3 samplePositionWS)
 
 // ライトの範囲が画面領域に重なるか判定する。
 // 影の有無はここでは調べず、奥行き方向で評価する。
-bool IntersectsTile(uint2 tile, VolumetricLightData light)
+bool IntersectsTile(float2 boundsMin, float2 boundsMax, float4 planeLengths, VolumetricLightData light)
 {
 #if DEBUG_FORCE_ALL_LIGHTS
     return true;
 #else
-    float2 gridSize = _PointVolumeGrid.xy;
-    float2 uvMin = float2(tile) / gridSize;
-    float2 uvMax = float2(tile + 1) / gridSize;
-    float3 relativePosition = light.PositionRange.xyz - _PointCameraPosition.xyz;
-    float3 lightView = float3(
-        dot(relativePosition, _PointCameraRight.xyz),
-        dot(relativePosition, _PointCameraUp.xyz),
-        dot(relativePosition, _PointCameraForward.xyz));
+    float3 lightView = light.ViewPosition.xyz;
     float range = light.PositionRange.w;
 
     if (lightView.z + range < 0.0 ||
@@ -127,15 +117,12 @@ bool IntersectsTile(uint2 tile, VolumetricLightData light)
         return false;
     }
 
-    float2 boundsMin = (uvMin - 0.5) * _PointProjection.xy;
-    float2 boundsMax = (uvMax - 0.5) * _PointProjection.xy;
-
     if (_PointProjection.w < 0.5)
     {
         // 平行投影はXY矩形と球の交差を判定する。
         float2 closestPoint = clamp(lightView.xy, boundsMin, boundsMax);
         float2 difference = lightView.xy - closestPoint;
-        return dot(difference, difference) <= range * range;
+        return dot(difference, difference) <= light.ViewPosition.w;
     }
 
     // カメラの近傍を横切る球は全領域で候補に入れる。
@@ -150,15 +137,7 @@ bool IntersectsTile(uint2 tile, VolumetricLightData light)
     float rightDistance = boundsMax.x * lightView.z - lightView.x;
     float bottomDistance = lightView.y - boundsMin.y * lightView.z;
     float topDistance = boundsMax.y * lightView.z - lightView.y;
-    float leftRadius = range * sqrt(1.0 + boundsMin.x * boundsMin.x);
-    float rightRadius = range * sqrt(1.0 + boundsMax.x * boundsMax.x);
-    float bottomRadius = range * sqrt(1.0 + boundsMin.y * boundsMin.y);
-    float topRadius = range * sqrt(1.0 + boundsMax.y * boundsMax.y);
-
-    return leftDistance >= -leftRadius &&
-           rightDistance >= -rightRadius &&
-           bottomDistance >= -bottomRadius &&
-           topDistance >= -topRadius;
+    return all(float4(leftDistance, bottomDistance, rightDistance, topDistance) >= -range * planeLengths);
 #endif
 }
 
@@ -176,66 +155,83 @@ void CullLights(uint3 id : SV_DispatchThreadID)
 
     uint tileIndex = tile.y * (uint) _PointVolumeGrid.x + tile.x;
     uint lightCount = 0;
+    float minDepth = _PointProjection.z;
+    float maxDepth = 0.0;
+    float2 boundsMin = (float2(tile) / _PointVolumeGrid.xy - 0.5) * _PointProjection.xy;
+    float2 boundsMax = (float2(tile + 1) / _PointVolumeGrid.xy - 0.5) * _PointProjection.xy;
+    float4 bounds = float4(boundsMin, boundsMax);
+    float4 planeLengths = 0.0;
+    if (_PointProjection.w > 0.5)
+        planeLengths = sqrt(1.0 + bounds * bounds);
 
     [loop]
     for (uint i = 0; i < (uint) _PointLightCount; ++i)
     {
-        if (!IntersectsTile(tile, _PointLights[i]))
+        VolumetricLightData light = _PointLights[i];
+        if (!IntersectsTile(boundsMin, boundsMax, planeLengths, light))
         {
             continue;
         }
 
         // 優先度順に上位64灯を選ぶ。これを超えたら打ち切る。
-        _TileIndices[tileIndex * MAX_LIGHTS_PER_TILE + lightCount] = i;
+        _TileIndices[tileIndex * VOLUME_LIGHTS_PER_TILE + lightCount] = i;
+        minDepth = min(minDepth, light.ViewPosition.z - light.PositionRange.w);
+        maxDepth = max(maxDepth, light.ViewPosition.z + light.PositionRange.w);
         lightCount++;
-        if (lightCount >= MAX_LIGHTS_PER_TILE)
+        if (lightCount >= VOLUME_LIGHTS_PER_TILE)
         {
             break;
         }
     }
 
-    _TileCounts[tileIndex] = lightCount;
+    // 各タイルの既存の32ビットにライト数と奥行き区間を格納する。
+    // サンプル点が境界にある場合に備え、前後へ1スライス広げる。
+    float slicesPerUnit = _PointVolumeGrid.z / _PointProjection.z;
+    uint minSlice = (uint) clamp(floor(minDepth * slicesPerUnit) - 1.0, 0.0, _PointVolumeGrid.z - 1.0);
+    uint maxSlice = (uint) clamp(floor(maxDepth * slicesPerUnit) + 1.0, 0.0, _PointVolumeGrid.z - 1.0);
+    _TileCounts[tileIndex] = lightCount | (minSlice << TILE_MIN_SLICE_SHIFT) | (maxSlice << TILE_MAX_SLICE_SHIFT);
+}
+
+float3 GetViewDirection(float3 samplePositionWS)
+{
+    if (_PointProjection.w > 0.5)
+    {
+        float3 cameraToSample = samplePositionWS - _PointCameraPosition.xyz;
+        float cameraDistance = length(cameraToSample);
+        if (cameraDistance > 0.0001)
+            return cameraToSample / cameraDistance;
+    }
+
+    return _PointCameraForward.xyz;
 }
 
 // 単一サンプルでのPoint / Spotの散乱光を計算する。
 float3 EvaluateLight(
     VolumetricLightData light,
     float3 samplePositionWS,
+    float3 viewDirectionWS,
     inout uint shadowChecks)
 {
     float3 toLight = light.PositionRange.xyz - samplePositionWS;
     float distanceSq = dot(toLight, toLight);
-    float range = light.PositionRange.w;
-    if (range <= 0.0 || distanceSq >= range * range)
+    if (distanceSq >= light.ViewPosition.w)
     {
         return float3(0.0, 0.0, 0.0);
     }
 
-    float distance = sqrt(max(distanceSq, 0.0001));
-    float3 directionToLight = toLight / distance;
-    float distanceAttenuation = GetDistanceAttenuation(distanceSq, range);
+    float distanceAttenuation = GetDistanceAttenuation(distanceSq, light.ViewPosition.w);
     if (distanceAttenuation <= 0.0)
     {
         return float3(0.0, 0.0, 0.0);
     }
 
-    float spotAttenuation = GetSpotAttenuation(light, samplePositionWS);
+    float spotAttenuation = GetSpotAttenuation(light, toLight, distanceSq);
     if (spotAttenuation <= 0.0)
     {
         return float3(0.0, 0.0, 0.0);
     }
 
-    float3 viewDirectionWS = normalize(_PointCameraForward.xyz);
-    if (_PointProjection.w > 0.5)
-    {
-        float3 cameraToSample = samplePositionWS - _PointCameraPosition.xyz;
-        float cameraDistance = length(cameraToSample);
-        if (cameraDistance > 0.0001)
-        {
-            viewDirectionWS = cameraToSample / cameraDistance;
-        }
-    }
-
+    float3 directionToLight = toLight * rsqrt(max(distanceSq, 0.0001));
     float cosTheta = clamp(dot(viewDirectionWS, directionToLight), -1.0, 1.0);
     float phaseRatio = GetPhaseRatio(cosTheta);
     float shadowAttenuation = 1.0;
@@ -283,7 +279,8 @@ void InjectFroxels(uint3 id : SV_DispatchThreadID)
     }
 
     uint tileIndex = id.y * (uint) _PointVolumeGrid.x + id.x;
-    uint lightCount = min(_TileCountsRead[tileIndex], (uint) MAX_LIGHTS_PER_TILE);
+    uint tileData = _TileCountsRead[tileIndex];
+    uint lightCount = tileData & TILE_COUNT_MASK;
 
 #if DEBUG_OUTPUT_MODE == 1
     float3 debugColor = lightCount > 0
@@ -291,6 +288,14 @@ void InjectFroxels(uint3 id : SV_DispatchThreadID)
         : float3(0.0, 0.0, 1.0);
     _PointVolumeTex[id] = float4(debugColor, 1.0);
 #else
+    uint minSlice = (tileData >> TILE_MIN_SLICE_SHIFT) & TILE_SLICE_MASK;
+    uint maxSlice = (tileData >> TILE_MAX_SLICE_SHIFT) & TILE_SLICE_MASK;
+    if (lightCount == 0 || id.z < minSlice || id.z > maxSlice)
+    {
+        _PointVolumeTex[id] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
     float3 totalLighting = float3(0.0, 0.0, 0.0);
 
     [loop]
@@ -299,6 +304,7 @@ void InjectFroxels(uint3 id : SV_DispatchThreadID)
         float subSlicePosition =
             ((float) sample + 0.5) / (float) FROXEL_DEPTH_SAMPLES;
         float3 samplePositionWS = GetFroxelPosition(id, subSlicePosition);
+        float3 viewDirectionWS = GetViewDirection(samplePositionWS);
         uint shadowChecks = 0;
         float3 sampleLighting = float3(0.0, 0.0, 0.0);
 
@@ -306,15 +312,14 @@ void InjectFroxels(uint3 id : SV_DispatchThreadID)
         for (uint i = 0; i < lightCount; ++i)
         {
             uint lightIndex =
-                _TileIndicesRead[tileIndex * MAX_LIGHTS_PER_TILE + i];
+                _TileIndicesRead[tileIndex * VOLUME_LIGHTS_PER_TILE + i];
             sampleLighting += EvaluateLight(
-                _PointLights[lightIndex], samplePositionWS, shadowChecks);
+                _PointLights[lightIndex], samplePositionWS, viewDirectionWS, shadowChecks);
         }
 
         totalLighting += sampleLighting;
     }
 
-    // ライトが0個のときも必ず0を書き込み、前のカメラの結果を残さない。
     _PointVolumeTex[id] = float4(
         totalLighting / (float) FROXEL_DEPTH_SAMPLES, 1.0);
 #endif

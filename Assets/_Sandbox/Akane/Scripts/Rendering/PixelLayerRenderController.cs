@@ -89,12 +89,6 @@ namespace Project.Rendering.Pixel
                 return;
             }
 
-            CreateRenderTextures();
-            ConfigureCaptureCamera(_nearCamera, _nearTexture, 0, -3f);
-            ConfigureCaptureCamera(_middleCamera, _middleTexture, 1, -2f);
-            ConfigureCaptureCamera(_farCamera, _farTexture, 2, -1f);
-            ApplyTexturesToMaterial();
-
             _initialized = true;
             SetPixelRenderingEnabled(_pixelRenderingEnabled);
         }
@@ -127,12 +121,22 @@ namespace Project.Rendering.Pixel
             _pixelRenderingEnabled = isEnabled;
             if (!_initialized) return;
 
+            if (isEnabled && _nearTexture == null)
+            {
+                CreateRenderTextures();
+                ConfigureCaptureCamera(_nearCamera, _nearTexture, 0, -3f);
+                ConfigureCaptureCamera(_middleCamera, _middleTexture, 1, -2f);
+                ConfigureCaptureCamera(_farCamera, _farTexture, 2, -1f);
+                ApplyTexturesToMaterial();
+            }
+
             SetCaptureCamerasEnabled(isEnabled);
             SetMainCameraRenderer(isEnabled);
             SetMaterialState(isEnabled);
 
             if (isEnabled) SyncAllCaptureCameras();
             _appliedPixelRenderingEnabled = isEnabled;
+            PixelRenderLayerManager.NotifyPixelRenderingChanged(_mainCamera);
         }
 
         public void TogglePixelRendering()
@@ -198,6 +202,8 @@ namespace Project.Rendering.Pixel
         /// </summary>
         private void ConfigureCaptureCamera(Camera captureCamera, RenderTexture targetTexture, int index, float depthOffset)
         {
+            captureCamera.CopyFrom(_mainCamera);
+
             if (!captureCamera.TryGetComponent(out PixelCaptureViewMarker marker))
             {
                 marker = captureCamera.gameObject.AddComponent<PixelCaptureViewMarker>();
@@ -230,23 +236,43 @@ namespace Project.Rendering.Pixel
 
         private void SyncAllCaptureCameras()
         {
-            SyncCamera(_nearCamera, _nearTexture, 0, -3f);
-            SyncCamera(_middleCamera, _middleTexture, 1, -2f);
-            SyncCamera(_farCamera, _farTexture, 2, -1f);
+            Transform sourceTransform = _mainCamera.transform;
+            sourceTransform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
+            Matrix4x4 projection = _mainCamera.projectionMatrix;
+            SyncCamera(_nearCamera, position, rotation, projection, -3f);
+            SyncCamera(_middleCamera, position, rotation, projection, -2f);
+            SyncCamera(_farCamera, position, rotation, projection, -1f);
         }
 
-        private void SyncCamera(Camera captureCamera, RenderTexture targetTexture, int index, float depthOffset)
+        private void SyncCamera(Camera captureCamera, Vector3 position, Quaternion rotation,
+            Matrix4x4 projection, float depthOffset)
         {
-            // 投影・描画距離・カメラ位置をMain Cameraと一致させる。
-            captureCamera.CopyFrom(_mainCamera);
-            captureCamera.transform.SetPositionAndRotation(
-                _mainCamera.transform.position,
-                _mainCamera.transform.rotation);
+            Transform captureTransform = captureCamera.transform;
+            captureTransform.GetPositionAndRotation(out Vector3 previousPosition, out Quaternion previousRotation);
+            if (!previousPosition.Equals(position) || !previousRotation.Equals(rotation))
+                captureTransform.SetPositionAndRotation(position, rotation);
 
-            // CopyFrom後にCapture固有の設定を復元する。
-            ConfigureCaptureCamera(captureCamera, targetTexture, index, depthOffset);
-            // RenderTextureの縦横比が異なる場合も、合成先と同じ画角で描く。
-            captureCamera.projectionMatrix = _mainCamera.projectionMatrix;
+            if (captureCamera.orthographic != _mainCamera.orthographic)
+                captureCamera.orthographic = _mainCamera.orthographic;
+            if (captureCamera.orthographicSize != _mainCamera.orthographicSize)
+                captureCamera.orthographicSize = _mainCamera.orthographicSize;
+            if (captureCamera.fieldOfView != _mainCamera.fieldOfView)
+                captureCamera.fieldOfView = _mainCamera.fieldOfView;
+            if (captureCamera.nearClipPlane != _mainCamera.nearClipPlane)
+                captureCamera.nearClipPlane = _mainCamera.nearClipPlane;
+            if (captureCamera.farClipPlane != _mainCamera.farClipPlane)
+                captureCamera.farClipPlane = _mainCamera.farClipPlane;
+            if (captureCamera.cullingMask != _mainCamera.cullingMask)
+                captureCamera.cullingMask = _mainCamera.cullingMask;
+            if (captureCamera.useOcclusionCulling != _mainCamera.useOcclusionCulling)
+                captureCamera.useOcclusionCulling = _mainCamera.useOcclusionCulling;
+            if (captureCamera.rect != _mainCamera.rect)
+                captureCamera.rect = _mainCamera.rect;
+            if (captureCamera.depth != _mainCamera.depth + depthOffset)
+                captureCamera.depth = _mainCamera.depth + depthOffset;
+
+            if (!captureCamera.projectionMatrix.Equals(projection))
+                captureCamera.projectionMatrix = projection;
         }
 
         private static uint GetRenderingLayerMask(int index)

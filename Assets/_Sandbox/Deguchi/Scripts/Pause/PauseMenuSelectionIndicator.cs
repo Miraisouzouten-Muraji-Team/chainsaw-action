@@ -9,6 +9,7 @@ public class PauseMenuSelectionIndicator :
 {
     [SerializeField]
     private GameObject selectionMark;
+    [SerializeField] private Image selectionBar;
     [SerializeField] private Selectable arrowOnlyControl;
     [SerializeField] private TitleSEController selectionSound;
 
@@ -48,6 +49,9 @@ public class PauseMenuSelectionIndicator :
 
     private void SetSelected(bool selected)
     {
+        if (selectionBar != null)
+            selectionBar.enabled = selected;
+
         if (selectionMark != null)
         {
             selectionMark.SetActive(selected);

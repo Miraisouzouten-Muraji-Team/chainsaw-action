@@ -157,6 +157,9 @@ public class StageSelectController : MonoBehaviour
     // ステージのシーンを読み込み中かどうか。
     private bool isLoadingScene;
 
+    // ステージ決定後、すべての入力をロックする。
+    private bool isSelectionConfirmed;
+
     private RectTransform previousRect;
     private RectTransform currentRect;
     private RectTransform nextRect;
@@ -546,18 +549,28 @@ public class StageSelectController : MonoBehaviour
     }
     private void Update()
     {
-        // 戻る入力を最優先で確認する。
-        if (ReadBackInput())
+        // ステージ決定後は、すべての入力を受け付けない。
+        if (isSelectionConfirmed || isLoadingScene)
+        {
             return;
+        }
+
+        //// 戻る入力を最優先で確認する。
+        //if (ReadBackInput())
+        //    return;
 
         // カード移動中も左右入力は読み取る。
         ReadDirectionInput();
 
-        // 決定入力はカード移動中には受け付けない。
-        if (!isAnimating)
-        {
-            ReadConfirmInput();
-        }
+        // 決定・戻る入力は各処理内で移動中かどうかを判定する。
+        ReadConfirmInput();
+        ReadBackInput();
+
+        //// 決定入力はカード移動中には受け付けない。
+        //if (!isAnimating)
+        //{
+        //    ReadConfirmInput();
+        //}
     }
 
     private void OnDestroy()
@@ -676,6 +689,9 @@ public class StageSelectController : MonoBehaviour
     // 指定された方向への移動を要求する。
     private void RequestDirection(int direction)
     {
+        if (isSelectionConfirmed || isLoadingScene)
+            return;
+
         int destination = targetIndex + direction;
 
         if (destination < 0 ||
@@ -692,10 +708,10 @@ public class StageSelectController : MonoBehaviour
     {
         cardSlideSequence?.Kill();
 
-        // 決定SE
+        // 移動SE
         seController.PlaySelectMove();
 
-        // 決定後の入力を受け付けない。
+        // カード移動中であることを記録する
         isAnimating = true;
 
         activeSlideDirection = direction;
@@ -996,18 +1012,25 @@ public class StageSelectController : MonoBehaviour
     /// </summary>
     public void ConfirmSelection()
     {
+        if (isLoadingScene || isSelectionConfirmed)
+            return;
+
         if (stageDatabase == null ||
             stageDatabase.Areas == null ||
             stageDatabase.Areas.Length == 0 ||
-            isAnimating ||
+            //isAnimating ||
             isLoadingScene)
         {
             return;
         }
 
+        // 現在の移動先を決定対象にする。
+        int selectedIndex = targetIndex;
+
+
         // ロック中のエリアは決定できない。
         if (!StageProgressManager.IsAreaUnlocked(
-            currentIndex,
+            selectedIndex,
             GetSceneNames()))
         {
             if (lockMessageText != null)
@@ -1031,12 +1054,27 @@ public class StageSelectController : MonoBehaviour
         }
 
         string sceneName =
-            stageDatabase.Areas[currentIndex].sceneName;
+            stageDatabase.Areas[selectedIndex].sceneName;
 
         if (string.IsNullOrWhiteSpace(sceneName))
         {
             Debug.LogError(
                 "遷移先のシーン名が設定されていません。",
+                this);
+
+            return;
+        }
+
+        // 移動中の場合は、移動先までアニメーションを完了させる。
+        cardSlideSequence?.Complete();
+
+        // 移動先のカードを取得する。
+        StageCardView selectedCard = FindCard(selectedIndex);
+
+        if (selectedCard == null)
+        {
+            Debug.LogError(
+                "決定対象のカードが見つかりません。",
                 this);
 
             return;
@@ -1051,13 +1089,14 @@ public class StageSelectController : MonoBehaviour
         seController.PlayConfirm();
 
         // 決定後の入力を受け付けない。
+        isSelectionConfirmed = true;
         isAnimating = true;
 
         // 選択中のカードを拡大する。
         if (stageWarpController != null)
         {
             stageWarpController.PlayWarp(
-                currentCard,
+                selectedCard,
                 () =>
                 {
                     StartCoroutine(LoadStageScene(sceneName));
@@ -1068,6 +1107,9 @@ public class StageSelectController : MonoBehaviour
             Debug.LogError(
                 "StageWarpControllerが設定されていません。",
                 this);
+
+            isSelectionConfirmed = false;
+            isAnimating = false;
         }
     }
 
@@ -1117,6 +1159,7 @@ public class StageSelectController : MonoBehaviour
         // 戻るSE
         seController.PlayCancel();
 
+        isSelectionConfirmed = true;
         isAnimating = true;
 
         transitionManager.TransitionToScene(

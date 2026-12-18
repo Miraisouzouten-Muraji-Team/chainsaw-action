@@ -564,8 +564,8 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 1.96, y: 1.7, z: -0.009}
-  m_LocalScale: {x: 0.7, y: 0.7, z: 0.7}
-  m_ConstrainProportionsScale: 0
+  m_LocalScale: {x: 0.9, y: 0.9, z: 0.9}
+  m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 8268815077929578589}
   - {fileID: 9058306288110801847}
@@ -678,7 +678,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDamageFlash
   targetRenderers:
-  - {fileID: 4204379518700420411}
+  - {fileID: 5035497122602503882}
   whiteFlashMaterial: {fileID: 2100000, guid: 36abff19a458c8e4d996ddfb5292e557, type: 2}
   blackFlashMaterial: {fileID: 2100000, guid: 6af0a454ecd73a6478577c1d9d5b46d2, type: 2}
 --- !u!114 &7656336171417738011
@@ -717,6 +717,7 @@ MonoBehaviour:
         useExistingModelsForNormalDeath: 0
         existingNormalDeathModels: []
         additionalDeathPieces: []
+        intactShield: {fileID: 0}
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
@@ -727,7 +728,7 @@ MonoBehaviour:
     - rid: 3765262294644686929
       type: {class: StandardEnemyAlertStrategy, ns: , asm: Assembly-CSharp}
       data:
-        targetRenderer: {fileID: 4204379518700420411}
+        targetRenderer: {fileID: 5035497122602503882}
         materialIndex: 0
     - rid: 3765262294644686930
       type: {class: NewDroneEnemyAttackStrategy, ns: , asm: Assembly-CSharp}
@@ -765,7 +766,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyMeshCutter
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 2142591561785936369}
+  targetMeshFilter: {fileID: 7063151361720433152}
   cutSurfaceMaterial: {fileID: 2100000, guid: 679d7f1fa50e41da8e8a67714e997f6e, type: 2}
   pieceScaleMultiplier: 1.2
   densityScale: 1
@@ -913,6 +914,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
   burstSpeed: 8
+  minimumAngularSpeed: 3
+  maximumAngularSpeed: 12
 --- !u!114 &8037833556101895257
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -926,7 +929,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingMeshDeathEffect
   targetSkinnedMeshRenderer: {fileID: 0}
-  targetMeshFilter: {fileID: 2142591561785936369}
+  targetMeshFilter: {fileID: 7063151361720433152}
   secondaryTargetMeshFilter: {fileID: 0}
   primaryPieceCount: 0
   secondaryPieceCount: 4
@@ -974,6 +977,55 @@ MonoBehaviour:
   enemyHealth: {fileID: 7811617060220595970}
   deathEffectPrefab: {fileID: 2518324709142629219, guid: ff9d5baa37b6cf9429c2739b164cd7fa, type: 3}
   effectLifetime: 5
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5561362133186013732}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  footstepRight:
+    clip: {fileID: 0}
+    volume: 0
+  footstepLeft:
+    clip: {fileID: 0}
+    volume: 0
+  chargeWindup:
+    clip: {fileID: 0}
+    volume: 0
+  charge:
+    clip: {fileID: 0}
+    volume: 0
+  crash:
+    clip: {fileID: 0}
+    volume: 0
+  droneTurn:
+    clip: {fileID: 8300000, guid: c7b1b379c292c08498d3f063e0973473, type: 3}
+    volume: 0.65
+  diveWindup:
+    clip: {fileID: 0}
+    volume: 0
+  dive:
+    clip: {fileID: 0}
+    volume: 0
+  aimWindup:
+    clip: {fileID: 8300000, guid: 1de4786e37746c449adf67960db7d625, type: 3}
+    volume: 1
+  shotWindup:
+    clip: {fileID: 8300000, guid: 7666c11abc9805b439284fb0556bd2b2, type: 3}
+    volume: 1
+  shot:
+    clip: {fileID: 8300000, guid: 1f1a7a6fe61911f409771c06cc575952, type: 3}
+    volume: 1
 --- !u!1 &5578213921471467004
 GameObject:
   m_ObjectHideFlags: 0
@@ -1104,6 +1156,11 @@ PrefabInstance:
       insertIndex: -1
       addedObject: {fileID: 6866912995069239875}
   m_SourcePrefab: {fileID: 100100000, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
+--- !u!23 &5035497122602503882 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: -7511558181221131132, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
+  m_PrefabInstance: {fileID: 5917791852359832142}
+  m_PrefabAsset: {fileID: 0}
 --- !u!4 &6172888250213381541 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
@@ -1129,41 +1186,8 @@ MonoBehaviour:
   visualRoot: {fileID: 8268815077929578589}
   cameraTransform: {fileID: 0}
   cameraFacingOffsetAngle: 25
---- !u!33 &2142591561785936369 stripped
+--- !u!33 &7063151361720433152 stripped
 MeshFilter:
   m_CorrespondingSourceObject: {fileID: -5754084199372789682, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
   m_PrefabInstance: {fileID: 5917791852359832142}
   m_PrefabAsset: {fileID: 0}
---- !u!23 &4204379518700420411 stripped
-MeshRenderer:
-  m_CorrespondingSourceObject: {fileID: -7511558181221131132, guid: 8784a7770f87eda4ebf50b4ad6059851, type: 3}
-  m_PrefabInstance: {fileID: 5917791852359832142}
-  m_PrefabAsset: {fileID: 0}
---- !u!114 &5327226391023418831
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5561362133186013732}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
-  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
-  alert:
-    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
-    volume: 1
-  droneTurn:
-    clip: {fileID: 8300000, guid: c7b1b379c292c08498d3f063e0973473, type: 3}
-    volume: 0.65
-  aimWindup:
-    clip: {fileID: 8300000, guid: 1de4786e37746c449adf67960db7d625, type: 3}
-    volume: 1
-  shotWindup:
-    clip: {fileID: 8300000, guid: 7666c11abc9805b439284fb0556bd2b2, type: 3}
-    volume: 1
-  shot:
-    clip: {fileID: 8300000, guid: 1f1a7a6fe61911f409771c06cc575952, type: 3}
-    volume: 1

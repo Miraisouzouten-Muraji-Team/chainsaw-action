@@ -563,8 +563,8 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
+  m_LocalScale: {x: 1.25, y: 1.25, z: 1.25}
+  m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 1518330480203777996}
   - {fileID: 3348819899320545653}
@@ -657,7 +657,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 36f8703eb0854293ac5d7ca5af95b9c3, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDeathSound
   deathSoundClip: {fileID: 8300000, guid: cd6e43b07340d1641b3273b581dbed7c, type: 3}
   outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
@@ -717,6 +717,7 @@ MonoBehaviour:
         - {fileID: 4329531830655673810}
         - {fileID: 5174840079365341896}
         additionalDeathPieces: []
+        intactShield: {fileID: 0}
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
@@ -943,6 +944,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
   burstSpeed: 8
+  minimumAngularSpeed: 3
+  maximumAngularSpeed: 12
 --- !u!114 &2208696386936269057
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -972,6 +975,55 @@ MonoBehaviour:
   enemyHealth: {fileID: 3676953611713412985}
   deathEffectPrefab: {fileID: 8477330435731155599, guid: 5c90876764cf7c14ab4a85682c95225b, type: 3}
   effectLifetime: 5
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8971459978354202689}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  footstepRight:
+    clip: {fileID: 0}
+    volume: 0
+  footstepLeft:
+    clip: {fileID: 0}
+    volume: 0
+  chargeWindup:
+    clip: {fileID: 0}
+    volume: 0
+  charge:
+    clip: {fileID: 0}
+    volume: 0
+  crash:
+    clip: {fileID: 0}
+    volume: 0
+  droneTurn:
+    clip: {fileID: 0}
+    volume: 0
+  diveWindup:
+    clip: {fileID: 0}
+    volume: 0
+  dive:
+    clip: {fileID: 0}
+    volume: 0
+  aimWindup:
+    clip: {fileID: 8300000, guid: 1de4786e37746c449adf67960db7d625, type: 3}
+    volume: 1
+  shotWindup:
+    clip: {fileID: 0}
+    volume: 0
+  shot:
+    clip: {fileID: 8300000, guid: d12472aabc32c7d4baac8d4b7257c3da, type: 3}
+    volume: 1
 --- !u!1001 &6832137931109091967
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1118,25 +1170,3 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 3809369105424508829, guid: 875a3c81d6d30c641a71ab758bd01582, type: 3}
   m_PrefabInstance: {fileID: 6832137931109091967}
   m_PrefabAsset: {fileID: 0}
---- !u!114 &5327226391023418831
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 8971459978354202689}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
-  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
-  alert:
-    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
-    volume: 1
-  aimWindup:
-    clip: {fileID: 8300000, guid: 1de4786e37746c449adf67960db7d625, type: 3}
-    volume: 1
-  shot:
-    clip: {fileID: 8300000, guid: d12472aabc32c7d4baac8d4b7257c3da, type: 3}
-    volume: 1

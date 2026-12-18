@@ -9,6 +9,9 @@ public sealed class PlayerGroundProbe
     private const float SCORE_EPSILON = 0.001f;
     private const float SWEEP_SKIN = 0.02f;
     private const float CONTACT_POINT_TOLERANCE = 0.002f;
+    private const float UPHILL_NORMAL_ALIGNMENT = 0.98f;
+    private const float UPHILL_STEP_CONTACT_DISTANCE = 0.06f;
+    private const double UPHILL_ANIMATION_GRACE_STEPS = 2d;
 
     private readonly Rigidbody body;
     private readonly Transform feet;
@@ -22,12 +25,27 @@ public sealed class PlayerGroundProbe
     private readonly List<Collider> bodyColliders = new List<Collider>();
 
     private SensorChainsawContact support;
+    private Vector3 walkingNormal;
+    private Collider walkingCollider;
+    private float uphillGap;
+    private float slopeEntryDistance;
+    private float slopeEntryDirection;
+    private Collider recentUphillCollider;
+    private Vector3 recentUphillNormal;
+    private double recentUphillTime;
     public bool IsGrounded { get; private set; }
     // 移動補助の先読みとは別に、本体が床付近にあると確認できた状態。
     public bool HasJumpSupport { get; private set; }
     public Vector3 Normal => IsGrounded ? support.Normal : Vector3.up;
     public string Source { get; private set; } = "未接地";
     public float NormalThreshold => Mathf.Clamp(settings.groundRayNormalThreshold, 0.1f, 1f);
+
+    // 現在も坂を上る方向に動いているときだけ、短い接触抜けで歩行アニメを止めない。
+    public bool HasRecentUphillSupport =>
+        body != null && recentUphillCollider != null && recentUphillCollider.enabled &&
+        recentUphillCollider.gameObject.activeInHierarchy &&
+        Time.fixedTimeAsDouble - recentUphillTime <= Time.fixedDeltaTime * UPHILL_ANIMATION_GRACE_STEPS &&
+        -recentUphillNormal.x * body.linearVelocity.x > SCORE_EPSILON;
 
     // 既存のRigidbody・足元基準・設定SOを参照する。SOへ状態を書き込まない。
     public PlayerGroundProbe(Rigidbody body, Transform feet, PlayerParameter settings)
@@ -69,6 +87,7 @@ public sealed class PlayerGroundProbe
         contacts.Clear();
         contactTimes.Clear();
         invalidContacts.Clear();
+        recentUphillCollider = null;
         ResetSupport();
     }
 
@@ -78,6 +97,11 @@ public sealed class PlayerGroundProbe
         IsGrounded = false;
         HasJumpSupport = false;
         support = default;
+        walkingNormal = Vector3.up;
+        walkingCollider = null;
+        uphillGap = 0f;
+        slopeEntryDistance = 0f;
+        slopeEntryDirection = 0f;
         Source = "未接地";
     }
 
@@ -85,18 +109,21 @@ public sealed class PlayerGroundProbe
     public void Refresh(int terrainLayers, float requestedSpeed, float deltaTime, bool allowGrounding)
     {
         bool wasGrounded = IsGrounded;
-        Vector3 previousNormal = Normal;
-        Collider previousCollider = support.Collider;
+        Vector3 previousNormal = walkingNormal;
+        Collider previousCollider = walkingCollider;
         ResetSupport();
 
         if (!allowGrounding || terrainLayers == 0 || body == null || feet == null ||
             !feet.gameObject.activeInHierarchy)
         {
+            recentUphillCollider = null;
             return;
         }
 
         // 実際に身体として衝突するColliderを確認する。Triggerや別Rigidbodyは使用しない。
         body.GetComponentsInChildren<Collider>(true, bodyColliders);
+        // Rigidbodyの補間で表示位置が遅れても、照会と距離比較には現在の物理位置を使う。
+        Vector3 feetPosition = feet.position + (body.position - body.transform.position);
         Vector3 velocity = body.linearVelocity;
         float direction = Mathf.Abs(requestedSpeed) > SCORE_EPSILON
             ? Mathf.Sign(requestedSpeed) : 0f;
@@ -130,7 +157,7 @@ public sealed class PlayerGroundProbe
                     IsCurrentPhysicalSupport(pair.Key, point))
                     HasJumpSupport = true;
 
-                ConsiderSupport(pair.Key, point.point, normal, direction, previousCollider,
+                ConsiderSupport(pair.Key, point.point, normal, feetPosition, direction, previousCollider,
                     "物理接触", ref bestRise, ref bestDistance);
             }
         }
@@ -143,7 +170,7 @@ public sealed class PlayerGroundProbe
 
         // 実接触がない初期フレームや物理停止中は、既存の3本Rayを補助にする。
         if (!IsGrounded)
-            CollectRaySupport(terrainLayers, velocity, continuing, direction, previousCollider,
+            CollectRaySupport(terrainLayers, feetPosition, velocity, continuing, direction, previousCollider,
                 ref bestRise, ref bestDistance);
 
         // 現在の接触・足元Rayを、本体Colliderの実際の形状でも確認する。
@@ -151,6 +178,31 @@ public sealed class PlayerGroundProbe
         HasJumpSupport = HasJumpSupport ||
             (IsGrounded && HasCurrentFloorSupport(support.Collider, support.Normal, velocity)) ||
             HasNearbyFloorSupport(terrainLayers, velocity);
+
+        if (IsGrounded && HasJumpSupport)
+        {
+            // 実際の接地でだけ猶予を更新し、先読みや下り追従では延長しない。
+            bool uphillSupported = Normal.y < settings.flatGroundNormalY && -Normal.x * direction > SCORE_EPSILON;
+            recentUphillCollider = uphillSupported ? support.Collider : null;
+            recentUphillNormal = Normal;
+            recentUphillTime = Time.fixedTimeAsDouble;
+        }
+
+        // 上りの途中では、接触通知が抜けても、直前の斜面が本体のすぐ下にあるか再照会する。
+        // ジャンプ回数・初段ジャンプの許可はここでは変更しない。
+        if (!IsGrounded && wasGrounded && previousCollider != null &&
+            previousNormal.y < settings.flatGroundNormalY && -previousNormal.x * direction > SCORE_EPSILON)
+        {
+            float distance = Mathf.Min(UPHILL_STEP_CONTACT_DISTANCE, settings.slopeGroundSnapDistance);
+            if (distance > 0f && TryGetNearestSweep(-previousNormal, distance, terrainLayers, out RaycastHit uphill) &&
+                uphill.point.y <= body.worldCenterOfMass.y &&
+                TryGetFloorNormal(uphill.normal, out Vector3 uphillNormal) &&
+                Vector3.Dot(uphillNormal, previousNormal) >= UPHILL_NORMAL_ALIGNMENT)
+            {
+                SetSupport(uphill.collider, uphill.point, uphillNormal, "上り追従");
+                uphillGap = uphill.distance;
+            }
+        }
 
         // 下りの追従は直前まで接地していた場合だけ。空中から地面を吸い上げない。
         if (!IsGrounded && continuing && settings.slopeGroundSnapDistance > 0f &&
@@ -161,14 +213,17 @@ public sealed class PlayerGroundProbe
             SetSupport(below.collider, below.point, belowNormal, "下り追従");
         }
 
+        walkingNormal = Normal;
+        walkingCollider = support.Collider;
+
         // 本体形状を1物理ステップ程度だけ前へ照会する。実際の位置は変更しない。
         if (IsGrounded && direction != 0f && settings.slopeGroundProbeDistance > 0f)
         {
             float distance = Mathf.Min(settings.slopeGroundProbeDistance,
                 Mathf.Abs(requestedSpeed) * deltaTime + SWEEP_SKIN);
 
-            if (TryGetNearestSweep(Vector3.right * direction, distance, terrainLayers,
-                    out RaycastHit ahead) &&
+            Vector3 forward = new Vector3(walkingNormal.y, -walkingNormal.x, 0f) * direction;
+            if (TryGetNearestSweep(forward, distance, terrainLayers, out RaycastHit ahead, approachingOnly: true) &&
                 TryGetFloorNormal(ahead.normal, out Vector3 aheadNormal))
             {
                 float currentRise = -Normal.x * direction / Normal.y;
@@ -176,9 +231,41 @@ public sealed class PlayerGroundProbe
 
                 // より上りになる面だけを先読みする。下りや平地へ先に切り替えない。
                 if (aheadRise > Mathf.Max(0f, currentRise) + SCORE_EPSILON)
+                {
+                    slopeEntryDistance = ahead.distance;
+                    slopeEntryDirection = direction;
                     SetSupport(ahead.collider, ahead.point, aheadNormal, "前方の斜面");
+                }
             }
         }
+    }
+
+    // 坂に届く手前は現在の床に沿い、届いたあとの移動距離だけ次の斜面に沿わせる。
+    public bool TryGetSlopeWalkVelocity(float speed, float deltaTime, out Vector3 velocity)
+    {
+        velocity = default;
+        if (!IsGrounded || deltaTime <= 0f)
+            return false;
+
+        Vector3 tangent = new Vector3(walkingNormal.y, -walkingNormal.x, 0f);
+        float travel = Mathf.Abs(speed) * deltaTime;
+        if (slopeEntryDirection * speed > 0f && travel > slopeEntryDistance)
+        {
+            Vector3 aheadTangent = new Vector3(Normal.y, -Normal.x, 0f);
+            velocity = (tangent * slopeEntryDistance + aheadTangent * (travel - slopeEntryDistance)) *
+                (slopeEntryDirection / deltaTime);
+            return true;
+        }
+
+        if (walkingNormal.y >= settings.flatGroundNormalY)
+            return false;
+
+        velocity = tangent * speed;
+        float stickSpeed = Mathf.Max(0f, settings.slopeGroundStickSpeed);
+        // 下りの押し付けを維持する。上りは測定できた隙間だけを詰め、坂の内部へ押し込まない。
+        float correction = velocity.y <= 0f ? stickSpeed : Mathf.Min(stickSpeed, uphillGap / deltaTime);
+        velocity -= walkingNormal * correction;
+        return true;
     }
 
     // 補助Rayの開始高さと探索距離を求める。Gizmosにも同じ値を渡す。
@@ -193,12 +280,12 @@ public sealed class PlayerGroundProbe
     }
 
     // 足元とほぼ同じ高さにある面を3本のRayで探す。高い段差は接地にしない。
-    private void CollectRaySupport(int layers, Vector3 velocity, bool continuing, float direction,
+    private void CollectRaySupport(int layers, Vector3 feetPosition, Vector3 velocity, bool continuing, float direction,
         Collider previousCollider, ref float bestRise, ref float bestDistance)
     {
         GetRayGeometry(out float sideOffset, out float startHeight, out float distance);
         float tolerance = Mathf.Max(0f, settings.groundRayContactTolerance);
-        Vector3 center = feet.position + Vector3.up * startHeight;
+        Vector3 center = feetPosition + Vector3.up * startHeight;
 
         for (int index = -1; index <= 1; index++)
         {
@@ -221,7 +308,7 @@ public sealed class PlayerGroundProbe
             if (Mathf.Abs(gap) > tolerance) continue;
             if (!continuing && Vector3.Dot(velocity, normal) > SEPARATION_SPEED) continue;
 
-            ConsiderSupport(nearest.collider, nearest.point, normal, direction, previousCollider,
+            ConsiderSupport(nearest.collider, nearest.point, normal, feetPosition, direction, previousCollider,
                 "足元Ray", ref bestRise, ref bestDistance);
         }
     }
@@ -355,13 +442,17 @@ public sealed class PlayerGroundProbe
     }
 
     // プレイヤーの物理形状で照会し、最も手前の地形だけを返す。
-    private bool TryGetNearestSweep(Vector3 direction, float distance, int layers, out RaycastHit nearest)
+    private bool TryGetNearestSweep(Vector3 direction, float distance, int layers, out RaycastHit nearest,
+        bool approachingOnly = false)
     {
         nearest = default;
         float nearestDistance = float.PositiveInfinity;
         foreach (RaycastHit hit in body.SweepTestAll(direction, distance, QueryTriggerInteraction.Ignore))
         {
             if (!IsTerrain(hit.collider, layers) || hit.distance < 0f || hit.distance >= nearestDistance)
+                continue;
+            // 前方照会で、今の床と平行に移動しているだけの接触を除く。
+            if (approachingOnly && Vector3.Dot(direction, hit.normal) >= -SCORE_EPSILON)
                 continue;
 
             nearest = hit;
@@ -371,11 +462,11 @@ public sealed class PlayerGroundProbe
     }
 
     // 移動方向に対して上りになる支持面を優先し、同等なら近い接触点を選ぶ。
-    private void ConsiderSupport(Collider target, Vector3 point, Vector3 normal, float direction,
+    private void ConsiderSupport(Collider target, Vector3 point, Vector3 normal, Vector3 feetPosition, float direction,
         Collider previousCollider, string source, ref float bestRise, ref float bestDistance)
     {
         float rise = direction == 0f ? 0f : -normal.x * direction / normal.y;
-        float distance = (point - feet.position).sqrMagnitude;
+        float distance = (point - feetPosition).sqrMagnitude;
         bool sameRise = Mathf.Abs(rise - bestRise) <= SCORE_EPSILON;
         bool keepPrevious = direction == 0f && support.Collider == previousCollider &&
             target != previousCollider;

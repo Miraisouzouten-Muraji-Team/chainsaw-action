@@ -63,9 +63,11 @@ public class PlayeMidCollider : MonoBehaviour
         }
     }
 
+    // 本当の横壁だけを記録し、接続した床の頂点はプレイヤー側で処理する。
     public void RecordContact(
         Collision collision,
-        int fallbackLayers)
+        int fallbackLayers,
+        SensorPlayerController controller = null)
     {
         if (!isActiveAndEnabled)
         {
@@ -84,7 +86,8 @@ public class PlayeMidCollider : MonoBehaviour
 
         for (int i = 0; i < collision.contactCount; i++)
         {
-            Vector3 normal = collision.GetContact(i).normal;
+            ContactPoint contact = collision.GetContact(i);
+            Vector3 normal = contact.normal;
 
             // 横スクロールに関係しない奥行き方向の面を除外する。
             if (Mathf.Abs(normal.z) > 0.5f)
@@ -103,6 +106,9 @@ public class PlayeMidCollider : MonoBehaviour
             {
                 continue;
             }
+
+            if (controller != null && controller.TryRecordWalkableCrestContact(target, contact, normal))
+                continue;
 
             // 法線は壁からプレイヤー側へ向く。
             if (normal.x > 0f)

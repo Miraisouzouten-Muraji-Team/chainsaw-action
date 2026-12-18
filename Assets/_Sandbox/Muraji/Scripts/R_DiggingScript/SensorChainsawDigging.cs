@@ -345,6 +345,26 @@ public class SensorChainsawDigging : MonoBehaviour
     public Vector3 SurfaceNormal =>
         contact.Normal;
 
+    // 削り跡専用：現在確定している地形と、壁・天井の実際の刺し込み設定を読み取り専用で渡す。
+    // 壁の接触猶予中や再接続待ちは移動が継続していても実際の切削とはみなさない。
+    internal bool TryGetTerrainScarSupport(out SensorChainsawContact support, out float tipInset)
+    {
+        support = default;
+        tipInset = 0f;
+        if (diggingParameter == null || !IsMovementDigging || !IsParticleFrameActive ||
+            IsWaitingForTerrainReattach || contact.Surface != Surface || contact.Collider == null ||
+            !contact.Collider.enabled || !contact.Collider.gameObject.activeInHierarchy ||
+            contact.Collider.isTrigger ||
+            (TerrainLayerMask & (1 << contact.Collider.gameObject.layer)) == 0 ||
+            (Surface == ChainsawSurface.Wall && wallContactLostTime > 0f))
+            return false;
+
+        support = contact;
+        if (Surface == ChainsawSurface.Wall || Surface == ChainsawSurface.Ceiling)
+            tipInset = Mathf.Max(0f, diggingParameter.wallAndCeilingTipInset);
+        return true;
+    }
+
     private PlayerSoundPlayer playerSound;
     private bool normalEnemyBiteConnected;
     private ChainsawSurface particleFrameSurface = ChainsawSurface.None;
@@ -2191,3 +2211,4 @@ public class SensorChainsawDigging : MonoBehaviour
     [SerializeField, HideInInspector] private float movementContactDamageMultiplier = 0.3f;
 #endif
 }
+

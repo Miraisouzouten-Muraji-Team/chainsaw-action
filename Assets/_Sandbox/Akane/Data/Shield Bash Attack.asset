@@ -19,6 +19,7 @@ MonoBehaviour:
   maxPreferredDistance: 3
   distanceTolerance: 0.15
   recoveryTime: 0.1
+  knockbackPower: 12
   animatorState: ShieldBash
   noShieldAnimatorState: 
   useAnimationEvents: 1

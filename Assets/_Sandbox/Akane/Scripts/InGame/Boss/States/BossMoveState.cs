@@ -218,6 +218,9 @@ namespace Project.InGame.Boss
 
             if (!landing)
             {
+                if (moved)
+                    boss.Sound?.PlayFootstep();
+
                 FinishLanding();
             }
         }

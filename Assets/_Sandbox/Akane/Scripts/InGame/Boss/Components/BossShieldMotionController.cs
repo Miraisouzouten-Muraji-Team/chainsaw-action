@@ -33,8 +33,10 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)] private float groundRayDistance = 50f;
 
         private CancellationTokenSource motionCancellation;
+        private GameObject returnEffectInstance;
         private Vector3 equippedShieldScale;
         private Renderer heldShieldRenderer;
+        private BossSoundPlayer sound;
 
         internal Transform ShieldRoot => shieldRoot;
         internal BoxCollider AirDiggingCollider => airDiggingCollider;
@@ -89,6 +91,7 @@ namespace Project.InGame.Boss
             }
 
             FitShieldColliders();
+            sound = GetComponent<BossSoundPlayer>();
             attackVisuals ??= GetComponent<BossAttackVisualController>();
             SnapToSocket();
         }
@@ -201,6 +204,7 @@ namespace Project.InGame.Boss
                 Vector3 control = (start + destination) * 0.5f + Vector3.up * parameters.ArcHeight;
 
                 float releaseTime = Time.time;
+                sound?.PlayAttackAction(definition.Type);
                 definition.ActiveEffect?.Play(start, shieldBody.rotation);
 
                 // 往路は1回分の命中履歴を持つ。
@@ -221,25 +225,37 @@ namespace Project.InGame.Boss
 
                 onHitWindowChanged?.Invoke(false);
                 if (groundPoint.HasValue)
+                {
+                    sound?.PlayShieldThrowImpact();
                     parameters.LandingEffect?.Play(groundPoint.Value, Quaternion.identity);
+                }
 
                 // 最低速度で着地が早まっても、帰還開始時刻は投擲時点を基準にする。
                 float waitDuration = Mathf.Max(0f, releaseTime + parameters.ReturnDelay - Time.time);
 
                 attackVisuals?.SetShieldReturnCue(true);
+                sound?.PlayShieldRecallCue();
                 await DelayAsync(waitDuration, token);
                 attackVisuals?.SetShieldReturnCue(false);
 
                 token.ThrowIfCancellationRequested();
 
+                sound?.StartShieldRecall();
+                returnEffectInstance = parameters.ReturnEffect?.Play(shieldRoot.position, shieldRoot.rotation,
+                    useLifetime: parameters.UseReturnEffectLifetime);
+                if (returnEffectInstance != null)
+                    returnEffectInstance.transform.SetParent(shieldRoot, worldPositionStays: true);
+
                 // 復路は往路と独立した命中履歴を持つ。
-                parameters.ReturnEffect?.Play(shieldBody.position, shieldBody.rotation);
                 attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
 
                 await ReturnAlongGroundAsync(parameters, destination.z, onReturnProgress, token);
+                token.ThrowIfCancellationRequested();
 
+                sound?.StopShieldRecall();
+                sound?.PlayShieldCatch();
                 attackHitbox?.CloseHitWindow();
                 onHitWindowChanged?.Invoke(false);
             }
@@ -254,6 +270,7 @@ namespace Project.InGame.Boss
                 if (ReferenceEquals(motionCancellation, source))
                 {
                     motionCancellation = null;
+                    sound?.StopShieldRecall();
                     attackHitbox?.CloseHitWindow();
                     attackVisuals?.SetShieldReturnCue(false);
                     SnapToSocket();
@@ -459,6 +476,7 @@ namespace Project.InGame.Boss
                 source.Cancel();
             }
 
+            sound?.StopShieldRecall();
             attackHitbox?.CloseHitWindow();
             attackVisuals?.SetShieldReturnCue(false);
             SnapToSocket();
@@ -466,6 +484,10 @@ namespace Project.InGame.Boss
 
         public void SnapToSocket()
         {
+            if (returnEffectInstance != null)
+                Destroy(returnEffectInstance);
+            returnEffectInstance = null;
+
             if (shieldRoot == null || shieldSocket == null) { return; }
 
             if (shieldBody != null)

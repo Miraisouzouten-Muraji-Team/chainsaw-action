@@ -16,6 +16,7 @@ namespace Project.InGame.Boss
 
         private readonly List<BossLaserProjectile> activeProjectiles = new();
         private Collider[] ownerColliders;
+        private BossSoundPlayer sound;
 
         internal Transform FirePoint => firePoint;
 
@@ -26,6 +27,7 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             ownerColliders = GetComponentsInChildren<Collider>(true);
+            sound = GetComponent<BossSoundPlayer>();
         }
 
         /// <summary>
@@ -80,6 +82,7 @@ namespace Project.InGame.Boss
             projectile.DebugRenderer = GetComponent<BossHitboxDebugRenderer>();
 #endif
             activeProjectiles.Add(projectile);
+            sound?.PlayAttackAction(definition.Type);
             definition.ActiveEffect?.Play(firePoint.position, Quaternion.LookRotation(direction));
         }
 

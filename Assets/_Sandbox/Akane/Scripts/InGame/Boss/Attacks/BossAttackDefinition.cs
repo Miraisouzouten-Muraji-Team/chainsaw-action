@@ -52,6 +52,10 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)]
         private float recoveryTime = 1f;
 
+        [SerializeField, Min(0f)]
+        [Tooltip("プレイヤーが被弾時に参照するノックバックの強さ。0ならノックバックなし。")]
+        private float knockbackPower;
+
         [Header("アニメーション")]
         [FormerlySerializedAs("animatorTrigger")]
         [SerializeField] private string animatorState;
@@ -87,6 +91,10 @@ namespace Project.InGame.Boss
             Mathf.Max(0.01f, distanceTolerance);
 
         public float RecoveryTime => recoveryTime;
+
+        /// <summary>プレイヤーへ渡す命中情報の AttackData から参照する強さ。</summary>
+        public float KnockbackPower => float.IsNaN(knockbackPower) || float.IsInfinity(knockbackPower)
+            ? 0f : Mathf.Max(0f, knockbackPower);
 
         internal BossAttackEffect PreparationEffect => preparationEffect;
         internal BossAttackEffect ActiveEffect => activeEffect;

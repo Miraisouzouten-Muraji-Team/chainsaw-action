@@ -30,10 +30,14 @@ namespace Project.InGame.Boss
                 AppendBox(camera, end.Center, end.HalfExtents, end.Rotation) && SetClippedOutline();
         }
 
-        internal bool SetSweepCapsule(Camera camera, Vector3 start, Vector3 end, float radius)
+        internal bool SetSweepCapsule(Camera camera, Vector3 start, Vector3 end, Vector3 halfAxis, float radius)
         {
             points.Clear();
-            return ProjectCircle(camera, start, radius) && ProjectCircle(camera, end, radius) && SetClippedOutline();
+            return AppendCapsule(start) && AppendCapsule(end) && SetClippedOutline();
+
+            bool AppendCapsule(Vector3 center) =>
+                ProjectCircle(camera, center - halfAxis, radius) &&
+                (halfAxis == Vector3.zero || ProjectCircle(camera, center + halfAxis, radius));
         }
 
         internal bool SetPolygon(Camera camera, IReadOnlyList<Vector3> vertices, Matrix4x4 pose)

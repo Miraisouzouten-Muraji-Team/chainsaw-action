@@ -12,6 +12,7 @@ namespace Project.InGame.Boss
         [SerializeField, HideInInspector, Min(1f)] private float maxHealth = 500f;
 
         private BossParameters parameters;
+        private BossSoundPlayer sound;
         private float currentHealth;
 
         public float MaxHealth => parameters != null ? parameters.MaxHealth : maxHealth;
@@ -24,6 +25,7 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             parameters = GetComponent<BossController>()?.Parameters;
+            sound = GetComponent<BossSoundPlayer>();
             currentHealth = MaxHealth;
         }
 
@@ -41,6 +43,8 @@ namespace Project.InGame.Boss
 
             if (IsDead)
                 Died?.Invoke();
+            else
+                sound?.PlayBodyHit();
 
             return true;
         }

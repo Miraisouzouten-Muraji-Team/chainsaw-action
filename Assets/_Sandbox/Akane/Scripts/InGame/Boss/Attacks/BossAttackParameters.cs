@@ -93,6 +93,12 @@ namespace Project.InGame.Boss
     [Serializable]
     public sealed class BossShieldThrowParameters : BossAttackParameters
     {
+        private enum ReturnEffectDuration
+        {
+            [InspectorName("時間指定")] Timed,
+            [InspectorName("帰還完了まで")] UntilReturn
+        }
+
         [SerializeField, Min(0f)] private float preparationTime = 0.5f;
         [SerializeField, Min(0f)] private float damageMultiplier = 0.4f;
         [SerializeField, Min(0.01f)] private float outboundDuration = 3f;
@@ -104,6 +110,9 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0f)] private float minVerticalSpeed;
         [SerializeField] private BossAttackEffect landingEffect;
         [SerializeField] private BossAttackEffect returnEffect;
+        [SerializeField, InspectorName("帰還エフェクトの表示時間")]
+        [Tooltip("時間指定では Return Effect の Lifetime が上限です。どちらも盾の帰還完了・中断時に終了します。")]
+        private ReturnEffectDuration returnEffectDuration;
         [SerializeField, Min(0.01f)] private float accelerationDuration = 2f;
         [SerializeField]
         private AnimationCurve accelerationCurve =
@@ -118,6 +127,7 @@ namespace Project.InGame.Boss
         public float MinVerticalSpeed => Mathf.Max(0f, minVerticalSpeed);
         public BossAttackEffect LandingEffect => landingEffect;
         public BossAttackEffect ReturnEffect => returnEffect;
+        internal bool UseReturnEffectLifetime => returnEffectDuration == ReturnEffectDuration.Timed;
         public float AccelerationDuration => accelerationDuration;
         public AnimationCurve AccelerationCurve => accelerationCurve;
 

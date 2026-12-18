@@ -36,6 +36,7 @@ namespace Project.InGame.Boss
         public bool IsRestoring { get; private set; }
         public float CurrentHealth => currentHealth;
         private BossParameters parameters;
+        private BossSoundPlayer sound;
 
         public float MaxHealth => parameters != null ? parameters.ShieldMaxHealth : maxHealth;
         private float RespawnTime => parameters != null ? parameters.ShieldRespawnTime : respawnTime;
@@ -47,6 +48,7 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             parameters = GetComponent<BossController>()?.Parameters;
+            sound = GetComponent<BossSoundPlayer>();
             currentHealth = MaxHealth;
             respawnElapsedTime = 0f;
             IsActive = true;
@@ -84,6 +86,10 @@ namespace Project.InGame.Boss
             {
                 BreakShield();
             }
+            else
+            {
+                sound?.PlayShieldHit();
+            }
 
             return true;
         }
@@ -98,6 +104,7 @@ namespace Project.InGame.Boss
 
             motionController?.CancelMotion();
             SetShieldVisible(false);
+            sound?.PlayShieldBreak();
             ShieldBroken?.Invoke();
         }
 
@@ -142,6 +149,7 @@ namespace Project.InGame.Boss
                 restored = true;
 
                 SetShieldVisible(true);
+                sound?.PlayShieldRegenerate();
                 ShieldRestored?.Invoke();
             }
             catch (OperationCanceledException)

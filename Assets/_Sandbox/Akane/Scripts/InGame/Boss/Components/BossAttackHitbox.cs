@@ -39,6 +39,9 @@ namespace Project.InGame.Boss
         internal float LastInstantCheckAt { get; private set; } = -1f;
         internal BossAttackBox OpenedBox { get; private set; }
         internal BossAttackBox HitBoxAtContact { get; private set; }
+        internal readonly BossHitboxSnapshot DebugProjection = new();
+        internal readonly BossHitboxSnapshot DebugOpeningProjection = new();
+        internal readonly BossHitboxSnapshot DebugHitProjection = new();
 #endif
 
         private void Awake()
@@ -99,7 +102,12 @@ namespace Project.InGame.Boss
                 if (weaponSweep != null && weaponSweep.isActiveAndEnabled)
                     weaponSweep.BeginWindow(definition.Type);
                 else
+                {
                     CheckScreenOverlap(previousScreenBox, previousScreenBox);
+#if UNITY_EDITOR
+                    DebugOpeningProjection.CopyFrom(DebugProjection);
+#endif
+                }
                 return;
             }
 
@@ -214,6 +222,8 @@ namespace Project.InGame.Boss
             LastHitAt = Time.realtimeSinceStartup;
 #if UNITY_EDITOR
             HitBoxAtContact = contactBox ?? new BossAttackBox(hitCollider);
+            if (UsesScreenSpace && contactBox.HasValue)
+                DebugHitProjection.CopyFrom(DebugProjection);
 #endif
 
             receiver.ReceiveAttackHit(
@@ -246,17 +256,26 @@ namespace Project.InGame.Boss
 
         private void CheckScreenOverlap(BossAttackBox start, BossAttackBox end)
         {
+            Camera camera = Camera.main;
+#if UNITY_EDITOR
+            DebugProjection.Begin(camera, LastOpenedAt);
+#else
             if (activeDamage <= 0f || hitPlayers.Count > 0)
                 return;
-
-            Camera camera = Camera.main;
-            if (camera == null || !playerReference.TryGetPlayerColliders(playerColliders))
+#endif
+            if (camera == null)
                 return;
 
             // 片端がカメラのクリップ面外でも、画面内にある端の判定は残す。
             if (!screenOverlap.SetSweptBox(camera, start, end) &&
                 !screenOverlap.SetBlade(camera, end.Center, end.HalfExtents, end.Rotation) &&
                 !screenOverlap.SetBlade(camera, start.Center, start.HalfExtents, start.Rotation))
+                return;
+
+#if UNITY_EDITOR
+            DebugProjection.AddOutline(screenOverlap.BladeOutline, camera.WorldToViewportPoint(end.Center).z);
+#endif
+            if (activeDamage <= 0f || hitPlayers.Count > 0 || !playerReference.TryGetPlayerColliders(playerColliders))
                 return;
 
             foreach (Collider target in playerColliders)

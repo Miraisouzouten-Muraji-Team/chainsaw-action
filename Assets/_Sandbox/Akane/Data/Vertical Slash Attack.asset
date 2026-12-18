@@ -19,6 +19,7 @@ MonoBehaviour:
   maxPreferredDistance: 4
   distanceTolerance: 0.15
   recoveryTime: 0.1
+  knockbackPower: 8
   animatorState: VerticalSlash
   noShieldAnimatorState: VerticalSlash_NoShield
   useAnimationEvents: 1

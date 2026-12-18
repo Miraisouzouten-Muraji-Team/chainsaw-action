@@ -81,6 +81,12 @@ namespace Project.InGame.Boss
 
             try
             {
+                token.ThrowIfCancellationRequested();
+                float warningLeadTime = context.Boss.Telegraph?.BeginCoreWarning() ?? 0f;
+                if (warningLeadTime > 0f)
+                    await DelayAsync(warningLeadTime, token);
+                token.ThrowIfCancellationRequested();
+
                 // 攻撃ごとに使用するモーション方式を確定する。
                 HasAttackAnimation =
                     context.Animation?.BeginAttack(
@@ -88,6 +94,7 @@ namespace Project.InGame.Boss
                         HasShieldAtStart) ?? false;
                 UsesAnimationEvents = HasAttackAnimation && Definition.UseAnimationEvents;
 
+                context.Boss.Sound?.BeginAttack(Definition.Type);
                 Definition.PreparationEffect?.Play(context.Boss.transform.position, GetFacingRotation(context));
                 await ExecuteAsync(context, token);
                 if (UsesAnimationEvents)
@@ -125,6 +132,8 @@ namespace Project.InGame.Boss
                 if (generation == attackGeneration && !exited)
                 {
                     CloseAttackWindow(context);
+                    context.Boss.Sound?.EndAttack();
+                    context.Boss.Telegraph?.Hide();
                 }
 
                 if (ReferenceEquals(attackCancellation, source))
@@ -243,6 +252,7 @@ namespace Project.InGame.Boss
             context.Animation?.CancelAttack();
 
             CloseAttackWindow(context);
+            context.Boss.Sound?.EndAttack();
             context.Boss.Telegraph?.Hide();
 
             OnExit(context);

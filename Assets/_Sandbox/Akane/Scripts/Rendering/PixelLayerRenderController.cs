@@ -1,5 +1,7 @@
 
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace Project.Rendering.Pixel
@@ -104,8 +106,17 @@ namespace Project.Rendering.Pixel
             {
                 SetPixelRenderingEnabled(_pixelRenderingEnabled);
             }
+        }
 
-            if (_pixelRenderingEnabled) SyncAllCaptureCameras();
+        private void OnEnable() => RenderPipelineManager.beginContextRendering += SyncCaptureCamerasBeforeRendering;
+
+        private void OnDisable() => RenderPipelineManager.beginContextRendering -= SyncCaptureCamerasBeforeRendering;
+
+        private void SyncCaptureCamerasBeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            // 追従・揺れが確定したカメラと、背景を描くCaptureの投影をそろえる。
+            if (_initialized && _pixelRenderingEnabled && cameras.Contains(_mainCamera))
+                SyncAllCaptureCameras();
         }
 
         /// <summary>
@@ -234,6 +245,8 @@ namespace Project.Rendering.Pixel
 
             // CopyFrom後にCapture固有の設定を復元する。
             ConfigureCaptureCamera(captureCamera, targetTexture, index, depthOffset);
+            // RenderTextureの縦横比が異なる場合も、合成先と同じ画角で描く。
+            captureCamera.projectionMatrix = _mainCamera.projectionMatrix;
         }
 
         private static uint GetRenderingLayerMask(int index)

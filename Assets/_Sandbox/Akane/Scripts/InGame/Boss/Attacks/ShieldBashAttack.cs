@@ -29,7 +29,6 @@ namespace Project.InGame.Boss
             float preparationTime = parameters.GetPreparationTime(true);
             context.Boss.Telegraph?.Show(preparationTime);
             await WaitForPhaseAsync(context, BossAnimationEventType.LiftOff, preparationTime, cancellationToken);
-            context.Boss.Telegraph?.Hide();
 
             motor.BeginAscentAbove(context.Player, parameters.AscentDuration, parameters.MinVerticalSpeed);
 
@@ -64,10 +63,12 @@ namespace Project.InGame.Boss
             await DelayAsync(parameters.AirHoldDuration, cancellationToken);
             if (UsesAnimationEvents)
                 await context.Animation.WaitForEventAsync(BossAnimationEventType.Action, cancellationToken);
+            context.Boss.Telegraph?.Hide();
 
             float damage = GetAttackDamage(context);
             hitboxes.BeginShieldBash(Definition, damage);
             OpenAttackWindow(context);
+            context.Boss.Sound?.PlayAttackAction(Definition.Type);
             Definition.ActiveEffect?.Play(shield.BashImpactAnchorPosition, Quaternion.identity);
             motor.BeginFall(Mathf.Max(parameters.FallSpeed, parameters.MinVerticalSpeed));
 
@@ -93,6 +94,7 @@ namespace Project.InGame.Boss
 
             // PhysXの接触点はボス外周の端に寄るため、盾の直下の地面を使う。
             Vector3 impact = motor.ResolveGroundPoint(shield.BashImpactAnchorPosition, motor.LastLandingPoint);
+            context.Boss.Sound?.PlayShieldSlamImpact();
             parameters.LandingEffect?.Play(impact, Quaternion.identity);
             hitboxes.EndShieldBash();
             hitboxes.HitShockwaveOnce(

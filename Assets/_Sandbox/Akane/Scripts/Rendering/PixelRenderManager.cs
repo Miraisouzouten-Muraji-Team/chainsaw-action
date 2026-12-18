@@ -1,4 +1,3 @@
-
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -33,6 +32,9 @@ namespace Project.Rendering.Pixel
         {
             DiscoverRenderers();
             _nextDiscoveryTime = 0f;
+
+            if (Application.isPlaying && _targetCamera != null)
+                RefreshForCamera(_targetCamera);
         }
 
         private void LateUpdate()
@@ -62,7 +64,7 @@ namespace Project.Rendering.Pixel
 
             foreach (Renderer renderer in renderers)
             {
-                if (!IsSupported(renderer)) continue;
+                if (renderer == null) continue;
 
                 _renderers.Add(renderer);
 
@@ -77,7 +79,7 @@ namespace Project.Rendering.Pixel
         }
 
         /// <summary>
-        /// シーン内の対応Rendererを収集する。
+        /// シーン内のRendererを収集する。
         /// </summary>
         [ContextMenu("Refresh Pixel Renderers")]
         public void DiscoverRenderers()
@@ -88,7 +90,7 @@ namespace Project.Rendering.Pixel
 
             foreach (Renderer renderer in renderers)
             {
-                if (IsSupported(renderer))
+                if (renderer != null)
                 {
                     _renderers.Add(renderer);
                 }
@@ -111,7 +113,6 @@ namespace Project.Rendering.Pixel
         {
             if (camera == null || !isActiveAndEnabled) return;
 
-            Vector3 cameraPosition = camera.transform.position;
             _removedRenderers.Clear();
 
             foreach (Renderer renderer in _renderers)
@@ -151,8 +152,17 @@ namespace Project.Rendering.Pixel
                 return;
             }
 
+            // Sprite以外の透明Rendererも従来と同じ描画対象にする。
+            // 距離振り分け非対応のRendererでは元のOpaqueグループを維持する。
+            if (!IsSupported(renderer))
+            {
+                ApplyRenderingLayer(renderer, PixelRenderGroup.Auto);
+                return;
+            }
+
             PixelRenderOverride renderOverride = FindOverride(renderer.transform);
             PixelRenderGroup group = ResolveGroup(renderer, renderOverride, camera);
+
             ApplyRenderingLayer(renderer, group);
         }
 
@@ -178,9 +188,6 @@ namespace Project.Rendering.Pixel
             return null;
         }
 
-        /// <summary>
-        /// 手動指定を優先し、Autoの場合は距離で判定する。
-        /// </summary>
         /// <summary>
         /// Rendererの描画グループを決定する。
         /// 平行投影ではカメラの奥行き方向を基準に判定する。
@@ -222,6 +229,7 @@ namespace Project.Rendering.Pixel
 
             return PixelRenderGroup.Far;
         }
+
         /// <summary>
         /// Pixel専用ビットのみを更新する。
         /// Play中は変更前のビットを保存する。
@@ -229,8 +237,19 @@ namespace Project.Rendering.Pixel
         private void ApplyRenderingLayer(Renderer renderer, PixelRenderGroup group)
         {
             uint currentMask = renderer.renderingLayerMask;
-            uint groupMask = PixelRenderingLayerMask.GetMask(group);
-            uint updatedMask = (currentMask & ~PixelRenderingLayerMask.ALL) | groupMask;
+
+            uint groupMask = IsSupported(renderer)
+                ? PixelRenderingLayerMask.GetMask(group)
+                : currentMask & PixelRenderingLayerMask.ALL;
+
+            uint transparentMask = renderer is SpriteRenderer
+                ? PixelRenderingLayerMask.GetSpriteMask(group)
+                : PixelRenderingLayerMask.TRANSPARENT_EFFECT;
+
+            uint updatedMask =
+                (currentMask & ~PixelRenderingLayerMask.MANAGED) |
+                groupMask |
+                transparentMask;
 
             if (currentMask == updatedMask) return;
 
@@ -255,9 +274,10 @@ namespace Project.Rendering.Pixel
             }
 
             uint currentMask = renderer.renderingLayerMask;
+
             uint restoredMask =
-                (currentMask & ~PixelRenderingLayerMask.ALL) |
-                (originalMask & PixelRenderingLayerMask.ALL);
+                (currentMask & ~PixelRenderingLayerMask.MANAGED) |
+                (originalMask & PixelRenderingLayerMask.MANAGED);
 
             if (currentMask != restoredMask)
             {
@@ -268,15 +288,50 @@ namespace Project.Rendering.Pixel
         }
 
         /// <summary>
-        /// Pixel描画対象として扱うRendererを判定する。
+        /// 距離別Pixel描画対象として扱うRendererを判定する。
         /// </summary>
         private static bool IsSupported(Renderer renderer)
         {
-            return renderer is MeshRenderer ||
+            return renderer is SpriteRenderer ||
+                   renderer is MeshRenderer ||
                    renderer is SkinnedMeshRenderer ||
                    renderer is ParticleSystemRenderer ||
                    renderer is TrailRenderer ||
                    renderer is LineRenderer;
+        }
+
+        /// <summary>
+        /// 描画対象となるSpriteRendererが存在するグループを返す。
+        /// 空のSpriteグループの描画を省略するために使用する。
+        /// </summary>
+        public uint GetActiveSpriteGroups(Camera camera)
+        {
+            if (camera == null) return 0u;
+
+            uint groups = 0u;
+
+            foreach (Renderer renderer in _renderers)
+            {
+                if (renderer == null ||
+                    renderer is not SpriteRenderer sprite ||
+                    !sprite.enabled ||
+                    !sprite.gameObject.activeInHierarchy ||
+                    sprite.forceRenderingOff ||
+                    sprite.sprite == null)
+                {
+                    continue;
+                }
+
+                if ((camera.cullingMask & (1 << sprite.gameObject.layer)) == 0)
+                    continue;
+
+                groups |= sprite.renderingLayerMask & PixelRenderingLayerMask.SPRITE_ALL;
+
+                if (groups == PixelRenderingLayerMask.SPRITE_ALL)
+                    break;
+            }
+
+            return groups;
         }
 
         private void OnValidate()
@@ -294,12 +349,14 @@ namespace Project.Rendering.Pixel
                 foreach (KeyValuePair<Renderer, uint> entry in _originalMasks)
                 {
                     Renderer renderer = entry.Key;
+
                     if (renderer == null) continue;
 
                     uint currentMask = renderer.renderingLayerMask;
+
                     uint restoredMask =
-                        (currentMask & ~PixelRenderingLayerMask.ALL) |
-                        (entry.Value & PixelRenderingLayerMask.ALL);
+                        (currentMask & ~PixelRenderingLayerMask.MANAGED) |
+                        (entry.Value & PixelRenderingLayerMask.MANAGED);
 
                     if (currentMask != restoredMask)
                     {

@@ -13,6 +13,25 @@ namespace Project.InGame.Boss
     {
         [SerializeField] private BossController boss;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private enum WarningPreviewShield { Current, Shielded, Unshielded }
+
+        [SerializeField] private WarningPreviewShield warningPreviewShield;
+
+        [ContextMenu("Play Attack Warning")]
+        private void PlayAttackWarning()
+        {
+            BossController target = boss != null ? boss : GetComponent<BossController>();
+            bool? hasShield = warningPreviewShield switch
+            {
+                WarningPreviewShield.Shielded => true,
+                WarningPreviewShield.Unshielded => false,
+                _ => null
+            };
+            target.Telegraph?.PreviewCoreWarning(hasShield);
+        }
+#endif
+
         private IDisposable stateSubscription;
         private bool started;
 

@@ -286,6 +286,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         internal Mesh SharedSkinnedMesh;
         internal Renderer Renderer;
         internal Matrix4x4 SourceToRange;
+        internal Plane AcceptedPlane;
         internal ChainsawMeshCutProcessor.SkinnedBvhRefit Refit;
         internal bool IsBake;
         internal bool SinglePiecePerSide;
@@ -433,7 +434,11 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             else if (cut.Pieces.Count < 2)
                 LogCutFailure("MeshPlaneSplitterの成功後に2個以上の切断Pieceを取得できませんでした。");
             else
+            {
+                // The processor is shared. Capture this result before another enemy prepares a cut.
+                cut.AcceptedPlane = cutProcessor.AcceptedPlane;
                 cut.Succeeded = true;
+            }
         }
         finally { cut.ReleaseSource(); }
     }
@@ -448,7 +453,9 @@ public sealed class EnemyMeshCutter : MonoBehaviour
         {
             ComputePreparedCut(cut);
             if (!cut.Succeeded || cut.Renderer == null) return false;
-            return ApplyCut(cut);
+            if (!ApplyCut(cut)) return false;
+            ShieldCut?.Split(cut.AcceptedPlane, cut.SourceToRange.inverse * transform.worldToLocalMatrix);
+            return true;
         }
         finally
         {
@@ -1381,6 +1388,8 @@ public sealed class EnemyMeshCutter : MonoBehaviour
             this);
     }
 
+    internal ChargeShieldCut ShieldCut { get; set; }
+
     internal void ReturnDeathPieces()
     {
         try
@@ -1410,6 +1419,7 @@ public sealed class EnemyMeshCutter : MonoBehaviour
     private void ReleasePieceAssets()
     {
         ReleaseCutBoundaryTexture();
+        ShieldCut?.Reset();
         DestroyRuntimeMeshes(runtimePieceMeshes);
         runtimePieceMeshes.Clear();
     }

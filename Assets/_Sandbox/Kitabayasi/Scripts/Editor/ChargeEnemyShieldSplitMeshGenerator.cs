@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -36,6 +34,108 @@ public sealed class ChargeEnemyShieldSplitMeshGenerator : EditorWindow
 
     private string statusMessage;
     private MessageType statusMessageType = MessageType.None;
+
+    private const string BossFolder = "Assets/_Sandbox/Akane/Animations/FBX/Models/Shield/";
+    private const string EnemyFolder = "Assets/_Sandbox/Kitabayasi/Prefabs/Enemy/";
+    private const string ChargePrefab = EnemyFolder + "ChargeEnemy.prefab";
+
+    [MenuItem("Tools/Enemy/Charge Enemy/Bake Vertical Boss Shield")]
+    private static void BakeVerticalBossShield()
+    {
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(BossFolder + "shield.fbx");
+        var material = AssetDatabase.LoadAssetAtPath<Material>(BossFolder + "M_BossShield.mat");
+        var filters = model.GetComponentsInChildren<MeshFilter>(true);
+        if (!material || filters.Length != 1 || !filters[0].sharedMesh ||
+            filters[0].sharedMesh.subMeshCount != 1)
+            throw new InvalidOperationException("Expected one boss shield mesh and material.");
+
+        var source = filters[0].sharedMesh;
+        var root = PrefabUtility.LoadPrefabContents(ChargePrefab);
+        Mesh fitted = null;
+        Mesh a = null;
+        Mesh b = null;
+        try
+        {
+            var targetA = FindShieldPiece(root, DEFAULT_FIRST_PIECE_ASSET_NAME);
+            var targetB = FindShieldPiece(root, DEFAULT_SECOND_PIECE_ASSET_NAME);
+            var bounds = targetA.sharedMesh.bounds;
+            bounds.Encapsulate(targetB.sharedMesh.bounds);
+
+            // TestBoss local X is height. ChargeEnemy's -90 degree X rotation
+            // makes local Z vertical. Map boss (x,y,z) to shield (-z,y,x).
+            var size = source.bounds.size;
+            var scale = new Vector3(bounds.size.x / size.z, bounds.size.y / size.y,
+                bounds.size.z / size.x);
+            var matrix = Matrix4x4.TRS(bounds.center, Quaternion.identity, scale)
+                * Matrix4x4.Rotate(Quaternion.Euler(0f, -90f, 0f))
+                * Matrix4x4.Translate(-source.bounds.center);
+            fitted = new Mesh { indexFormat = source.indexFormat };
+            fitted.CombineMeshes(new[] { new CombineInstance { mesh = source, transform = matrix } });
+            fitted.RecalculateBounds();
+
+            // Keep the plane just off the symmetry seam to avoid coplanar edges.
+            var plane = new Plane(Vector3.right, bounds.center + Vector3.right * (bounds.size.x * 0.001f));
+            if (!new MeshPlaneSplitter().TrySplit(fitted, plane, DEFAULT_CUT_SURFACE_UV_SCALE,
+                    out a, out b, out string reason))
+                throw new InvalidOperationException(reason);
+
+            if (a.bounds.center.x > b.bounds.center.x)
+                (a, b) = (b, a);
+
+            ConfigureShieldPiece(targetA, a, material);
+            ConfigureShieldPiece(targetB, b, material);
+            PrefabUtility.SaveAsPrefabAsset(root, ChargePrefab, out bool saved);
+            if (!saved)
+                throw new InvalidOperationException("Could not save ChargeEnemy shield overrides.");
+
+            // Preserve the existing .meta GUIDs and shield.prefab references.
+            SaveShieldMesh(a, targetA.sharedMesh);
+            SaveShieldMesh(b, targetB.sharedMesh);
+            Debug.Log("Baked vertical boss shield pieces for ChargeEnemy.");
+        }
+        finally
+        {
+            DestroyTemporaryMesh(a);
+            DestroyTemporaryMesh(b);
+            DestroyTemporaryMesh(fitted);
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+    }
+
+    private static MeshFilter FindShieldPiece(GameObject root, string pieceName)
+    {
+        string path = EnemyFolder + "ChargeEnemy/" + pieceName + ".asset";
+        foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+        {
+            if (filter.name == pieceName && filter.sharedMesh &&
+                AssetDatabase.GetAssetPath(filter.sharedMesh) == path &&
+                filter.GetComponent<MeshRenderer>() && filter.GetComponent<BoxCollider>())
+                return filter;
+        }
+        throw new InvalidOperationException("Missing ChargeEnemy shield piece: " + path);
+    }
+
+    private static void ConfigureShieldPiece(MeshFilter target, Mesh piece, Material material)
+    {
+        var materials = new Material[piece.subMeshCount];
+        for (int i = 0; i < materials.Length; i++)
+            materials[i] = material;
+        var renderer = target.GetComponent<MeshRenderer>();
+        renderer.sharedMaterials = materials;
+        PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+        var box = target.GetComponent<BoxCollider>();
+        box.center = piece.bounds.center;
+        box.size = piece.bounds.size;
+    }
+
+    private static void SaveShieldMesh(Mesh piece, Mesh asset)
+    {
+        piece.name = asset.name;
+        EditorUtility.CopySerialized(piece, asset);
+        EditorUtility.SetDirty(asset);
+        AssetDatabase.SaveAssetIfDirty(asset);
+    }
+
 
     [MenuItem("Tools/Enemy/Charge Enemy/Shield Split Mesh Generator")]
     private static void OpenWindow()
@@ -238,12 +338,10 @@ public sealed class ChargeEnemyShieldSplitMeshGenerator : EditorWindow
             var splitter =
                 new MeshPlaneSplitter();
 
-            if (!TrySplitWithBoundaryDiagnostics(
-                    splitter,
+            if (!splitter.TrySplit(
                     sourceMesh,
                     cutPlane,
-                    normalizedFirstPieceName,
-                    normalizedSecondPieceName,
+                    cutSurfaceUvScale,
                     out firstPieceMesh,
                     out secondPieceMesh,
                     out string splitFailureReason))
@@ -333,123 +431,6 @@ public sealed class ChargeEnemyShieldSplitMeshGenerator : EditorWindow
                 "Shield Piece Meshの生成中に例外が発生しました。\n" +
                 exception.Message,
                 true);
-        }
-    }
-
-    private bool TrySplitWithBoundaryDiagnostics(
-        MeshPlaneSplitter splitter,
-        Mesh sourceMesh,
-        Plane cutPlane,
-        string firstPieceMeshName,
-        string secondPieceMeshName,
-        out Mesh firstPieceMesh,
-        out Mesh secondPieceMesh,
-        out string failureReason)
-    {
-        firstPieceMesh = null;
-        secondPieceMesh = null;
-        failureReason = null;
-
-        Type cutBoundaryValidatorType =
-            typeof(Func<IReadOnlyList<Vector3>, string>);
-
-        MethodInfo diagnosticTrySplit =
-            typeof(MeshPlaneSplitter).GetMethod(
-                "TrySplit",
-                BindingFlags.Instance | BindingFlags.NonPublic,
-                null,
-                new[]
-                {
-                    typeof(Mesh),
-                    typeof(Plane),
-                    typeof(float),
-                    typeof(string),
-                    typeof(string),
-                    cutBoundaryValidatorType,
-                    typeof(bool),
-                    typeof(bool),
-                    typeof(Mesh).MakeByRefType(),
-                    typeof(Mesh).MakeByRefType(),
-                    typeof(string).MakeByRefType()
-                },
-                null);
-
-        if (diagnosticTrySplit == null)
-        {
-            failureReason =
-                "MeshPlaneSplitterの診断付きTrySplitを取得できませんでした。" +
-                "MeshPlaneSplitterの内部APIが変更されていないか確認してください。";
-            return false;
-        }
-
-        object[] arguments =
-        {
-            sourceMesh,
-            cutPlane,
-            cutSurfaceUvScale,
-            firstPieceMeshName,
-            secondPieceMeshName,
-            null,
-            true,
-            true,
-            null,
-            null,
-            null
-        };
-
-        try
-        {
-            // Shield Editor生成だけ、診断とPlane上頂点fan対応を有効化する。
-            // Runtimeの既存public TrySplitはfalseを渡すため、従来アルゴリズムのまま動作する。
-            object invocationResult =
-                diagnosticTrySplit.Invoke(
-                    splitter,
-                    arguments);
-
-            firstPieceMesh =
-                arguments[8] as Mesh;
-
-            secondPieceMesh =
-                arguments[9] as Mesh;
-
-            failureReason =
-                arguments[10] as string;
-
-            if (invocationResult is bool succeeded)
-            {
-                return succeeded;
-            }
-
-            failureReason =
-                "MeshPlaneSplitterの診断付きTrySplitから有効な結果を取得できませんでした。";
-            return false;
-        }
-        catch (TargetInvocationException exception)
-        {
-            firstPieceMesh =
-                arguments[8] as Mesh;
-
-            secondPieceMesh =
-                arguments[9] as Mesh;
-
-            Exception actualException =
-                exception.InnerException ?? exception;
-
-            failureReason =
-                "MeshPlaneSplitterの診断付き分割中に例外が発生しました。\n" +
-                actualException.Message;
-
-            Debug.LogException(actualException);
-            return false;
-        }
-        catch (Exception exception)
-        {
-            failureReason =
-                "MeshPlaneSplitterの診断付き呼び出しに失敗しました。\n" +
-                exception.Message;
-
-            Debug.LogException(exception);
-            return false;
         }
     }
 

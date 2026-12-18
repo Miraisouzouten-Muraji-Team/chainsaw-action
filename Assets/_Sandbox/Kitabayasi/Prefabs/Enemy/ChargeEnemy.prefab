@@ -266,6 +266,7 @@ MonoBehaviour:
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
         useExistingModelsForNormalDeath: 0
         existingNormalDeathModels: []
+        intactShield: {fileID: 4300000, guid: 81f139cda3db13d43b655cb5b77d4d68, type: 2}
         additionalDeathPieces:
         - {fileID: 6110191824558765683}
         - {fileID: 4692534878990018981}
@@ -681,8 +682,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.00667705, y: 0.0020163108, z: 0.012218501}
-  m_Center: {x: -0.000011694967, y: -0.000020815009, z: -0.0033966706}
+  m_Size: {x: 0.003385978464549, y: 0.002020595, z: 0.0190025093}
+  m_Center: {x: -0.0016572307347254998, y: -0.00001867250099999991, z: -0.0000046645500000001144}
 --- !u!4 &6110191824558765683 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5835019768036181994, guid: d9c47f77591623045bad45a02a0478ac, type: 3}
@@ -712,8 +713,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.00675808, y: 0.0018127523, z: 0.011333284}
-  m_Center: {x: 0.000029180082, y: 0.000044504166, z: 0.0038299505}
+  m_Size: {x: 0.0033724615844509995, y: 0.002020595, z: 0.0190025093}
+  m_Center: {x: 0.0017219892897745, y: -0.00001867250099999991, z: -0.0000046645500000001144}
 --- !u!1001 &2364203617537175781
 PrefabInstance:
   m_ObjectHideFlags: 0

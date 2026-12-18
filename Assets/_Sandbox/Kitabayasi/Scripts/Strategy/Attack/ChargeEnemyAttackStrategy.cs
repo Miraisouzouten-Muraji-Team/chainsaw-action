@@ -28,7 +28,8 @@ public sealed class ChargeEnemyAttackStrategy :
     private const float DIRECTION_EPSILON = 0.001f;
     private const float CHARGE_ARRIVAL_TOLERANCE = 0.01f;
     private const float BLOCKING_NORMAL_THRESHOLD = 0.5f;
-    private const float GROUND_NORMAL_TRANSITION_ANGLE = 2f;
+    private const float CHARGE_STALL_SECONDS = 0.2f;
+    private const float CHARGE_PROGRESS_EPSILON = 0.0001f;
     private const int ANIMATION_BASE_LAYER_INDEX = 0;
     internal const string PREPARATION_ANIMATION_TAG = "ChargeEnemyPreparation";
     private static readonly int PreparationSpeedParameterHash =
@@ -129,6 +130,8 @@ public sealed class ChargeEnemyAttackStrategy :
     private float preparationElapsedTime;
     private float attackDirectionSign = 1f;
     private float chargeStartPositionX;
+    private float chargeProgressX;
+    private float chargeProgressTime;
 
     private bool isPreparationActive;
     private bool isAttackActive;
@@ -212,12 +215,7 @@ public sealed class ChargeEnemyAttackStrategy :
         playerReference =
             new EnemyPlayerReference();
 
-        groundChecker =
-            new ChargeEnemyGroundChecker(
-                this.enemyData,
-                enemyObject.transform,
-                enemyRigidbody,
-                enemyCollider);
+        groundChecker = enemyObject.GetComponent<EnemyStateMachine>().ChargeGroundChecker;
 
         playerReference.TryGetPlayerTransform(
             out _);
@@ -245,7 +243,7 @@ public sealed class ChargeEnemyAttackStrategy :
             out _);
 
         FaceAttackDirection();
-        StopHorizontalMovement();
+        StopChargeMovement();
 
         if (preparationAnimationStateHash == 0 ||
             animator == null ||
@@ -304,7 +302,7 @@ public sealed class ChargeEnemyAttackStrategy :
 
     public bool UpdatePreparation()
     {
-        StopHorizontalMovement();
+        StopChargeMovement();
 
         if (!isPreparationActive)
         {
@@ -359,8 +357,9 @@ public sealed class ChargeEnemyAttackStrategy :
         hasDamagedPlayerThisAttack = false;
         hasWarnedMissingPlayerReceiver = false;
 
-        chargeStartPositionX =
-            enemyRigidbody.position.x;
+        chargeStartPositionX = enemyRigidbody.position.x;
+        chargeProgressX = chargeStartPositionX;
+        chargeProgressTime = Time.fixedTime;
 
         Debug.Log(
             $"[ChargeEnemyReturnDebug] 突進開始。 " +
@@ -444,15 +443,7 @@ public sealed class ChargeEnemyAttackStrategy :
             shieldClearanceAdjuster.ResetAdjustment();
         }
 
-        if (isAttackActive || isAttackComplete)
-        {
-            StopChargeMovement();
-        }
-        else
-        {
-            StopHorizontalMovement();
-        }
-
+        StopChargeMovement();
         ResetRuntimeState();
     }
 
@@ -523,84 +514,46 @@ public sealed class ChargeEnemyAttackStrategy :
             return;
         }
 
-        float targetChargeSpeed =
-            CalculateChargeSpeed(remainingDistance);
-
-        float maximumStepDistance =
-            targetChargeSpeed *
-            Time.fixedDeltaTime;
-
-        float expectedMovementDistance =
-            Mathf.Min(
-                maximumStepDistance,
-                remainingDistance);
-
-        bool isGrounded = groundChecker.TryGetCurrentGroundNormal(
-            out Vector3 supportingGroundNormal);
-        if (!groundChecker.TryGetTraversableGroundNormal(
-                attackDirectionSign,
-                expectedMovementDistance,
-                out Vector3 forwardGroundNormal,
-                out EnemyContactInfo blockingWall))
+        // 地形が動いた場合などにMotorが移動を破棄しても、攻撃状態を維持し続けない。
+        float currentX = enemyRigidbody.position.x;
+        if ((currentX - chargeProgressX) * attackDirectionSign > CHARGE_PROGRESS_EPSILON)
         {
-            // 崖・段差・許容外の坂など、既存GroundCheckerが進行不能とした時点で
-            // 同一Attack内の方向再評価は行わず再索敵へ返す。
-            CompleteAttack(
-                $"GroundChecker移動不可: {groundChecker.LastFailureReason}",
-                blockingWall);
+            chargeProgressX = currentX;
+            chargeProgressTime = Time.fixedTime;
+        }
+        else if (Time.fixedTime - chargeProgressTime >= CHARGE_STALL_SECONDS)
+        {
+            CompleteAttack("突進の移動が停止");
             return;
         }
 
-        if (!isGrounded)
+        float targetChargeSpeed = CalculateChargeSpeed(remainingDistance);
+        if (groundChecker.IsStandingOnStageGround())
         {
-            // 斜面の継ぎ目等で一時的に非接地ならY速度は重力に任せる。
-            float horizontalSpeed = targetChargeSpeed;
-            if (Time.fixedDeltaTime > DIRECTION_EPSILON)
+            if (!groundChecker.TryMoveOnGround(attackDirectionSign, targetChargeSpeed,
+                    remainingDistance, out _, out _, out EnemyContactInfo obstacle))
             {
-                horizontalSpeed = Mathf.Min(
-                    horizontalSpeed, remainingDistance / Time.fixedDeltaTime);
+                CompleteAttack($"GroundChecker移動不可: {groundChecker.LastFailureReason}", obstacle);
+                return;
+            }
+        }
+        else
+        {
+            float distance = Mathf.Min(targetChargeSpeed * Time.fixedDeltaTime, remainingDistance);
+            if (!groundChecker.HasGroundAheadInAir(attackDirectionSign * distance))
+            {
+                CompleteAttack($"GroundChecker移動不可: {groundChecker.LastFailureReason}");
+                return;
             }
 
-            SetHorizontalVelocity(attackDirectionSign * horizontalSpeed);
-            PlayChargeMovementStart();
-            return;
+            // 地形から離れたら、前ステップの接地移動を解除して落下を続ける。
+            StopChargeMovement();
+            Vector3 velocity = enemyRigidbody.linearVelocity;
+            velocity.x = attackDirectionSign * distance / Time.fixedDeltaTime;
+            enemyRigidbody.linearVelocity = velocity;
         }
 
-        Vector3 forwardNormal = new Vector3(
-            forwardGroundNormal.x, forwardGroundNormal.y, 0f).normalized;
-        Vector3 supportNormal = new Vector3(
-            supportingGroundNormal.x, supportingGroundNormal.y, 0f).normalized;
-
-        // 通行確認済みの前方が支持面より急な上り坂なら、その法線で登坂速度を作る。
-        // 下り坂や上り勾配が緩くなる境界は支持法線を優先して急な上下動を抑える。
-        float forwardRise = -forwardNormal.x * attackDirectionSign;
-        float supportRise = -supportNormal.x * attackDirectionSign;
-        bool isSteeperUphillAhead = forwardRise > DIRECTION_EPSILON &&
-            forwardRise > supportRise + DIRECTION_EPSILON;
-        Vector3 movementNormal = isSteeperUphillAhead ||
-            Vector3.Angle(forwardNormal, supportNormal) <= GROUND_NORMAL_TRANSITION_ANGLE
-                ? forwardNormal : supportNormal;
-        Vector3 movementDirection = Vector3.ProjectOnPlane(
-            Vector3.right * attackDirectionSign, movementNormal).normalized;
-
-        float horizontalSpeedRatio = Mathf.Abs(movementDirection.x);
-        if (horizontalSpeedRatio <= DIRECTION_EPSILON)
-        {
-            CompleteAttack("斜面の進行方向を計算できません");
-            return;
-        }
-
-        float targetSpeed = targetChargeSpeed;
-        if (Time.fixedDeltaTime > DIRECTION_EPSILON)
-        {
-            // ChargeDistanceは従来どおりX変位で測るため、X成分で終端速度を制限する。
-            targetSpeed = Mathf.Min(
-                targetSpeed,
-                remainingDistance / (horizontalSpeedRatio * Time.fixedDeltaTime));
-        }
-
-        // 法線切替時、旧水平速度を新しい斜面への食い込み速度として保持しない。
-        SetChargeVelocity(movementDirection, supportNormal, targetSpeed);
+        AlignVisualWithHorizontalDirection(attackDirectionSign);
         PlayChargeMovementStart();
     }
 
@@ -914,53 +867,25 @@ public sealed class ChargeEnemyAttackStrategy :
             Mathf.Max(DIRECTION_EPSILON,
                 Mathf.Sin(enemyData.MaxGroundSlopeAngle * Mathf.Deg2Rad)));
 
-        if (!EnemyBlockingContactEvaluator.TryGetBlockingContact(
-                collision, moveDirection, blockingThreshold, out _))
-        {
-            blockingContact = default;
-            return false;
-        }
-
-        // 共通判定が返す最初のContactが坂道でも、同じCollision内の壁を見逃さない。
         blockingContact = default;
         float strongestBlockingScore = blockingThreshold;
-        bool hasBlockingContact = false;
-        bool isTraversableSlopeEntrance =
-            groundChecker.IsTraversableSlopeEntrance(
-                collision.OtherCollider,
-                moveDirectionSign);
         for (int i = 0; i < collision.ContactCount; i++)
         {
             EnemyContactInfo contact = collision.GetContact(i);
             float blockingScore = -Vector3.Dot(contact.Normal, moveDirection);
-            if (blockingScore < blockingThreshold)
+            if (blockingScore < blockingThreshold || groundChecker.IsSlopeAllowed(contact.Normal))
             {
                 continue;
             }
 
-            // 地面として通行できる傾斜のContactは、進行方向に逆らっても壁ではない。
-            if (contact.Normal.y > DIRECTION_EPSILON &&
-                Vector3.Angle(contact.Normal, Vector3.up) <= enemyData.MaxGroundSlopeAngle)
-            {
-                continue;
-            }
-
-            // 回転Colliderの通行可能な坂では、入口端面だけが壁相当の法線になる。
-            // 同じColliderの斜面上面が直前方へ連続すると確認できた場合だけ除外する。
-            if (isTraversableSlopeEntrance)
-            {
-                continue;
-            }
-
-            if (!hasBlockingContact || blockingScore > strongestBlockingScore)
+            if (!blockingContact.IsValid || blockingScore > strongestBlockingScore)
             {
                 blockingContact = contact;
                 strongestBlockingScore = blockingScore;
-                hasBlockingContact = true;
             }
         }
 
-        return hasBlockingContact;
+        return blockingContact.IsValid;
     }
 
     private bool IsStageCollider(
@@ -1107,102 +1032,9 @@ public sealed class ChargeEnemyAttackStrategy :
             Vector2.right * attackDirectionSign, attackDirectionSign > 0f);
     }
 
-    /// <summary>
-    /// 接地中だけ突進速度を地面接線へ合わせ、地面法線方向の落下速度は保持する。
-    /// </summary>
-    private void SetChargeVelocity(
-        Vector3 movementDirection,
-        Vector3 groundNormal,
-        float targetSpeed)
-    {
-        Vector3 currentVelocity = enemyRigidbody.linearVelocity;
-        float normalVelocity = Mathf.Min(0f, Vector3.Dot(currentVelocity, groundNormal));
-        Vector3 targetVelocity = movementDirection * targetSpeed +
-            groundNormal * normalVelocity;
-        Vector3 velocityChange = targetVelocity - currentVelocity;
-        velocityChange.z = 0f;
-
-        if (velocityChange.sqrMagnitude > DIRECTION_EPSILON * DIRECTION_EPSILON)
-        {
-            enemyRigidbody.AddForce(velocityChange, ForceMode.VelocityChange);
-        }
-
-        AlignVisualWithHorizontalDirection(attackDirectionSign);
-    }
-
-    private void SetHorizontalVelocity(
-        float targetVelocityX)
-    {
-        AlignVisualWithHorizontalDirection(
-            targetVelocityX);
-
-        float currentVelocityX =
-            enemyRigidbody.linearVelocity.x;
-
-        float velocityDifference =
-            targetVelocityX -
-            currentVelocityX;
-
-        if (Mathf.Abs(velocityDifference) <=
-            DIRECTION_EPSILON)
-        {
-            return;
-        }
-
-        enemyRigidbody.AddForce(
-            new Vector3(
-                velocityDifference,
-                0f,
-                0f),
-            ForceMode.VelocityChange);
-    }
-
-    /// <summary>
-    /// 突進終了時は坂道を進む接線速度を消し、法線方向の落下速度は維持する。
-    /// 予備動作時の従来の水平停止処理とは分ける。
-    /// </summary>
     private void StopChargeMovement()
     {
-        if (enemyRigidbody == null)
-        {
-            return;
-        }
-
-        if (groundChecker != null &&
-            groundChecker.TryGetCurrentGroundNormal(out Vector3 supportingGroundNormal))
-        {
-            Vector3 groundNormal = new Vector3(
-                supportingGroundNormal.x, supportingGroundNormal.y, 0f).normalized;
-            Vector3 currentVelocity = enemyRigidbody.linearVelocity;
-            float normalVelocity = Mathf.Min(0f, Vector3.Dot(currentVelocity, groundNormal));
-            Vector3 stoppedVelocity = groundNormal * normalVelocity;
-            stoppedVelocity.z = currentVelocity.z;
-            enemyRigidbody.linearVelocity = stoppedVelocity;
-            return;
-        }
-
-        StopHorizontalMovement();
-    }
-
-    private void StopHorizontalMovement()
-    {
-        if (enemyRigidbody == null)
-        {
-            return;
-        }
-
-        Vector3 currentVelocity =
-            enemyRigidbody.linearVelocity;
-
-        if (currentVelocity.x == 0f)
-        {
-            return;
-        }
-
-        // 攻撃完了とState終了の両方から呼ばれても、逆向きの停止力を重複させない。
-        // X方向だけを停止し、重力等によるY方向の移動は維持する。
-        currentVelocity.x = 0f;
-        enemyRigidbody.linearVelocity = currentVelocity;
+        groundChecker?.StopMovement();
     }
 
     private void ResetRuntimeState()

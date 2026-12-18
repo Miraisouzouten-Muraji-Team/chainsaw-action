@@ -18,6 +18,8 @@ using UnityEngine.Pool;
 public sealed partial class ChainsawMeshCutProcessor
 {
 
+    internal Plane AcceptedPlane { get; private set; }
+
     private static readonly ProfilerMarker CutMarker = new("Enemy Mesh Cut.Geometry");
     private static readonly ProfilerMarker CandidateMarker = new("Enemy Mesh Cut.Candidate Range");
     private static readonly ProfilerMarker RefitMarker = new("Enemy Mesh Cut.BVH Refit");
@@ -356,6 +358,7 @@ public sealed partial class ChainsawMeshCutProcessor
                     cutEmissionSources,
                     normalSplitSourceData);
 
+                if (succeeded) AcceptedPlane = plane;
                 return succeeded
                     ? null
                     : $"候補PlaneのMesh分割に失敗しました。{splitFailureReason}";

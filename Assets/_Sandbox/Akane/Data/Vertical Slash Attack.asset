@@ -40,22 +40,22 @@ MonoBehaviour:
       type: {class: BossVerticalSlashParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
         tuningVersion: 1
-        trailLifetime: 0.16
         shielded:
-          preparationTime: 0.75
+          preparationTime: 0.65
           activeTime: 1
           damageMultiplier: 0.65
           animationSpeed: 1
         unshielded:
-          preparationTime: 0.8
+          preparationTime: 0.7
           activeTime: 1
           damageMultiplier: 0.75
           animationSpeed: 2
         raiseAngle: -180
         finishAngle: 0
-        hitboxRadius: 2
+        hitboxRadius: 4.5
         hitboxOffset: {x: 0, y: 0, z: 0}
         hitboxLocalForward: {x: -1, y: 0, z: 0}
         dropMode: 0
         dropDistance: 2
         rectangleWidthPadding: 0.5
+        trailLifetime: 0.16

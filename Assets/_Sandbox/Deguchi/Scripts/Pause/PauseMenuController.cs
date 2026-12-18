@@ -469,9 +469,10 @@ public class PauseMenuController : MonoBehaviour
 
             SceneManager.sceneLoaded -= OnSceneLoaded;
             BGMManager bgm = BGMManager.instance;
-            // 同じ曲の判定で切り替えが省かれた場合は、ロード中のフェードを終了する。
+            // ロード中のフェードが残っている場合や、再生が止まっている場合はBGMを再開する。
             if (scene.path == sourcePath && bgm != null &&
-                bgm.TryGetComponent(out AudioSource audioSource) && audioSource.volume < 1f)
+                bgm.TryGetComponent(out AudioSource audioSource) &&
+                (!audioSource.isPlaying || audioSource.volume < 1f))
             {
                 bgm.ResumeBGM();
             }

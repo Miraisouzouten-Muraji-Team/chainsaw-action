@@ -1,4 +1,3 @@
-
 using DG.Tweening;
 using TMPro;
 using UnityEngine;
@@ -555,22 +554,12 @@ public class StageSelectController : MonoBehaviour
             return;
         }
 
-        //// 戻る入力を最優先で確認する。
-        //if (ReadBackInput())
-        //    return;
-
         // カード移動中も左右入力は読み取る。
         ReadDirectionInput();
 
         // 決定・戻る入力は各処理内で移動中かどうかを判定する。
         ReadConfirmInput();
         ReadBackInput();
-
-        //// 決定入力はカード移動中には受け付けない。
-        //if (!isAnimating)
-        //{
-        //    ReadConfirmInput();
-        //}
     }
 
     private void OnDestroy()
@@ -1092,25 +1081,75 @@ public class StageSelectController : MonoBehaviour
         isSelectionConfirmed = true;
         isAnimating = true;
 
-        // 選択中のカードを拡大する。
+        // エリア名の切り替えを停止し、選択先の表示に確定する。
+        stageInfoTransition.ResetTo(
+            stageDatabase.Areas[selectedIndex].displayName
+        );
+
+        // ページインジケーターのアニメーションを停止する。
+        pageIndicator.StopAnimations();
+
+        // 入力の連続状態をリセットする。
+        heldDirection = 0;
+        repeatTimer = 0f;
+        isStickEngaged = false;
+        isHoldRepeating = false;
+        holdSlideCount = 0;
+
+        // 移動中の場合は、移動先までアニメーションを完了させる。
+        cardSlideSequence?.Complete();
+
+        // エリア名や矢印のアニメーションを停止する。
+        stageInfoTransition?.KillTransition();
+
+        leftArrow.DOKill();
+        rightArrow.DOKill();
+
+        // ワープ演出を開始する。
         if (stageWarpController != null)
         {
-            stageWarpController.PlayWarp(
+            bool warpStarted = stageWarpController.PlayWarp(
                 selectedCard,
                 () =>
                 {
                     StartCoroutine(LoadStageScene(sceneName));
                 });
+
+            if (!warpStarted)
+            {
+                Debug.LogError("ワープ演出を開始できませんでした。", this);
+
+                isSelectionConfirmed = false;
+                isAnimating = false;
+            }
         }
         else
         {
-            Debug.LogError(
-                "StageWarpControllerが設定されていません。",
-                this);
+            Debug.LogError("StageWarpControllerが設定されていません。", this);
 
             isSelectionConfirmed = false;
             isAnimating = false;
         }
+
+        //// 選択中のカードを拡大する。
+        //if (stageWarpController != null)
+        //{
+        //    stageWarpController.PlayWarp(
+        //        selectedCard,
+        //        () =>
+        //        {
+        //            StartCoroutine(LoadStageScene(sceneName));
+        //        });
+        //}
+        //else
+        //{
+        //    Debug.LogError(
+        //        "StageWarpControllerが設定されていません。",
+        //        this);
+
+        //    isSelectionConfirmed = false;
+        //    isAnimating = false;
+        //}
     }
 
     /// <summary>
@@ -1153,7 +1192,7 @@ public class StageSelectController : MonoBehaviour
                 "TransitionManagerが設定されていません。",
                 this);
 
-            return;
+            return; 
         }
 
         // 戻るSE

@@ -16,7 +16,7 @@ MonoBehaviour:
   range: 5
   usePreferredDistance: 1
   minPreferredDistance: 2
-  maxPreferredDistance: 3
+  maxPreferredDistance: 4
   distanceTolerance: 0.15
   recoveryTime: 0.1
   knockbackPower: 6

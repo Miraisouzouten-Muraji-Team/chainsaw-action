@@ -16,7 +16,7 @@ MonoBehaviour:
   range: 50
   usePreferredDistance: 1
   minPreferredDistance: 2
-  maxPreferredDistance: 17
+  maxPreferredDistance: 10
   distanceTolerance: 0.15
   recoveryTime: 0.5
   knockbackPower: 12
@@ -51,7 +51,7 @@ MonoBehaviour:
         minVerticalSpeed: 2
         landingEffect:
           prefab: {fileID: 9099900020627513181, guid: cfe00b9d3078b30449f7bde0c020aee0, type: 3}
-          positionOffset: {x: 0, y: 0, z: 0}
+          positionOffset: {x: 0, y: -0.35, z: 0}
           lifetime: 4
         airHoldDuration: 0.25
         fallSpeed: 20

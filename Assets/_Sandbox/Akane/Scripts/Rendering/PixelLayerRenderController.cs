@@ -38,6 +38,9 @@ namespace Project.Rendering.Pixel
         [Header("Pixel Rendering")]
         [SerializeField] private bool _pixelRenderingEnabled = true;
 
+        [Tooltip("Experimental: reuse identical main-light shadow maps across game capture cameras. Unmatched cameras render their own shadows.")]
+        [SerializeField] private bool _shareMainLightShadows = false;
+
         private RenderTexture _nearTexture;
         private RenderTexture _middleTexture;
         private RenderTexture _farTexture;
@@ -109,8 +112,17 @@ namespace Project.Rendering.Pixel
         private void SyncCaptureCamerasBeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
             // 追従・揺れが確定したカメラと、背景を描くCaptureの投影をそろえる。
-            if (_initialized && _pixelRenderingEnabled && cameras.Contains(_mainCamera))
-                SyncAllCaptureCameras();
+            if (!_initialized || !_pixelRenderingEnabled || !cameras.Contains(_mainCamera))
+                return;
+
+            SyncAllCaptureCameras();
+
+            // Only opt in if every member of the game camera group participates in this context.
+            if (_shareMainLightShadows && cameras.Contains(_nearCamera) &&
+                cameras.Contains(_middleCamera) && cameras.Contains(_farCamera))
+            {
+                PixelMainLightShadowSharing.RegisterGroup(_mainCamera, _nearCamera, _middleCamera, _farCamera);
+            }
         }
 
         /// <summary>

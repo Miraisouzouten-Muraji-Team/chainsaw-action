@@ -61,6 +61,7 @@ MonoBehaviour:
   _pixelationShader: {fileID: 4800000, guid: 2b5efd115cf27dc42922a568b614c4b9, type: 3}
   _textureWidth: 640
   _textureHeight: 360
+  _combineGroupComposites: 1
 --- !u!114 &-41158547223072018
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -76,6 +77,7 @@ MonoBehaviour:
   m_Active: 1
   _fogMaterial: {fileID: 2100000, guid: f5fae617f0634ee4d8f7e660620b1a32, type: 2}
   _useCompositeDepth: 1
+  _resolutionDivisor: 1
 --- !u!114 &11400000
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -174,6 +176,22 @@ MonoBehaviour:
   m_Active: 1
   effectMaterial: {fileID: 2100000, guid: 49a284c3e92e4fd4bc58f1756c7474a6, type: 2}
   particleMaxHeight: 360
+--- !u!114 &2741325399967955328
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4765c3e4616efde48b6404eb53aef4be, type: 3}
+  m_Name: PixelOpaqueCompositeRendererFeature
+  m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelOpaqueCompositeRendererFeature
+  m_Active: 1
+  _compositeShader: {fileID: 4800000, guid: 327b5843c85b97d45a291a5595b6fc98, type: 3}
+  _gameCompositeMaterial: {fileID: 2100000, guid: 829d71493aac12f46af0c5361e92fca5, type: 2}
+  _sceneCompositeMaterial: {fileID: 2100000, guid: 4aa34f71a53ba11489906ada66f28fb9, type: 2}
 --- !u!114 &3175994315782940736
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -194,22 +212,39 @@ MonoBehaviour:
   streakIntensity: 2.2
   glowWidth: 0.009
   glowIntensity: 0.9
---- !u!114 &2741325399967955328
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 0}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4765c3e4616efde48b6404eb53aef4be, type: 3}
-  m_Name: PixelOpaqueCompositeRendererFeature
-  m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelOpaqueCompositeRendererFeature
-  m_Active: 1
-  _compositeShader: {fileID: 4800000, guid: 327b5843c85b97d45a291a5595b6fc98, type: 3}
-  _gameCompositeMaterial: {fileID: 2100000, guid: 829d71493aac12f46af0c5361e92fca5, type: 2}
-  _sceneCompositeMaterial: {fileID: 2100000, guid: 4aa34f71a53ba11489906ada66f28fb9, type: 2}
+  streakExpansionCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.12
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 0.34
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 0.35
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &8704333894310543206
 MonoBehaviour:
   m_ObjectHideFlags: 0

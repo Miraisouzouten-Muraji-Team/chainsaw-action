@@ -2262,6 +2262,7 @@ GameObject:
   m_Component:
   - component: {fileID: 4099766896157970285}
   - component: {fileID: 5245590657257837883}
+  - component: {fileID: 925421438003547219}
   m_Layer: 0
   m_Name: PauseMenuController
   m_TagString: Untagged
@@ -2297,6 +2298,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PauseMenuController
   pauseVisualRoot: {fileID: 2913524291178632043}
+  pauseDimmer: {fileID: 2661042180658641928}
   gameServicesPrefab: {fileID: 7352278724074431346, guid: 635501ca603502046a0eaad52bbabd25, type: 3}
   commandPanel: {fileID: 3289949920952914661}
   confirmPanel: {fileID: 9035963721575191977}
@@ -2315,6 +2317,20 @@ MonoBehaviour:
   retrySceneName:
   selectSceneName: StageSelectScene
   titleSceneName: TitleScene
+--- !u!114 &925421438003547219
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2789314328445415587}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 10f28034fdfc42948be38a1d3caf792a, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::LoadScene
+  duration: 0
+  loadScene:
 --- !u!1 &2913524291178632043
 GameObject:
   m_ObjectHideFlags: 0

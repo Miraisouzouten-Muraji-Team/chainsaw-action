@@ -16,7 +16,7 @@ public class StageSelectController : MonoBehaviour
 
     [Header("シーントランジション")]
     [SerializeField] private TransitionManager transitionManager;
-    [SerializeField] private TransitionManager.TransitionType transitionType;
+    //[SerializeField] private TransitionManager.TransitionType transitionType;
 
     [Header("カード")]
     [SerializeField] private StageCardView previousCard;
@@ -138,9 +138,6 @@ public class StageSelectController : MonoBehaviour
     // 現在実行中のカード移動アニメーション。
     private Sequence cardSlideSequence;
 
-    // 現在実行中の移動方向。
-    private int activeSlideDirection;
-
     // 4枚のカードをまとめて管理する。
     private StageCardView[] cards;
 
@@ -159,9 +156,9 @@ public class StageSelectController : MonoBehaviour
     // ステージ決定後、すべての入力をロックする。
     private bool isSelectionConfirmed;
 
-    private RectTransform previousRect;
-    private RectTransform currentRect;
-    private RectTransform nextRect;
+    //private RectTransform previousRect;
+    //private RectTransform currentRect;
+    //private RectTransform nextRect;
 
     /// <summary>
     /// Input Actionsを有効化する。
@@ -228,17 +225,6 @@ public class StageSelectController : MonoBehaviour
         {
             sceneNames[i] = areas[i].sceneName;
         }
-
-        return sceneNames;
-    }
-
-    // 各エリアのシーン名を取得する。
-    private string[] GetSceneNames()
-    {
-        string[] sceneNames = new string[stageDatabase.Areas.Length];
-
-        for (int i = 0; i < stageDatabase.Areas.Length; i++)
-            sceneNames[i] = stageDatabase.Areas[i].sceneName;
 
         return sceneNames;
     }
@@ -403,7 +389,6 @@ public class StageSelectController : MonoBehaviour
         UpdateArrowVisibility();
 
         isAnimating = false;
-        activeSlideDirection = 0;
         cardSlideSequence = null;
     }
 
@@ -458,9 +443,9 @@ public class StageSelectController : MonoBehaviour
             return;
         }
 
-        previousRect = previousCard.GetComponent<RectTransform>();
-        currentRect = currentCard.GetComponent<RectTransform>();
-        nextRect = nextCard.GetComponent<RectTransform>();
+        //previousRect = previousCard.GetComponent<RectTransform>();
+        //currentRect = currentCard.GetComponent<RectTransform>();
+        //nextRect = nextCard.GetComponent<RectTransform>();
 
         cards = new StageCardView[]
         {
@@ -485,24 +470,24 @@ public class StageSelectController : MonoBehaviour
             }
         }
 
-        targetIndex = currentIndex;
+        //if (previousRect == null ||
+        //    currentRect == null ||
+        //    nextRect == null)
+        //{
+        //    Debug.LogError(
+        //        "すべてのカードにRectTransformが必要です。",
+        //        this);
 
-        if (previousRect == null ||
-            currentRect == null ||
-            nextRect == null)
-        {
-            Debug.LogError(
-                "すべてのカードにRectTransformが必要です。",
-                this);
-
-            enabled = false;
-            return;
-        }
+        //    enabled = false;
+        //    return;
+        //}
 
         currentIndex = Mathf.Clamp(
             currentIndex,
             0,
             stageDatabase.Areas.Length - 1);
+
+        targetIndex = currentIndex;
 
         leftArrowBaseScale = leftArrow.localScale;
         rightArrowBaseScale = rightArrow.localScale;
@@ -695,15 +680,12 @@ public class StageSelectController : MonoBehaviour
     // カード、エリア名、ページインジケーターの移動を開始する。
     private void StartCardTransition(int destinationIndex, int direction)
     {
-        cardSlideSequence?.Kill();
-
         // 移動SE
         seController.PlaySelectMove();
 
         // カード移動中であることを記録する
         isAnimating = true;
 
-        activeSlideDirection = direction;
         targetIndex = destinationIndex;
 
         currentSlideDuration = GetSlideDuration();
@@ -794,13 +776,13 @@ public class StageSelectController : MonoBehaviour
         RequestDirection(1);
     }
 
-    // カードの役割を入れ替えた後、RectTransformを取得し直す。
-    private void RefreshRectReferences()
-    {
-        previousRect = previousCard.GetComponent<RectTransform>();
-        currentRect = currentCard.GetComponent<RectTransform>();
-        nextRect = nextCard.GetComponent<RectTransform>();
-    }
+    //// カードの役割を入れ替えた後、RectTransformを取得し直す。
+    //private void RefreshRectReferences()
+    //{
+    //    previousRect = previousCard.GetComponent<RectTransform>();
+    //    currentRect = currentCard.GetComponent<RectTransform>();
+    //    nextRect = nextCard.GetComponent<RectTransform>();
+    //}
 
     // 4枚のカードにステージ情報を割り当て、初期配置する。
     private void InitializeCards()
@@ -847,7 +829,7 @@ public class StageSelectController : MonoBehaviour
         StageAreaStatus status =
             StageProgressManager.GetAreaStatus(
                 stageIndex,
-                GetSceneNames());
+                GetStageSceneNames());
 
         card.SetData(
             area.displayName,
@@ -882,7 +864,7 @@ public class StageSelectController : MonoBehaviour
         currentCard = FindCard(currentIndex);
         nextCard = FindCard(currentIndex + 1);
 
-        RefreshRectReferences();
+        //RefreshRectReferences();
 
         // 選択中のカードを最前面に移動する。
         currentCard.transform.SetAsLastSibling();
@@ -1006,9 +988,7 @@ public class StageSelectController : MonoBehaviour
 
         if (stageDatabase == null ||
             stageDatabase.Areas == null ||
-            stageDatabase.Areas.Length == 0 ||
-            //isAnimating ||
-            isLoadingScene)
+            stageDatabase.Areas.Length == 0)
         {
             return;
         }
@@ -1020,7 +1000,7 @@ public class StageSelectController : MonoBehaviour
         // ロック中のエリアは決定できない。
         if (!StageProgressManager.IsAreaUnlocked(
             selectedIndex,
-            GetSceneNames()))
+            GetStageSceneNames()))
         {
             if (lockMessageText != null)
             {
@@ -1096,9 +1076,6 @@ public class StageSelectController : MonoBehaviour
         isHoldRepeating = false;
         holdSlideCount = 0;
 
-        // 移動中の場合は、移動先までアニメーションを完了させる。
-        cardSlideSequence?.Complete();
-
         // エリア名や矢印のアニメーションを停止する。
         stageInfoTransition?.KillTransition();
 
@@ -1130,26 +1107,6 @@ public class StageSelectController : MonoBehaviour
             isSelectionConfirmed = false;
             isAnimating = false;
         }
-
-        //// 選択中のカードを拡大する。
-        //if (stageWarpController != null)
-        //{
-        //    stageWarpController.PlayWarp(
-        //        selectedCard,
-        //        () =>
-        //        {
-        //            StartCoroutine(LoadStageScene(sceneName));
-        //        });
-        //}
-        //else
-        //{
-        //    Debug.LogError(
-        //        "StageWarpControllerが設定されていません。",
-        //        this);
-
-        //    isSelectionConfirmed = false;
-        //    isAnimating = false;
-        //}
     }
 
     /// <summary>

@@ -26852,6 +26852,11 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 5536155622025955733, guid: abe85545f8096504a91e8c781839c548, type: 3}
   m_PrefabInstance: {fileID: 1107658120}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &689391554 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8411000464735059551, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+  m_PrefabInstance: {fileID: 1438884989}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &707338240
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -64408,7 +64413,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 1.5392504
+      value: 1.25
       objectReference: {fileID: 0}
     - target: {fileID: 4832142492528601839, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_LocalPosition.z
@@ -64477,14 +64482,17 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 8411000464735059551, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1438885006}
   m_SourcePrefab: {fileID: 100100000, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
 --- !u!114 &1438884990 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
   m_PrefabInstance: {fileID: 1438884989}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 0}
+  m_GameObject: {fileID: 689391554}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 345e7cce80c6a6b4eb66905f14d2ca27, type: 3}
@@ -64495,12 +64503,33 @@ MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 6196545318531722976, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
   m_PrefabInstance: {fileID: 1438884989}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 0}
+  m_GameObject: {fileID: 689391554}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a0ae3476952a8c54a86e1970033a8b2a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossHealth
+--- !u!114 &1438885006
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 689391554}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 42e14f2e1e87ac748ac640938933eb6a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LocalMotionFreeze
+  freezeDuration: 4
+  freezeOnEnable: 1
+  pauseBossActions: 1
+  includeChildren: 1
+  useUnscaledTime: 1
+  freezeAnimators: 1
+  freezeParticles: 1
+  resumePreviousVelocity: 1
+  movementScripts: []
 --- !u!4 &1446560763 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5519342346710969589, guid: dbad41bbfa4737346945ccfaa2ebad0f, type: 3}

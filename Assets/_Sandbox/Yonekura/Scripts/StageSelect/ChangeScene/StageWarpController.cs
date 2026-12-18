@@ -12,9 +12,6 @@ public class StageWarpController : MonoBehaviour
     [SerializeField, Min(0.1f)]
     private float firstExpandDuration = 0.8f;
 
-    //[SerializeField]
-    //private Ease firstExpandEase = Ease.InCubic;
-
     //[Header("第2段階：表示領域の拡大")]
     [SerializeField, Min(0.1f)]
     private float secondExpandDuration = 0.6f;
@@ -32,14 +29,15 @@ public class StageWarpController : MonoBehaviour
     /// <summary>
     /// カードを共通の進行度で拡大し、演出完了後に処理を実行する。
     /// </summary>
-    public void PlayWarp(StageCardView targetCardView, Action onComplete = null)
+    public bool PlayWarp(StageCardView targetCardView, Action onComplete = null)
     {
-        if (isPlaying) return;
+        if (isPlaying)
+            return false;
 
         if (targetCardView == null)
         {
             Debug.LogError("拡大対象のカードが設定されていません。");
-            return;
+            return false;
         }
 
         RectTransform targetCard = targetCardView.GetComponent<RectTransform>();
@@ -51,7 +49,7 @@ public class StageWarpController : MonoBehaviour
             frame == null || screenshot == null)
         {
             Debug.LogError("ワープ演出に必要なRectTransformが設定されていません。");
-            return;
+            return false;
         }
 
         RectTransform parentRect = targetCard.parent as RectTransform;
@@ -60,7 +58,7 @@ public class StageWarpController : MonoBehaviour
         if (parentRect == null || frameParent == null)
         {
             Debug.LogError("必要な親RectTransformが見つかりません。");
-            return;
+            return false;
         }
 
         Canvas canvas = targetCard.GetComponentInParent<Canvas>();
@@ -68,7 +66,7 @@ public class StageWarpController : MonoBehaviour
         if (canvas == null)
         {
             Debug.LogError("カードのCanvasが見つかりません。");
-            return;
+            return false;
         }
 
         Camera eventCamera = canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay
@@ -81,7 +79,7 @@ public class StageWarpController : MonoBehaviour
         if (imageScreenSize.x <= 0f || imageScreenSize.y <= 0f)
         {
             Debug.LogError("画像のサイズを取得できませんでした。");
-            return;
+            return false;
         }
 
         // 画像が画面全体を覆うために必要な拡大率を求める。
@@ -140,7 +138,7 @@ public class StageWarpController : MonoBehaviour
         if (!hasTargets)
         {
             Debug.LogError("第2段階の目標値を計算できませんでした。");
-            return;
+            return false;
         }
 
         // 各要素の開始時の値を保存する。
@@ -229,6 +227,9 @@ public class StageWarpController : MonoBehaviour
             Debug.Log($"[Warp] 演出完了: {Time.time}");
             FinishWarp(onComplete);
         });
+
+        // ワープ演出の開始に成功したことを返す。
+        return true;
     }
 
     /// <summary>

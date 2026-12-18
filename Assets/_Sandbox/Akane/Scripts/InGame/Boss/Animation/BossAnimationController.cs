@@ -312,6 +312,13 @@ namespace Project.InGame.Boss
                 effect.Play(boss);
         }
 
+        internal void ReceiveFootstepEvent(Animator source, AnimationEvent animationEvent)
+        {
+            if (CanReceiveEvent(source, animationEvent) && boss != null &&
+                boss.isActiveAndEnabled && boss.Health is { IsDead: false })
+                boss.Sound?.PlayFootstep();
+        }
+
         private bool CanReceiveEvent(Animator source, AnimationEvent animationEvent)
         {
             if (!UsesAnimator || source != animator || animationEvent == null || !animationEvent.isFiredByAnimator)

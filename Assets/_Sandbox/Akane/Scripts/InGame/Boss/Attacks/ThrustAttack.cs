@@ -29,6 +29,7 @@ namespace Project.InGame.Boss
             context.Boss.AttackVisuals.AimThrustAt(
                 context.Boss.GetPlayerAimPosition());
 
+            context.Boss.Sound?.PlayAttackAction(Definition.Type);
             PlayWeaponEffect(context);
             OpenAttackWindow(context);
             context.Boss.AttackHitboxes.OpenHitbox(

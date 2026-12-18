@@ -19,6 +19,7 @@ MonoBehaviour:
   maxPreferredDistance: 15
   distanceTolerance: 0.15
   recoveryTime: 0.1
+  knockbackPower: 5
   animatorState: Laser
   noShieldAnimatorState: Laser_NoShield
   useAnimationEvents: 1

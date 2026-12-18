@@ -94,6 +94,7 @@ namespace Project.InGame.Boss
                         HasShieldAtStart) ?? false;
                 UsesAnimationEvents = HasAttackAnimation && Definition.UseAnimationEvents;
 
+                context.Boss.Sound?.BeginAttack(Definition.Type);
                 Definition.PreparationEffect?.Play(context.Boss.transform.position, GetFacingRotation(context));
                 await ExecuteAsync(context, token);
                 if (UsesAnimationEvents)
@@ -131,6 +132,7 @@ namespace Project.InGame.Boss
                 if (generation == attackGeneration && !exited)
                 {
                     CloseAttackWindow(context);
+                    context.Boss.Sound?.EndAttack();
                     context.Boss.Telegraph?.Hide();
                 }
 
@@ -250,6 +252,7 @@ namespace Project.InGame.Boss
             context.Animation?.CancelAttack();
 
             CloseAttackWindow(context);
+            context.Boss.Sound?.EndAttack();
             context.Boss.Telegraph?.Hide();
 
             OnExit(context);

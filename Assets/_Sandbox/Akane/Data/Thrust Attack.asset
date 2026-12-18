@@ -19,6 +19,7 @@ MonoBehaviour:
   maxPreferredDistance: 3
   distanceTolerance: 0.15
   recoveryTime: 0.1
+  knockbackPower: 6
   animatorState: Thrust
   noShieldAnimatorState: Thrust_NoShield
   useAnimationEvents: 1

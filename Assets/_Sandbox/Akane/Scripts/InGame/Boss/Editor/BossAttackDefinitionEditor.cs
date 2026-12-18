@@ -16,6 +16,7 @@ namespace Project.InGame.Boss.Editor
         private SerializedProperty maxPreferredDistanceProperty;
         private SerializedProperty distanceToleranceProperty;
         private SerializedProperty recoveryTimeProperty;
+        private SerializedProperty knockbackPowerProperty;
 
         private SerializedProperty animatorStateProperty;
         private SerializedProperty noShieldAnimatorStateProperty;
@@ -46,6 +47,7 @@ namespace Project.InGame.Boss.Editor
 
             recoveryTimeProperty =
                 serializedObject.FindProperty("recoveryTime");
+            knockbackPowerProperty = serializedObject.FindProperty("knockbackPower");
 
             animatorStateProperty =
                 serializedObject.FindProperty("animatorState");
@@ -108,6 +110,8 @@ namespace Project.InGame.Boss.Editor
             EditorGUILayout.PropertyField(
                 recoveryTimeProperty,
                 new GUIContent("攻撃後硬直時間"));
+            EditorGUILayout.PropertyField(knockbackPowerProperty, new GUIContent("ノックバックの強さ",
+                "プレイヤーが命中情報から参照する値です。0はノックバックなし。"));
 
             EditorGUILayout.Space();
 

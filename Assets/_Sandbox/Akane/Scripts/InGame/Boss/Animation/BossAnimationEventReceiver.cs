@@ -44,5 +44,10 @@ namespace Project.InGame.Boss
         {
             animationController?.ReceiveEffectEvent(animator, animationEvent);
         }
+
+        public void OnBossFootstep(AnimationEvent animationEvent)
+        {
+            animationController?.ReceiveFootstepEvent(animator, animationEvent);
+        }
     }
 }

@@ -68,6 +68,7 @@ namespace Project.InGame.Boss
             float damage = GetAttackDamage(context);
             hitboxes.BeginShieldBash(Definition, damage);
             OpenAttackWindow(context);
+            context.Boss.Sound?.PlayAttackAction(Definition.Type);
             Definition.ActiveEffect?.Play(shield.BashImpactAnchorPosition, Quaternion.identity);
             motor.BeginFall(Mathf.Max(parameters.FallSpeed, parameters.MinVerticalSpeed));
 
@@ -93,6 +94,7 @@ namespace Project.InGame.Boss
 
             // PhysXの接触点はボス外周の端に寄るため、盾の直下の地面を使う。
             Vector3 impact = motor.ResolveGroundPoint(shield.BashImpactAnchorPosition, motor.LastLandingPoint);
+            context.Boss.Sound?.PlayShieldSlamImpact();
             parameters.LandingEffect?.Play(impact, Quaternion.identity);
             hitboxes.EndShieldBash();
             hitboxes.HitShockwaveOnce(

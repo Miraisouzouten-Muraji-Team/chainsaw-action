@@ -95,6 +95,7 @@ namespace Project.InGame.Boss
         public BossPhysicsMotor PhysicsMotor => physicsMotor;
         public BossShieldMotionController ShieldMotion => shieldMotion;
         public BossLaserController LaserController => laserController;
+        internal BossSoundPlayer Sound { get; private set; }
         public BossAnimationController Animation => animationController;
 
         public BossAttackTelegraph Telegraph => attackTelegraph;
@@ -192,6 +193,7 @@ namespace Project.InGame.Boss
 
             Health = GetComponent<BossHealth>();
             Shield = GetComponent<BossShieldController>();
+            Sound = GetComponent<BossSoundPlayer>();
             damageFlashes = GetComponentsInChildren<BossDamageFlash>(true);
 
             attackHitboxes ??= GetComponent<BossAttackHitboxController>();
@@ -1151,6 +1153,7 @@ namespace Project.InGame.Boss
 
         private IEnumerator PlayDefeatSequence()
         {
+            Sound?.PlayDefeat();
             Vector3 position = physicsMotor != null
                 ? physicsMotor.ResolveDefeatGroundPoint() : transform.position;
             if (TryGetComponent(out Rigidbody body))

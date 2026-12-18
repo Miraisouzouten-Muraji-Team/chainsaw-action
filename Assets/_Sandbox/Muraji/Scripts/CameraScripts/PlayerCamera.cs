@@ -47,6 +47,9 @@ public class PlayerCamera : MonoBehaviour
     private Camera targetCamera;
     private Rigidbody playerBody;
     private bool beforeFirstCameraStart;
+    private bool initialFollowPoseCaptured;
+    private Vector3 initialFollowPosition;
+    private Quaternion initialFollowRotation;
     private PlayerInputHandler arrivalInput;
     private float normalOrthographicSize;
     private enum DiggingZoomMode { Normal, Accelerator, Enemy, WeakHit }
@@ -153,7 +156,21 @@ public class PlayerCamera : MonoBehaviour
 
         // 初期位置のみ即座に設定する。
         transform.position = initialPosition;
+
+        // 到着演出でカメラが移動する前の、通常追従の基準を保存する。
+        // ParallaxLayerRig.Startの時点ではCameraSpawnControllerにより上書きされている。
+        initialFollowPosition = initialPosition;
+        initialFollowRotation = transform.rotation;
+        initialFollowPoseCaptured = true;
         beforeFirstCameraStart = true;
+    }
+
+    // 背景の初期配置を通常追従の位置・向きに対応付ける。演出や復活で更新しない。
+    internal bool TryGetInitialFollowPose(out Vector3 position, out Quaternion rotation)
+    {
+        position = initialFollowPosition;
+        rotation = initialFollowRotation;
+        return initialFollowPoseCaptured;
     }
 
     // 最初に通常の追従を開始した後は、別の用途の無効化を到着演出として扱わない。

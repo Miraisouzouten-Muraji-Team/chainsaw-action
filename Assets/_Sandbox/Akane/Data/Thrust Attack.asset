@@ -29,7 +29,7 @@ MonoBehaviour:
     lifetime: 3
   activeEffect:
     prefab: {fileID: 2083864970, guid: 1533fbb900664e6e90c5f7211e63fbcd, type: 3}
-    positionOffset: {x: 5, y: -0.25, z: 0}
+    positionOffset: {x: 5, y: -0.1, z: 0}
     lifetime: 1.5
   parameters:
     rid: 6889452243276005460

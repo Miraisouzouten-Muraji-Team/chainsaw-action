@@ -42,7 +42,7 @@ namespace Project.InGame.Boss
 
         [Header("Attack Warning")]
         [SerializeField] private bool enableWarning = true;
-        [SerializeField, Min(0f), InspectorName("Warning Lead Time")]
+        [SerializeField, HideInInspector]
         [Tooltip("攻撃モーションまでの待機時間。予告を無効にしても適用します。")]
         private float coreWarningLeadTime = 0.2f;
         [SerializeField, Min(0f)] private float riseDuration = 0.04f;
@@ -118,7 +118,8 @@ namespace Project.InGame.Boss
                     StartCoreWarning();
             }
 
-            return coreWarningLeadTime;
+            return boss != null && boss.Parameters != null && boss.Parameters.HasMigratedTuning
+                ? boss.Parameters.AttackWarningLeadTime : coreWarningLeadTime;
         }
 
         private bool CanStartWarning() => isActiveAndEnabled && enableWarning && cores.Count > 0 &&

@@ -39,6 +39,12 @@ MonoBehaviour:
     - rid: 6889452243276005460
       type: {class: BossThrustParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
+        maxThrustTilt: 12
+        thrustDistance: 2
+        thrustPullbackDistance: 0.5
+        hitboxScaleMultiplier: {x: 1, y: 1, z: 1}
+        hitboxOffset: {x: 0, y: 0, z: 0}
         shielded:
           preparationTime: 0.5
           activeTime: 2

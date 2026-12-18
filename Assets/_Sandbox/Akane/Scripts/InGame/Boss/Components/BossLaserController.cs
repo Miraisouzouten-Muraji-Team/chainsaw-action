@@ -69,7 +69,10 @@ namespace Project.InGame.Boss
                 projectilePrefab,
                 firePoint.position,
                 Quaternion.identity);
-            float lifeTime = definition.Range / Mathf.Max(0.01f, speed) + 1f;
+            BossLaserParameters settings = definition.GetParameters<BossLaserParameters>();
+            float travelDistance = settings.HasMigratedTuning ? settings.ProjectileTravelDistance : definition.Range;
+            float padding = settings.HasMigratedTuning ? settings.ProjectileLifetimePadding : 1f;
+            float lifeTime = travelDistance / Mathf.Max(0.01f, speed) + padding;
             projectile.Initialize(
                 direction,
                 definition,

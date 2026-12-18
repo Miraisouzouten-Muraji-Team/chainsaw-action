@@ -26,7 +26,7 @@ namespace Project.InGame.Boss
 
         [Header("再生成演出")]
         [SerializeField] private Material dissolveMaterial;
-        [SerializeField, Min(0f)] private float dissolveDuration = 1f;
+        [SerializeField, HideInInspector] private float dissolveDuration = 1f;
 
         private float currentHealth;
         private float respawnElapsedTime;
@@ -228,7 +228,8 @@ namespace Project.InGame.Boss
 
             try
             {
-                float duration = Mathf.Max(0f, dissolveDuration);
+                float duration = parameters != null && parameters.HasMigratedTuning
+                    ? parameters.ShieldDissolveDuration : Mathf.Max(0f, dissolveDuration);
                 float elapsed = 0f;
 
                 Vector3 noiseOffset = new Vector3(

@@ -39,6 +39,15 @@ MonoBehaviour:
     - rid: 6889452243276005463
       type: {class: BossShieldThrowParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
+        attackBox:
+          size: {x: 0.455568, y: 2.998536, z: 1.2722175}
+          center: {x: 0, y: -0.38, z: 0.002198279}
+        groundRayHeight: 1
+        groundRayDistance: 50
+        returnInitialSpeed: 0.2
+        catchBlendDistance: 1.25
+        releasePose: 0.5
         preparationTime: 0.5
         damageMultiplier: 0.4
         outboundDuration: 1

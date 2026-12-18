@@ -28,6 +28,12 @@ MonoBehaviour:
   maxTurnsPerCycle: 1
   finalCorrectionTime: 0.2
   overheadClearance: 1
+  tuningVersion: 1
+  attackWarningLeadTime: 0.2
+  weaponSweepSamples: 6
+  animationEventTimeout: 10
+  shieldDissolveDuration: 1
+  defeatHideDelay: 0.18
   attackDefinitions:
   - {fileID: 11400000, guid: c7c01f88813ca16439bd2bc55736164d, type: 2}
   - {fileID: 11400000, guid: 58e241d83c85ea54598e93c0a47fa56a, type: 2}

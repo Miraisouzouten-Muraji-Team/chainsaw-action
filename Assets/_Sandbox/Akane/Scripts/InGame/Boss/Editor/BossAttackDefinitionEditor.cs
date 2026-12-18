@@ -162,10 +162,14 @@ namespace Project.InGame.Boss.Editor
                     "攻撃固有の設定",
                     EditorStyles.boldLabel);
 
-                EditorGUILayout.PropertyField(
-                    parametersProperty,
-                    GUIContent.none,
-                    true);
+                SerializedProperty version = parametersProperty.FindPropertyRelative("tuningVersion");
+                if (version != null && version.intValue < 1)
+                    EditorGUILayout.HelpBox("旧Prefabの設定が優先されます。Tools/Boss/Migrate Selected Boss Tuning で移行してください。", MessageType.Warning);
+
+                if (selectedType == BossAttackType.VerticalSlash)
+                    DrawVerticalSlashParameters();
+                else
+                    EditorGUILayout.PropertyField(parametersProperty, GUIContent.none, true);
             }
 
             serializedObject.ApplyModifiedProperties();
@@ -174,6 +178,24 @@ namespace Project.InGame.Boss.Editor
         /// <summary>
         /// 射程と適正距離の設定を表示する。
         /// </summary>
+        private void DrawVerticalSlashParameters()
+        {
+            SerializedProperty current = parametersProperty.Copy();
+            SerializedProperty end = current.GetEndProperty();
+            SerializedProperty mode = parametersProperty.FindPropertyRelative("dropMode");
+            bool enterChildren = true;
+            while (current.NextVisible(enterChildren) && !SerializedProperty.EqualContents(current, end))
+            {
+                enterChildren = false;
+                if (current.name == "dropDistance" && mode != null && mode.enumValueIndex == (int)VerticalSlashDropMode.Anchor)
+                    EditorGUILayout.PropertyField(current, new GUIContent("Anchor未設定時の距離"), true);
+                else
+                    EditorGUILayout.PropertyField(current, true);
+            }
+            if (mode != null && mode.enumValueIndex == (int)VerticalSlashDropMode.Anchor)
+                EditorGUILayout.HelpBox("下端AnchorはPrefab側の参照を使用します。未設定の場合は距離設定を使用します。", MessageType.Info);
+        }
+
         private void DrawRangeSettings()
         {
             EditorGUILayout.Space();

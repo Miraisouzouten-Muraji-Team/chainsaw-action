@@ -25,7 +25,7 @@ namespace Project.InGame.Boss
         [SerializeField] private BossVerticalSlashRange slashShape;
 
         [Header("補間精度")]
-        [SerializeField, Range(2, 12)]
+        [SerializeField, HideInInspector]
         private int sampleCount = 6;
 
         private readonly Collider[] hitBuffer =
@@ -36,6 +36,7 @@ namespace Project.InGame.Boss
 
         private BossAttackHitbox hitbox;
         private BoxCollider bladeCollider;
+        private BossController boss;
 
         private BossAttackBox previousBox;
         private bool hasPreviousPose;
@@ -43,6 +44,8 @@ namespace Project.InGame.Boss
         private readonly List<Vector3> thrustVertices = new();
         private Renderer thrustRenderer;
         private Vector3 thrustOffset;
+        private Vector3 thrustScale;
+        private BossThrustParameters thrustSettings;
         private Matrix4x4 previousThrustPose;
 
 #if UNITY_EDITOR
@@ -56,11 +59,13 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             hitbox = GetComponent<BossAttackHitbox>();
+            boss = GetComponentInParent<BossController>();
             bladeCollider = GetComponent<BoxCollider>();
             if (thrustMesh != null)
             {
                 thrustRenderer = thrustMesh.GetComponent<Renderer>();
                 thrustOffset = thrustMesh.transform.localPosition;
+                thrustScale = thrustMesh.transform.localScale;
                 if (thrustMesh.sharedMesh is { isReadable: true } mesh)
                     mesh.GetVertices(thrustVertices);
             }
@@ -70,9 +75,11 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 攻撃開始時点の刃の姿勢を記録する。
         /// </summary>
-        internal void BeginWindow(BossAttackType attackType)
+        internal void BeginWindow(BossAttackDefinition definition)
         {
-            activeAttack = attackType;
+            activeAttack = definition.Type;
+            thrustSettings = activeAttack == BossAttackType.Thrust
+                ? definition.GetParameters<BossThrustParameters>() : null;
             previousBox = new BossAttackBox(bladeCollider);
             hasPreviousPose = true;
             if (activeAttack == BossAttackType.Thrust && thrustVertices.Count > 0)
@@ -86,6 +93,9 @@ namespace Project.InGame.Boss
         internal void EndWindow()
         {
             hasPreviousPose = false;
+            if (thrustMesh != null && thrustSettings != null && thrustSettings.HasMigratedTuning)
+                thrustMesh.transform.localScale = thrustScale;
+            thrustSettings = null;
             if (thrustRenderer != null)
                 thrustRenderer.enabled = false;
         }
@@ -94,8 +104,14 @@ namespace Project.InGame.Boss
         {
             Transform mesh = thrustMesh.transform;
             // 手の移動を追従し、細い先端の向きはVisualRootと一緒に反転する。
+            bool useSettings = thrustSettings != null && thrustSettings.HasMigratedTuning;
+            Vector3 offset = thrustOffset + (useSettings ? thrustSettings.HitboxOffset : Vector3.zero);
+            if (useSettings)
+                mesh.localScale = Vector3.Scale(thrustScale, thrustSettings.HitboxScaleMultiplier);
             if (thrustOrigin != null)
-                mesh.position = thrustOrigin.position + mesh.parent.TransformVector(thrustOffset);
+                mesh.position = thrustOrigin.position + mesh.parent.TransformVector(offset);
+            else if (useSettings)
+                mesh.localPosition = offset;
             return mesh.localToWorldMatrix;
         }
 
@@ -163,9 +179,11 @@ namespace Project.InGame.Boss
                 previousBox = current;
 
             // 直前の姿勢から現在の姿勢までの中間形状を調べる。
-            for (int i = 0; i <= sampleCount; i++)
+            int samples = boss != null && boss.Parameters != null && boss.Parameters.HasMigratedTuning
+                ? boss.Parameters.WeaponSweepSamples : sampleCount;
+            for (int i = 0; i <= samples; i++)
             {
-                float t = (float)i / sampleCount;
+                float t = (float)i / samples;
 
                 var sample = new BossAttackBox(
                     Vector3.Lerp(previousBox.Center, current.Center, t),

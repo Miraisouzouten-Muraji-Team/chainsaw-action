@@ -16,6 +16,8 @@ namespace Project.InGame.Boss
         private HashSet<SensorPlayerController> sharedHitPlayers;
 
         private BoxCollider hitCollider;
+        private Vector3 originalBoxSize;
+        private Vector3 originalBoxCenter;
         private EnemyPlayerReference playerReference;
         private BossAttackDefinition activeDefinition;
         private float activeDamage;
@@ -47,6 +49,8 @@ namespace Project.InGame.Boss
         private void Awake()
         {
             hitCollider = GetComponent<BoxCollider>();
+            originalBoxSize = hitCollider.size;
+            originalBoxCenter = hitCollider.center;
             playerReference = new EnemyPlayerReference();
             weaponSweep = GetComponent<BossWeaponSweepProbe>();
 
@@ -65,6 +69,13 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 同一攻撃内の別Colliderと命中済み情報を共有する。
         /// </summary>
+        internal void ConfigureAttackBox(BossAttackBoxParameters settings)
+        {
+            if (HitCollider == null) return;
+            HitCollider.size = settings != null ? settings.Size : originalBoxSize;
+            HitCollider.center = settings != null ? settings.Center : originalBoxCenter;
+        }
+
         public void SetSharedHitHistory(
             HashSet<SensorPlayerController> sharedHits)
         {
@@ -100,7 +111,7 @@ namespace Project.InGame.Boss
             {
                 previousScreenBox = new BossAttackBox(hitCollider);
                 if (weaponSweep != null && weaponSweep.isActiveAndEnabled)
-                    weaponSweep.BeginWindow(definition.Type);
+                    weaponSweep.BeginWindow(definition);
                 else
                 {
                     CheckScreenOverlap(previousScreenBox, previousScreenBox);

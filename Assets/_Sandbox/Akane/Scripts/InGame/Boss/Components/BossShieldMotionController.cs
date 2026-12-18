@@ -29,8 +29,8 @@ namespace Project.InGame.Boss
 
         [Header("地形")]
         [SerializeField] private LayerMask stageMask;
-        [SerializeField, Min(0f)] private float groundRayHeight = 20f;
-        [SerializeField, Min(0f)] private float groundRayDistance = 50f;
+        [SerializeField, HideInInspector] private float groundRayHeight = 20f;
+        [SerializeField, HideInInspector] private float groundRayDistance = 50f;
 
         private CancellationTokenSource motionCancellation;
         private GameObject returnEffectInstance;
@@ -200,7 +200,7 @@ namespace Project.InGame.Boss
                 shieldRoot.position = start;
                 shieldBody.position = start;
 
-                Vector3 destination = ResolveGroundDestination(targetPosition, out Vector3? groundPoint);
+                Vector3 destination = ResolveGroundDestination(targetPosition, parameters, out Vector3? groundPoint);
                 Vector3 control = (start + destination) * 0.5f + Vector3.up * parameters.ArcHeight;
 
                 float releaseTime = Time.time;
@@ -208,6 +208,7 @@ namespace Project.InGame.Boss
                 definition.ActiveEffect?.Play(start, shieldBody.rotation);
 
                 // 往路は1回分の命中履歴を持つ。
+                attackHitbox?.ConfigureAttackBox(parameters.HasMigratedTuning ? parameters.AttackBox : null);
                 attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
@@ -247,6 +248,7 @@ namespace Project.InGame.Boss
                     returnEffectInstance.transform.SetParent(shieldRoot, worldPositionStays: true);
 
                 // 復路は往路と独立した命中履歴を持つ。
+                attackHitbox?.ConfigureAttackBox(parameters.HasMigratedTuning ? parameters.AttackBox : null);
                 attackHitbox?.OpenHitWindow(definition, damage, useScreenSpace: true);
                 token.ThrowIfCancellationRequested();
                 onHitWindowChanged?.Invoke(true);
@@ -357,7 +359,7 @@ namespace Project.InGame.Boss
             Action<float> onReturnProgress,
             CancellationToken cancellationToken)
         {
-            const float CATCH_BLEND_DISTANCE = 1.25f;
+            float catchBlendDistance = parameters.HasMigratedTuning ? parameters.CatchBlendDistance : 1.25f;
             float catchDistance = Mathf.Clamp(parameters.ReturnDistance, 0.01f, 0.2f);
             float initialDistance = Mathf.Max(
                 Mathf.Abs(shieldSocket.position.x - shieldBody.position.x), catchDistance);
@@ -379,14 +381,14 @@ namespace Project.InGame.Boss
                 AnimationCurve curve = parameters.AccelerationCurve;
                 float acceleration = curve != null ? Mathf.Clamp01(curve.Evaluate(t)) : t;
                 float maxSpeed = parameters.ReturnMaxSpeed;
-                float speed = Mathf.Lerp(Mathf.Min(0.2f, maxSpeed), maxSpeed, acceleration);
+                float speed = Mathf.Lerp(Mathf.Min(parameters.HasMigratedTuning ? parameters.ReturnInitialSpeed : 0.2f, maxSpeed), maxSpeed, acceleration);
 
                 float distanceToCatch = remaining - catchDistance;
                 float step = Mathf.Min(speed * deltaTime, distanceToCatch);
                 float nextX = Mathf.MoveTowards(shieldBody.position.x, socketPosition.x, step);
                 float nextDistance = remaining - step;
-                float catchBlend = 1f - Mathf.InverseLerp(catchDistance, CATCH_BLEND_DISTANCE, nextDistance);
-                float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, flightDepth), socketPosition.y, catchBlend);
+                float catchBlend = 1f - Mathf.InverseLerp(catchDistance, catchBlendDistance, nextDistance);
+                float nextY = Mathf.Lerp(ResolveGroundHeight(nextX, flightDepth, parameters), socketPosition.y, catchBlend);
 
                 // 受け取り直前の区間まで、プレイヤーと同じ奥行きで判定する。
                 MoveShield(new Vector3(nextX, nextY, flightDepth), cancellationToken);
@@ -406,20 +408,20 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 指定したX座標の地面の高さを取得し、盾の底面を合わせる。
         /// </summary>
-        private float ResolveGroundHeight(float x, float z)
+        private float ResolveGroundHeight(float x, float z, BossShieldThrowParameters parameters)
         {
             float currentY = shieldBody.position.y;
 
             Vector3 rayOrigin = new Vector3(
                 x,
-                Mathf.Max(currentY, shieldSocket.position.y) + groundRayHeight,
+                Mathf.Max(currentY, shieldSocket.position.y) + (parameters.HasMigratedTuning ? parameters.GroundRayHeight : groundRayHeight),
                 z);
 
             if (!Physics.Raycast(
                 rayOrigin,
                 Vector3.down,
                 out RaycastHit hit,
-                groundRayDistance,
+                parameters.HasMigratedTuning ? parameters.GroundRayDistance : groundRayDistance,
                 stageMask,
                 QueryTriggerInteraction.Ignore))
             {
@@ -429,15 +431,15 @@ namespace Project.InGame.Boss
             return hit.point.y + GetShieldBottomOffset();
         }
 
-        private Vector3 ResolveGroundDestination(Vector3 targetPosition, out Vector3? groundPoint)
+        private Vector3 ResolveGroundDestination(Vector3 targetPosition, BossShieldThrowParameters parameters, out Vector3? groundPoint)
         {
-            Vector3 rayOrigin = targetPosition + Vector3.up * groundRayHeight;
+            Vector3 rayOrigin = targetPosition + Vector3.up * (parameters.HasMigratedTuning ? parameters.GroundRayHeight : groundRayHeight);
 
             if (Physics.Raycast(
                     rayOrigin,
                     Vector3.down,
                     out RaycastHit hit,
-                    groundRayDistance,
+                    parameters.HasMigratedTuning ? parameters.GroundRayDistance : groundRayDistance,
                     stageMask,
                     QueryTriggerInteraction.Ignore))
             {

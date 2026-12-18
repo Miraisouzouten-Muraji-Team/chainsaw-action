@@ -39,6 +39,12 @@ MonoBehaviour:
     - rid: 6889452243276005457
       type: {class: BossLaserParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
+        projectileTravelDistance: 50
+        projectileLifetimePadding: 1
+        sweepRadius: 0.075
+        capsuleRadius: 0.49999997
+        capsuleHeight: 0.99999994
         shotInterval: 0.25
         impactEffect:
           prefab: {fileID: 611251065, guid: bcda155259314965b1fc6a8ec4611f23, type: 3}

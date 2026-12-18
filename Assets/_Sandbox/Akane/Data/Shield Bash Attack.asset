@@ -39,6 +39,12 @@ MonoBehaviour:
     - rid: 6889452243276005458
       type: {class: BossShieldBashParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
+        attackBox:
+          size: {x: 0.455568, y: 2.998536, z: 1.2722175}
+          center: {x: 0, y: -0.38, z: 0.002198279}
+        shockwaveHeight: 2
+        shockwaveDepth: 3
         preparationTime: 0.5
         damageMultiplier: 1
         ascentDuration: 0.5

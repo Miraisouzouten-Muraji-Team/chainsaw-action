@@ -72,6 +72,7 @@ public class EnemyStateMachine : MonoBehaviour
     private Rigidbody enemyRigidbody;
     private EnemyKnockbackMotor enemyKnockbackMotor;
     private EnemyTriggerMovementMotor enemyTriggerMovementMotor;
+    internal ChargeEnemyGroundChecker ChargeGroundChecker { get; private set; }
     private TurretEnemyAttackStrategy turretAttackStrategy;
     private bool droneStageCollisionMaskIsValid;
 
@@ -716,8 +717,13 @@ public class EnemyStateMachine : MonoBehaviour
 
         // Stateの初期化より先に、本体Colliderを1つだけTrigger化する。
         // ChargeのStrategyも同じColliderを地形Queryの形状として参照する。
-        enemyTriggerMovementMotor =
-            new EnemyTriggerMovementMotor(enemyRigidbody);
+        ChargeEnemyData chargeData = enemyData as ChargeEnemyData;
+        enemyTriggerMovementMotor = new EnemyTriggerMovementMotor(enemyRigidbody, chargeData);
+        if (chargeData != null)
+        {
+            ChargeGroundChecker = new ChargeEnemyGroundChecker(chargeData, enemyRigidbody,
+                enemyRigidbody.GetComponent<CapsuleCollider>(), enemyTriggerMovementMotor);
+        }
 
         enemyKnockbackMotor =
             new EnemyKnockbackMotor(

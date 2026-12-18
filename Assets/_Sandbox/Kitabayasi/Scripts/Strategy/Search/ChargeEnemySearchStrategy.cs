@@ -25,10 +25,8 @@ public sealed class ChargeEnemySearchStrategy :
     private const float DIRECTION_EPSILON = 0.001f;
     // 診断ログで地面法線の変化を記録するための閾値。移動可否の判定には使用しない。
     private const float GROUND_NORMAL_TRANSITION_ANGLE = 2f;
-    private const float GROUND_CONTACT_PROXIMITY_SKIN = 0.025f;
     private const float TEMPORARY_GROUND_LOSS_MAX_SECONDS = 0.3f;
     private const float TEMPORARY_GROUND_LOSS_MAX_HEIGHT_CHANGE = 0.2f;
-    private const float WALL_NORMAL_X_THRESHOLD = 0.7f;
     private const int ANIMATION_BASE_LAYER_INDEX = 0;
     private const float ANIMATION_SPEED_EPSILON = 0.0001f;
     private const float WALK_STALL_WARNING_SECONDS = 0.75f;
@@ -43,10 +41,6 @@ public sealed class ChargeEnemySearchStrategy :
     private const float MOVEMENT_DIAGNOSTIC_MINIMUM_SPEED = 0.1f;
     private const float MOVEMENT_DIAGNOSTIC_PROGRESS_RATIO = 0.1f;
     private const float CONTACT_DIAGNOSTIC_MAX_AGE = 0.25f;
-    private const float GROUND_STEP_CONTACT_MAX_AGE = 0.15f;
-    private const float GROUND_STEP_RETRY_INTERVAL = 0.15f;
-    private const float MIN_GROUND_STEP_RISE = 0.025f;
-    private const float GROUND_STEP_SKIN = 0.005f;
     // 経路の一時的なRay不発で1物理フレームだけ失敗しても巡回方向を即反転させない。
     private const float PATROL_REJECTION_CONFIRM_SECONDS = 0.1f;
 
@@ -96,10 +90,6 @@ public sealed class ChargeEnemySearchStrategy :
     private bool hasRestoredStoppedAnimatorSpeed;
     private bool hasPausedWalkAnimation;
     private bool isPhysicalMovementStalled;
-    private bool hasPendingInitialGroundRecovery;
-    private Collider recentBlockingStageCollider;
-    private float recentBlockingStageContactTime = float.NegativeInfinity;
-    private float lastGroundStepTime = float.NegativeInfinity;
 
     private ChargeEnemyGroundChecker groundChecker;
 
@@ -129,9 +119,7 @@ public sealed class ChargeEnemySearchStrategy :
     // 停滞だけでは帰還不能にせず、下段との高低差・壁接触・通行不可の地形で裏付ける。
     private float returnProgressSampleX;
     private float returnStallElapsedTime;
-    private bool hasStageWallContactDuringReturn;
     private float blockedGroundPathElapsedTime;
-    private float stageWallContactX;
 
     private float turnElapsedTime;
 
@@ -143,7 +131,6 @@ public sealed class ChargeEnemySearchStrategy :
     private Vector3 diagnosticTargetVelocity;
     private Vector3 diagnosticMovementDirection;
     private Vector3 diagnosticSupportNormal;
-    private Vector3 diagnosticForwardNormal;
     private float diagnosticStallElapsedTime;
     private float lastMovementStallLogTime = float.NegativeInfinity;
     private bool hasLoggedMovementNormal;
@@ -253,26 +240,10 @@ public sealed class ChargeEnemySearchStrategy :
                 enemyTransform,
                 playerReference);
 
-        groundChecker =
-            new ChargeEnemyGroundChecker(
-                this.enemyData,
-                enemyTransform,
-                enemyRigidbody,
-                enemyCollider,
-                allowMinorStageConnections: true);
+        groundChecker = enemyObject.GetComponent<EnemyStateMachine>().ChargeGroundChecker;
 
         InitializeWalkAnimation();
         ResetWalkProgressSample();
-
-        // Awake時点の初期めり込みを先に補正し、巡回原点が補正前の高さにならないようにする。
-        // Rigidbodyの姿勢が物理世界へ反映される次回FixedUpdateまで、地面経路は再判定しない。
-        if (groundChecker.TryGetGroundPenetrationRecovery(out float initialLift))
-        {
-            enemyRigidbody.position += Vector3.up * initialLift;
-            RemoveDownwardVelocity();
-            hasPendingInitialGroundRecovery = true;
-            LogSlopeDiagnostic("InitialGroundRecovery", $"upwardDistance={initialLift:F4}");
-        }
 
         // 巡回開始位置はSearchStateへ入るたびではなく、
         // ゲーム開始時の位置として固定する。
@@ -298,14 +269,7 @@ public sealed class ChargeEnemySearchStrategy :
         turnElapsedTime = 0f;
         ResetReturnProgressTracking();
         ResetMovementDiagnostics();
-        recentBlockingStageCollider = null;
 
-        if (hasPendingInitialGroundRecovery)
-        {
-            isAwaitingGroundForPatrol = true;
-            currentMoveDirectionSign = 0f;
-            return;
-        }
 
         // 着地瞬間の通知ではなく、地面上での帰還移動の進捗を確認する。
         DecideReturnOrPatrol();
@@ -439,24 +403,6 @@ public sealed class ChargeEnemySearchStrategy :
 
         UpdateMovementDiagnostics();
 
-        if (hasPendingInitialGroundRecovery)
-        {
-            hasPendingInitialGroundRecovery = false;
-            DecideReturnOrPatrol();
-        }
-
-        // 軽微なめり込みは物理更新前に最小限の上方向だけへ分離する。
-        // 修正したRigidbody位置が反映されるまでは、旧Collider姿勢を使って経路検査しない。
-        if (groundChecker.TryGetGroundPenetrationRecovery(out float overlapLift))
-        {
-            enemyRigidbody.position += Vector3.up * overlapLift;
-            RemoveDownwardVelocity();
-            recentBlockingStageCollider = null;
-            ResetMovementDiagnostics();
-            LogSlopeDiagnostic("GroundOverlapRecovered", $"upwardDistance={overlapLift:F4}");
-            return false;
-        }
-
         // 帰還はSearch中の移動方法の1つとして扱い、
         // 帰還中でも通常と同じ条件でPlayerを索敵し続ける。
         if (TryDetectPlayer(
@@ -577,7 +523,7 @@ public sealed class ChargeEnemySearchStrategy :
             collision.OtherCollider;
 
         CaptureCollisionDiagnostic(collision);
-        CaptureBlockingStageContact(collision);
+
 
         // 帰還中もSearch中であることに変わりはないため、
         // Player接触時は通常巡回中と同じ接触ダメージを与える。
@@ -618,27 +564,6 @@ public sealed class ChargeEnemySearchStrategy :
             return;
         }
 
-        if (isReturningToPatrolStart)
-        {
-            if (IsWallBlockingCurrentMoveDirection(collision))
-            {
-                // OnCollisionEnter単発では帰還不能としない。接触しても通過できる地形がある。
-                hasStageWallContactDuringReturn = true;
-                stageWallContactX = enemyRigidbody.position.x;
-            }
-            return;
-        }
-
-        if (isTurning)
-        {
-            return;
-        }
-
-        if (IsWallBlockingCurrentMoveDirection(
-                collision))
-        {
-            BeginTurn();
-        }
     }
 
     /// <summary>
@@ -651,96 +576,10 @@ public sealed class ChargeEnemySearchStrategy :
         if (isSearchActive)
         {
             CaptureCollisionDiagnostic(collision);
-            CaptureBlockingStageContact(collision);
+
         }
     }
 
-    private void CaptureBlockingStageContact(EnemyContactInfo collision)
-    {
-        if (!collision.IsValid || collision.OtherCollider == null ||
-            !IsStageCollider(collision.OtherCollider) ||
-            Mathf.Abs(currentMoveDirectionSign) <= DIRECTION_EPSILON)
-        {
-            return;
-        }
-
-        if (EnemyBlockingContactEvaluator.TryGetBlockingContact(
-                collision, Vector3.right * currentMoveDirectionSign,
-                WALL_NORMAL_X_THRESHOLD, out _))
-        {
-            recentBlockingStageCollider = collision.OtherCollider;
-            recentBlockingStageContactTime = Time.fixedTime;
-        }
-    }
-
-    /// <summary>
-    /// 現在の巡回方向を正面から塞ぐ接触面が存在するか判定する。
-    /// 地面との接触は法線が主に上下方向を向くため、
-    /// 壁として扱わない。
-    /// </summary>
-    private bool IsWallBlockingCurrentMoveDirection(
-        EnemyContactInfo collision)
-    {
-        if (!collision.IsValid ||
-            collision.OtherCollider == null ||
-            !IsStageCollider(collision.OtherCollider) ||
-            Mathf.Abs(currentMoveDirectionSign) <=
-            DIRECTION_EPSILON)
-        {
-            return false;
-        }
-
-        Vector3 moveDirection =
-            Vector3.right *
-            currentMoveDirectionSign;
-
-        if (!EnemyBlockingContactEvaluator.TryGetBlockingContact(
-                collision,
-                moveDirection,
-                WALL_NORMAL_X_THRESHOLD,
-                out EnemyContactInfo blockingContact))
-        {
-            return false;
-        }
-
-        // 許容傾斜内の接触を「壁で帰還不能」と誤認しない。
-        if (Vector3.Angle(blockingContact.Normal, Vector3.up) <=
-            enemyData.MaxGroundSlopeAngle)
-        {
-            return false;
-        }
-
-        // 回転BoxColliderの坂入口では、上面とは別に通行不可角度の端面Contactが
-        // 発生する。同じColliderの通行可能な斜面上面が直前方へ連続する場合だけ、
-        // その端面ContactによるBeginTurnを抑止する。
-        if (groundChecker.IsTraversableSlopeEntrance(
-                collision.OtherCollider,
-                currentMoveDirectionSign))
-        {
-            return false;
-        }
-
-        LogSlopeDiagnostic("BlockingCollision",
-            $"collider={collision.OtherCollider.name}, point={blockingContact.Point}, " +
-            $"normal={blockingContact.Normal}, " +
-            $"angle={Vector3.Angle(blockingContact.Normal, Vector3.up):F2}, " +
-            $"returning={isReturningToPatrolStart}", true);
-        return true;
-    }
-
-    private bool IsStageCollider(
-        Collider targetCollider)
-    {
-        int targetLayerMask =
-            1 << targetCollider.gameObject.layer;
-
-        return (enemyData.StageLayerMask.value &
-                targetLayerMask) != 0;
-    }
-
-    /// <summary>
-    /// 索敵Stateを終了する。
-    /// </summary>
     public void EndSearch()
     {
         playerDetectionSensor.ClearDebugRay();
@@ -755,7 +594,6 @@ public sealed class ChargeEnemySearchStrategy :
         shouldResumePatrolAfterGroundWait = false;
         ResetReturnProgressTracking();
         ResetMovementDiagnostics();
-        recentBlockingStageCollider = null;
 
         StopHorizontalMovement();
         ResumeWalkAnimationIfPaused();
@@ -837,16 +675,11 @@ public sealed class ChargeEnemySearchStrategy :
             return;
         }
 
-        float expectedMovementDistance = Mathf.Min(
-            moveSpeed * fixedDeltaTime,
-            Mathf.Abs(deltaX));
-
         // 帰還可能な進行先だけを使用する。通行不可なら停止して既存の進捗監視を継続する。
         if (!TryApplyGroundMovement(
                 currentMoveDirectionSign,
                 moveSpeed,
-                expectedMovementDistance,
-                Mathf.Abs(deltaX)))
+                Mathf.Abs(deltaX), out _))
         {
             // 一時的なRayの不発では帰還不能とせず、通行不可が継続した時間を測る。
             if (blockedGroundPathElapsedTime <= 0f)
@@ -866,9 +699,7 @@ public sealed class ChargeEnemySearchStrategy :
     {
         returnProgressSampleX = enemyRigidbody != null ? enemyRigidbody.position.x : 0f;
         returnStallElapsedTime = 0f;
-        hasStageWallContactDuringReturn = false;
         blockedGroundPathElapsedTime = 0f;
-        stageWallContactX = 0f;
     }
 
     /// <summary>
@@ -888,12 +719,6 @@ public sealed class ChargeEnemySearchStrategy :
             returnProgressSampleX = currentX;
             returnStallElapsedTime = 0f;
 
-            // 以前の接触位置を通過したなら、その壁は帰還を妨げていない。
-            if (hasStageWallContactDuringReturn &&
-                Mathf.Abs(currentX - stageWallContactX) > enemyCollider.bounds.extents.x)
-            {
-                hasStageWallContactDuringReturn = false;
-            }
             return false;
         }
 
@@ -909,7 +734,7 @@ public sealed class ChargeEnemySearchStrategy :
 
         // 一時的なPlayerによる停滞だけでは原点更新しない。
         // 通行不能な地形が0.8秒続く場合は、衝突前でも帰還不能を確定する。
-        return isBelowOriginalPlatform || hasStageWallContactDuringReturn ||
+        return isBelowOriginalPlatform ||
                blockedGroundPathElapsedTime >= RETURN_STALL_CONFIRM_SECONDS;
     }
 
@@ -983,15 +808,13 @@ public sealed class ChargeEnemySearchStrategy :
             // ゲーム開始時の長距離一括検査が坂入口で早めに止まっても、
             // 実際にそこまで歩いた位置から再検査できれば巡回端を延長する。
             // 配置時のPatrolOffset上限と地面・壁検査の安全条件は維持する。
-            if (TryExtendPatrolEnd())
+            if (!TryExtendPatrolEnd())
             {
+                LogSlopeDiagnostic("PatrolTurnReachedTarget",
+                    $"targetX={targetPositionX:F3}, remainingX={targetPositionX - enemyRigidbody.position.x:F3}");
+                BeginTurn();
                 return;
             }
-
-            LogSlopeDiagnostic("PatrolTurnReachedTarget",
-                $"targetX={targetPositionX:F3}, remainingX={targetPositionX - enemyRigidbody.position.x:F3}");
-            BeginTurn();
-            return;
         }
 
         // 空中では地面に沿うY速度を与えず、再接地まで既存の待機処理へ戻す。
@@ -1008,21 +831,16 @@ public sealed class ChargeEnemySearchStrategy :
             return;
         }
 
-        float expectedMovementDistance =
-            enemyData.PatrolMoveSpeed *
-            Time.fixedDeltaTime;
-
         if (!TryApplyGroundMovement(
                 currentMoveDirectionSign,
                 enemyData.PatrolMoveSpeed,
-                expectedMovementDistance,
-                float.PositiveInfinity))
+                float.PositiveInfinity, out EnemyContactInfo obstacle))
         {
             // 危険と判定したステップには進まず停止する。一時的なRayの不発だけで
             // 向きを変えないよう、短時間継続した失敗のみ反転の根拠にする。
             StopHorizontalMovement();
             patrolMovementRejectionElapsedTime += Time.fixedDeltaTime;
-            if (patrolMovementRejectionElapsedTime >= PATROL_REJECTION_CONFIRM_SECONDS)
+            if (obstacle.IsValid || patrolMovementRejectionElapsedTime >= PATROL_REJECTION_CONFIRM_SECONDS)
             {
                 LogSlopeDiagnostic("PatrolTurnMovementRejected", lastMovementFailureReason, true);
                 BeginTurn();
@@ -1518,167 +1336,23 @@ public sealed class ChargeEnemySearchStrategy :
     private bool TryApplyGroundMovement(
         float directionSign,
         float moveSpeed,
-        float expectedMovementDistance,
-        float remainingHorizontalDistance)
+        float remainingHorizontalDistance,
+        out EnemyContactInfo obstacle)
     {
-        lastMovementFailureReason = string.Empty;
-        if (!groundChecker.TryGetCurrentGroundNormal(
-                out Vector3 supportingGroundNormal,
-                out float supportSurfaceSeparation))
-        {
-            lastMovementFailureReason =
-                $"現在の支持面法線を取得できない: {groundChecker.LastSupportFailureReason}";
-            return false;
-        }
-
-        if (!groundChecker.TryGetTraversableGroundNormal(
-                directionSign,
-                expectedMovementDistance,
-                out Vector3 forwardGroundNormal))
-        {
-            lastMovementFailureReason =
-                $"進行方向の地面・壁検査に失敗: {groundChecker.LastFailureReason}";
-            return false;
-        }
-
-        // Stage接触が前方の通行可能な地面の「端面」に由来する場合だけ、
-        // 位置を少し上げて物理的な引っ掛かりを解く。一般の壁には適用しない。
-        if (TryStepOverGroundConnection(directionSign))
-        {
-            return true;
-        }
-
-        Vector3 forwardNormal = new Vector3(
-            forwardGroundNormal.x, forwardGroundNormal.y, 0f).normalized;
-        Vector3 supportNormal = new Vector3(
-            supportingGroundNormal.x, supportingGroundNormal.y, 0f).normalized;
-
-        // 前方法線は「通行できるか」の先読み用であり、「今この胴体を支える面」ではない。
-        // Capsuleは丸い底が坂に触れる前から前方Rayが坂を捉えるため、
-        // 前方法線で上向き速度を与えると空中へ浮き、接地待ちに入ってしまう。
-        // 上り接線速度は実Colliderが現在の支持面へ十分近づいてから適用する。
-        float supportRise = -supportNormal.x * directionSign;
-        float contactSeparationLimit = enemyCollider.contactOffset + GROUND_CONTACT_PROXIMITY_SKIN;
-        Vector3 movementNormal = supportRise > DIRECTION_EPSILON &&
-            supportSurfaceSeparation > contactSeparationLimit
-                ? Vector3.up : supportNormal;
-        Vector3 movementDirection = GetGroundTangent(directionSign, movementNormal);
-        if (movementDirection.sqrMagnitude <= DIRECTION_EPSILON * DIRECTION_EPSILON)
-        {
-            lastMovementFailureReason = $"斜面接線の移動方向がほぼ0: normal={movementNormal}";
-            return false;
-        }
-
-        float targetSpeed = moveSpeed;
-        if (!float.IsPositiveInfinity(remainingHorizontalDistance))
-        {
-            float horizontalSpeedRatio = Mathf.Abs(movementDirection.x);
-            if (horizontalSpeedRatio <= DIRECTION_EPSILON ||
-                Time.fixedDeltaTime <= DIRECTION_EPSILON)
-            {
-                lastMovementFailureReason =
-                    $"水平速度比またはFixedDeltaTimeが不正: xRatio={horizontalSpeedRatio:F4}, " +
-                    $"fixedDeltaTime={Time.fixedDeltaTime:F4}";
-                return false;
-            }
-
-            targetSpeed = Mathf.Min(
-                moveSpeed,
-                remainingHorizontalDistance / (horizontalSpeedRatio * Time.fixedDeltaTime));
-        }
-
-        // 接地中の残留下降速度を毎ステップ持ち越すと、下り坂の継ぎ目へ押し込む。
-        // 支持面の接線速度だけを指定し、重力と接触解決は物理エンジンへ委ねる。
         Vector3 currentVelocity = enemyRigidbody.linearVelocity;
-        Vector3 targetVelocity = movementDirection * targetSpeed;
-        Vector3 velocityChange = targetVelocity - currentVelocity;
-        velocityChange.z = 0f;
-
-        if (velocityChange.sqrMagnitude > DIRECTION_EPSILON * DIRECTION_EPSILON)
+        if (!groundChecker.TryMoveOnGround(directionSign, moveSpeed, remainingHorizontalDistance,
+                out Vector3 movement, out Vector3 supportNormal, out obstacle))
         {
-            enemyRigidbody.AddForce(velocityChange, ForceMode.VelocityChange);
+            lastMovementFailureReason = groundChecker.LastFailureReason;
+            return false;
         }
 
-        RecordMovementCommandDiagnostic(
-            currentVelocity,
-            targetVelocity,
-            movementDirection,
-            supportNormal,
-            forwardNormal,
-            movementNormal,
-            targetSpeed);
-
-        if (targetSpeed > DIRECTION_EPSILON)
-        {
-            AlignVisualWithHorizontalDirection(directionSign);
-        }
+        lastMovementFailureReason = string.Empty;
+        Vector3 targetVelocity = movement / Time.fixedDeltaTime;
+        RecordMovementCommandDiagnostic(currentVelocity, targetVelocity, movement.normalized,
+            supportNormal, moveSpeed);
+        AlignVisualWithHorizontalDirection(directionSign);
         return true;
-    }
-
-    private bool TryStepOverGroundConnection(float directionSign)
-    {
-        Collider blockingCollider = recentBlockingStageCollider;
-        if (blockingCollider == null ||
-            Time.fixedTime - recentBlockingStageContactTime > GROUND_STEP_CONTACT_MAX_AGE ||
-            Time.fixedTime - lastGroundStepTime < GROUND_STEP_RETRY_INTERVAL ||
-            blockingCollider != groundChecker.LastTraversableGroundCollider ||
-            !groundChecker.IsTraversableSlopeEntrance(blockingCollider, directionSign))
-        {
-            return false;
-        }
-
-        float minimumRise = Mathf.Max(
-            MIN_GROUND_STEP_RISE,
-            groundChecker.LastUpwardConnectionRise + GROUND_STEP_SKIN);
-        float maximumRise = Mathf.Min(
-            enemyData.MaxGroundPenetrationRecovery,
-            enemyData.GroundConnectionHeightTolerance + MIN_GROUND_STEP_RISE);
-        if (maximumRise < minimumRise)
-        {
-            return false;
-        }
-
-        // 端面の高さがRayから計算した接続誤差より大きい場合もあるため、
-        // 上限内の候補を小さい順に試し、最初に安全と確認できた量だけ持ち上げる。
-        float stepRise = 0f;
-        for (float candidateRise = minimumRise;
-             candidateRise <= maximumRise + DIRECTION_EPSILON;
-             candidateRise += 0.015f)
-        {
-            float testedRise = Mathf.Min(candidateRise, maximumRise);
-            if (groundChecker.CanLiftBodySafely(testedRise))
-            {
-                stepRise = testedRise;
-                break;
-            }
-        }
-        if (stepRise <= DIRECTION_EPSILON &&
-            groundChecker.CanLiftBodySafely(maximumRise))
-        {
-            stepRise = maximumRise;
-        }
-        if (stepRise <= DIRECTION_EPSILON)
-        {
-            return false;
-        }
-
-        enemyRigidbody.position += Vector3.up * stepRise;
-        RemoveDownwardVelocity();
-        recentBlockingStageCollider = null;
-        lastGroundStepTime = Time.fixedTime;
-        ResetMovementDiagnostics();
-        LogSlopeDiagnostic("GroundConnectionStep", $"collider={blockingCollider.name}, rise={stepRise:F4}");
-        return true;
-    }
-
-    private void RemoveDownwardVelocity()
-    {
-        Vector3 velocity = enemyRigidbody.linearVelocity;
-        if (velocity.y < 0f)
-        {
-            velocity.y = 0f;
-            enemyRigidbody.linearVelocity = velocity;
-        }
     }
 
     private void PauseWalkAnimationWhenStopped()
@@ -1733,16 +1407,8 @@ public sealed class ChargeEnemySearchStrategy :
         }
     }
 
-    private static Vector3 GetGroundTangent(float directionSign, Vector3 groundNormal)
-    {
-        return Vector3.ProjectOnPlane(
-            Vector3.right * directionSign,
-            groundNormal).normalized;
-    }
-
     /// <summary>
-    /// 接地中は斜面に沿う移動成分だけを止め、地面法線方向の速度を維持する。
-    /// 空中ではX速度だけを止め、重力によるY速度を変えない。
+    /// Motorが作った接地移動を解除し、空中ではX速度だけを止める。
     /// </summary>
     private void StopHorizontalMovement()
     {
@@ -1756,30 +1422,7 @@ public sealed class ChargeEnemySearchStrategy :
         isPhysicalMovementStalled = false;
         PauseWalkAnimationWhenStopped();
 
-        // 発見時とSearch終了時に同一物理ステップで呼ばれる場合がある。
-        // AddForceによる停止力は次の物理演算まで蓄積されるため、
-        // 速度を直接更新して複数回の停止要求でも逆方向に加速させない。
-        Vector3 currentVelocity = enemyRigidbody.linearVelocity;
-        if (groundChecker != null &&
-            groundChecker.TryGetCurrentGroundNormal(out Vector3 supportingGroundNormal))
-        {
-            Vector3 planarNormal = new Vector3(
-                supportingGroundNormal.x, supportingGroundNormal.y, 0f).normalized;
-            Vector3 groundTangent = GetGroundTangent(1f, planarNormal);
-            float tangentSpeed = Vector3.Dot(currentVelocity, groundTangent);
-            if (Mathf.Abs(tangentSpeed) > DIRECTION_EPSILON)
-            {
-                enemyRigidbody.linearVelocity =
-                    currentVelocity - groundTangent * tangentSpeed;
-            }
-            return;
-        }
-
-        if (Mathf.Abs(currentVelocity.x) > DIRECTION_EPSILON)
-        {
-            currentVelocity.x = 0f;
-            enemyRigidbody.linearVelocity = currentVelocity;
-        }
+        groundChecker?.StopMovement();
     }
 
     private void RecordMovementCommandDiagnostic(
@@ -1787,8 +1430,6 @@ public sealed class ChargeEnemySearchStrategy :
         Vector3 targetVelocity,
         Vector3 movementDirection,
         Vector3 supportNormal,
-        Vector3 forwardNormal,
-        Vector3 movementNormal,
         float targetSpeed)
     {
         diagnosticCommandPosition = enemyRigidbody.position;
@@ -1796,24 +1437,22 @@ public sealed class ChargeEnemySearchStrategy :
         diagnosticTargetVelocity = targetVelocity;
         diagnosticMovementDirection = movementDirection;
         diagnosticSupportNormal = supportNormal;
-        diagnosticForwardNormal = forwardNormal;
         hasPendingMovementDiagnostic = targetSpeed > MOVEMENT_DIAGNOSTIC_MINIMUM_SPEED;
 
         bool hasMeaningfulNormalChange = !hasLoggedMovementNormal ||
-            Vector3.Angle(lastLoggedMovementNormal, movementNormal) >
+            Vector3.Angle(lastLoggedMovementNormal, supportNormal) >
             GROUND_NORMAL_TRANSITION_ANGLE;
         if (hasMeaningfulNormalChange &&
             Time.fixedTime - lastMovementCommandLogTime >=
             MOVEMENT_COMMAND_LOG_INTERVAL)
         {
             hasLoggedMovementNormal = true;
-            lastLoggedMovementNormal = movementNormal;
+            lastLoggedMovementNormal = supportNormal;
             lastMovementCommandLogTime = Time.fixedTime;
             LogSlopeDiagnostic(
                 "MovementCommandIssued",
                 $"targetVelocity={targetVelocity}, preVelocity={preCommandVelocity}, " +
-                $"movementDirection={movementDirection}, supportNormal={supportNormal}, " +
-                $"forwardNormal={forwardNormal}, movementNormal={movementNormal}");
+                $"movementDirection={movementDirection}, supportNormal={supportNormal}");
         }
     }
 
@@ -1880,7 +1519,7 @@ public sealed class ChargeEnemySearchStrategy :
             $"minimumExpectedDistance={minimumExpectedDistance:F4}, " +
             $"stallSeconds={diagnosticStallElapsedTime:F2}, " +
             $"supportNormal={diagnosticSupportNormal}, " +
-            $"forwardNormal={diagnosticForwardNormal}, {contactDetails}, " +
+            $"{contactDetails}, " +
             $"constraints={enemyRigidbody.constraints}, " +
             $"collisionDetection={enemyRigidbody.collisionDetectionMode}, " +
             $"interpolation={enemyRigidbody.interpolation}",
@@ -1964,8 +1603,7 @@ public sealed class ChargeEnemySearchStrategy :
     }
 
     /// <summary>
-    /// Playerが検知範囲内に存在し、
-    /// かつPlayerのX位置までの水平区間に障害物が存在しないか判定する。
+    /// Playerが検知範囲内に存在し、Playerまでの視線が通るか判定する。
     /// </summary>
     private bool CanDetectPlayer()
     {
@@ -1988,12 +1626,28 @@ public sealed class ChargeEnemySearchStrategy :
                 searchOrigin.y,
                 searchOrigin.z);
 
-        return playerDetectionSensor.CanDetectPlayer(
+        if (playerDetectionSensor.CanDetectPlayer(
             searchOrigin,
             playerPosition,
             detectionRadius,
             lineOfSightEndPosition,
-            playerColliderEndsLineOfSight: false);
+            playerColliderEndsLineOfSight: false))
+        {
+            return true;
+        }
+
+        Vector2 distanceToPlayer = playerPosition - searchOrigin;
+        if (detectionRadius <= DIRECTION_EPSILON ||
+            distanceToPlayer.sqrMagnitude > detectionRadius * detectionRadius ||
+            !groundChecker.TryGetGroundHeightChange(playerPosition.x, out float heightChange))
+        {
+            return false;
+        }
+
+        // 水平な視線が坂に遮られたときは、地面の高低差に合わせて視線を引き直す。
+        lineOfSightEndPosition.y += heightChange;
+        return playerDetectionSensor.CanDetectPlayer(searchOrigin, playerPosition, detectionRadius,
+            lineOfSightEndPosition, playerColliderEndsLineOfSight: false);
     }
 
     /// <summary>

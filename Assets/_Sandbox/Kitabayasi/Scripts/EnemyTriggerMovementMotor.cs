@@ -22,11 +22,15 @@ public sealed class EnemyTriggerMovementMotor
     private const int GROUND_RAY_BUFFER_CAPACITY = 16;
     private const float GROUND_SURFACE_MIN_NORMAL_Y = 0.35f;
     private const float GROUND_SAMPLE_HORIZONTAL_RATIO = 0.6f;
+    private const int CHARGE_STEP_ATTEMPTS = 5;
+    private const int CHARGE_CLEARANCE_ITERATIONS = 5;
 
     private readonly Rigidbody enemyRigidbody;
     private readonly Collider bodyCollider;
     private readonly int stageLayer;
     private readonly int playerLayer;
+    private readonly ChargeEnemyData chargeData;
+    private readonly int chargeGroundMask;
     private readonly EnemyPlayerReference playerReference = new EnemyPlayerReference();
     private readonly RaycastHit[] castBuffer = new RaycastHit[QUERY_BUFFER_CAPACITY];
     private readonly RaycastHit[] groundRayBuffer = new RaycastHit[GROUND_RAY_BUFFER_CAPACITY];
@@ -40,8 +44,13 @@ public sealed class EnemyTriggerMovementMotor
     private int contactHistoryVersion;
     private bool hasLastSafePosition;
     private Vector3 lastSafePosition;
+    private Vector3 chargeStepOrigin;
+    private Vector3? chargeStep;
+    private bool hasAppliedChargeGroundVelocity;
 
-    public EnemyTriggerMovementMotor(Rigidbody enemyRigidbody)
+    internal int ChargeGroundMask => chargeGroundMask;
+
+    public EnemyTriggerMovementMotor(Rigidbody enemyRigidbody, ChargeEnemyData chargeData = null)
     {
         this.enemyRigidbody = enemyRigidbody != null
             ? enemyRigidbody
@@ -83,6 +92,8 @@ public sealed class EnemyTriggerMovementMotor
         }
 
         bodyCollider.isTrigger = true;
+        this.chargeData = chargeData;
+        chargeGroundMask = chargeData != null ? chargeData.StageLayerMask.value & (1 << stageLayer) : 0;
     }
 
     private EnemyContactInfo CreatePlayerContact(Collider otherCollider)
@@ -126,13 +137,31 @@ public sealed class EnemyTriggerMovementMotor
         currentContacts.Clear();
         if (!isStationary)
         {
+            if (!chargeStep.HasValue && hasAppliedChargeGroundVelocity)
+            {
+                StopChargeMovement();
+            }
+
             if (PrepareStageMovement(stageMovementHandledExternally, out bool restored))
             {
                 // 復帰したステップだけ共通Motorで接地と移動先を再確認する。
-                ConstrainMovement(stageMovementHandledExternally && !restored,
-                    allowPlayerPassThrough);
+                if (chargeStep.HasValue && enemyRigidbody.position == chargeStepOrigin)
+                {
+                    ApplyChargeGroundStep(chargeStep.Value, allowPlayerPassThrough);
+                }
+                else
+                {
+                    if (chargeStep.HasValue)
+                    {
+                        // 押し出し後は、補正前の姿勢で検証した移動を破棄する。
+                        StopChargeMovement();
+                    }
+                    ConstrainMovement(stageMovementHandledExternally && !restored,
+                        allowPlayerPassThrough);
+                }
             }
         }
+        chargeStep = null;
 
         // 通常移動は表面の手前で止まるため、移動停止用のSkinの分だけ照会形状を広げる。
         float contactMargin = isStationary || allowPlayerPassThrough
@@ -378,17 +407,23 @@ public sealed class EnemyTriggerMovementMotor
                     continue;
                 }
 
-                // 開始位置の重なりを表すCastのゼロ距離ヒットは、仮の法線を返す。
-                // 微小移動だけでなく今回の移動予定全体で侵入するか確認し、
-                // 床に沿って離れていく移動まで停止しない。
-                if (hit.distance <= MIN_MOVEMENT_DISTANCE &&
-                    !WouldPenetrateAfterMove(hit.collider,
-                        predictedVelocity * Time.fixedDeltaTime))
+                Vector3 normal = hit.normal;
+                // ゼロ距離の掃引は仮の法線を返す。移動先で侵入するかを検査する。
+                if (hit.distance <= MIN_MOVEMENT_DISTANCE)
                 {
-                    continue;
+                    if (!TryGetSeparationAtPosition(hit.collider,
+                            enemyRigidbody.position + predictedVelocity * Time.fixedDeltaTime,
+                            out Vector3 separation, out _))
+                    {
+                        continue;
+                    }
+                    if (chargeData != null)
+                    {
+                        normal = separation;
+                    }
                 }
 
-                Vector3 normal = hit.normal;
+                Vector3 surfaceNormal = normal;
                 normal.z = 0f;
                 if (normal.sqrMagnitude < MIN_PLANAR_NORMAL * MIN_PLANAR_NORMAL)
                 {
@@ -407,10 +442,10 @@ public sealed class EnemyTriggerMovementMotor
                 if (hit.collider.gameObject.layer == stageLayer)
                 {
                     RecordContact(new EnemyContactInfo(
-                        hit.collider, hit.point, normal, predictedVelocity,
+                        hit.collider, hit.point, chargeData != null ? surfaceNormal : normal, predictedVelocity,
                         hasSurfacePoint: hit.distance > 0f));
                     stageAllowedFraction = Mathf.Min(stageAllowedFraction, fraction);
-                    if (normal.y > 0.35f)
+                    if (IsWalkableGround(chargeData != null ? surfaceNormal : normal))
                     {
                         groundAllowedFraction = Mathf.Min(groundAllowedFraction, fraction);
                     }
@@ -459,6 +494,292 @@ public sealed class EnemyTriggerMovementMotor
         }
     }
 
+    internal bool TryGetChargeGroundSupport(Vector3 position, out RaycastHit support)
+    {
+        return TryCastChargeGround(position + Vector3.up * MOVEMENT_SKIN,
+            GROUND_PROBE_DISTANCE + MOVEMENT_SKIN, out support);
+    }
+
+    private bool TryCastChargeGround(Vector3 origin, float distance, out RaycastHit ground)
+    {
+        ground = default;
+        RaycastHit[] hits = CastBodyFromPosition(origin, Vector3.down, distance,
+            chargeGroundMask, out int count);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (IsBlocking(hit.collider) && hit.distance > MIN_MOVEMENT_DISTANCE &&
+                hit.normal.y > MIN_PLANAR_NORMAL &&
+                (ground.collider == null || hit.distance < ground.distance))
+            {
+                ground = hit;
+            }
+        }
+
+        return ground.collider != null && IsWalkableGround(ground.normal);
+    }
+
+    internal bool IsWalkableGround(Vector3 normal)
+    {
+        return chargeData == null ? normal.y > GROUND_SURFACE_MIN_NORMAL_Y :
+            normal.y > MIN_PLANAR_NORMAL &&
+            Vector3.Angle(normal, Vector3.up) <= chargeData.MaxGroundSlopeAngle;
+    }
+
+    internal bool TryPlanChargeGroundStep(Vector3 origin, RaycastHit support, float stepX,
+        out Vector3 movement, out EnemyContactInfo obstacle)
+    {
+        obstacle = default;
+        float connectionTolerance = Mathf.Min(chargeData.MaxGroundHeightDifference,
+            chargeData.GroundConnectionHeightTolerance);
+        float slopeLimit = Mathf.Min(chargeData.MaxGroundSlopeAngle, 89.9f);
+        float maximumGrade = Mathf.Tan(slopeLimit * Mathf.Deg2Rad);
+        float supportGrade = -support.normal.x / support.normal.y;
+        float probeMargin = connectionTolerance + GROUND_PROBE_DISTANCE;
+        // 同じ姿勢・掃引で巡回経路と実際の移動を検証する。継ぎ目で長い直線が
+        // 支持面を横切る場合は、接地を保てる短い移動量まで縮める。
+        for (int attempt = 0; attempt < CHARGE_STEP_ATTEMPTS; attempt++, stepX *= 0.5f)
+        {
+            float reach = Mathf.Min(chargeData.MaxGroundHeightDifference,
+                Mathf.Abs(stepX) * maximumGrade) + probeMargin;
+            float localRise = Mathf.Min(reach, Mathf.Max(0f, supportGrade * stepX) + probeMargin);
+            if (TryPlanChargeStepAtHeight(origin, stepX, localRise, reach, supportGrade,
+                    probeMargin, out movement, out obstacle))
+            {
+                return true;
+            }
+
+            // 足元から探し、勾配の切り替わりで次の支持面が高い場合まで範囲を広げる。
+            if (localRise < reach - MOVEMENT_SKIN)
+            {
+                if (TryPlanChargeStepAtHeight(origin, stepX, reach, reach, supportGrade,
+                        probeMargin, out movement, out EnemyContactInfo upperObstacle))
+                {
+                    return true;
+                }
+                if (upperObstacle.IsValid)
+                {
+                    obstacle = upperObstacle;
+                }
+            }
+
+            // 支持面を得られなかった場合も、到達範囲にある壁は実接触として返す。
+            if (!obstacle.IsValid)
+            {
+                TrySweepChargeStep(origin, Vector3.right * stepX, 1 << stageLayer, out obstacle, out _);
+            }
+            if (obstacle.IsValid && !IsWalkableGround(obstacle.Normal))
+            {
+                break;
+            }
+        }
+
+        if (IsWalkableGround(obstacle.Normal))
+        {
+            obstacle = default;
+        }
+        movement = Vector3.zero;
+        return false;
+    }
+
+    private bool TryPlanChargeStepAtHeight(Vector3 origin, float stepX, float rise, float drop,
+        float supportGrade, float probeMargin, out Vector3 movement, out EnemyContactInfo obstacle)
+    {
+        movement = Vector3.zero;
+        obstacle = default;
+        Vector3 probeOrigin = origin + new Vector3(stepX, rise, 0f);
+        if (!TryCastChargeGround(probeOrigin, rise + drop, out RaycastHit nextGround))
+        {
+            return false;
+        }
+
+        float nextGrade = Mathf.Abs(nextGround.normal.x / nextGround.normal.y);
+        float allowedHeight = Mathf.Max(Mathf.Abs(supportGrade), nextGrade) * Mathf.Abs(stepX) + probeMargin;
+        movement = new Vector3(stepX, rise - nextGround.distance + MOVEMENT_SKIN, 0f);
+        if (Mathf.Abs(movement.y) > allowedHeight)
+        {
+            return false;
+        }
+
+        // 丸い底面は凸部で直線経路より上を通る。終点を接地範囲内に
+        // 保ったまま、全身を掃引できる最小の高さを探す。
+        if (TrySweepChargeStep(origin, movement, 1 << stageLayer, out obstacle, out _) &&
+            !TryClearGroundAlongChargeStep(origin, movement, out movement))
+        {
+            return false;
+        }
+
+        obstacle = default;
+        return true;
+    }
+
+    private bool TryClearGroundAlongChargeStep(Vector3 origin, Vector3 movement, out Vector3 clear)
+    {
+        clear = movement + Vector3.up * (GROUND_PROBE_DISTANCE - 2f * MOVEMENT_SKIN);
+        if (TrySweepChargeStep(origin, clear, 1 << stageLayer, out _, out _))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < CHARGE_CLEARANCE_ITERATIONS; i++)
+        {
+            Vector3 candidate = (movement + clear) * 0.5f;
+            if (TrySweepChargeStep(origin, candidate, 1 << stageLayer, out _, out _))
+            {
+                movement = candidate;
+            }
+            else
+            {
+                clear = candidate;
+            }
+        }
+        return true;
+    }
+
+    private bool TrySweepChargeStep(Vector3 origin, Vector3 movement, int mask,
+        out EnemyContactInfo contact, out float allowedFraction)
+    {
+        contact = default;
+        allowedFraction = 1f;
+        float distance = movement.magnitude;
+        if (distance <= MIN_MOVEMENT_DISTANCE)
+        {
+            return false;
+        }
+
+        Vector3 direction = movement / distance;
+        RaycastHit[] hits = CastBodyFromPosition(origin, direction, distance, mask, out int count);
+        float nearestDistance = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (!IsBlocking(hit.collider) || hit.distance >= nearestDistance)
+            {
+                continue;
+            }
+
+            Vector3 normal = hit.normal;
+            bool hasSurfacePoint = hit.distance > MIN_MOVEMENT_DISTANCE;
+            if (!hasSurfacePoint &&
+                !TryGetSeparationAtPosition(hit.collider, origin + movement, out normal, out _))
+            {
+                continue;
+            }
+
+            if (Vector3.Dot(direction, normal) >= -MIN_PLANAR_NORMAL)
+            {
+                continue;
+            }
+
+            nearestDistance = hit.distance;
+            contact = new EnemyContactInfo(hit.collider, hit.point, normal,
+                movement / Time.fixedDeltaTime, hasSurfacePoint);
+        }
+
+        if (!contact.IsValid)
+        {
+            if ((mask & (1 << stageLayer)) == 0 ||
+                !TryGetStagePenetration(origin + movement, out Collider obstacle, out Vector3 normal))
+            {
+                return false;
+            }
+
+            contact = new EnemyContactInfo(obstacle, default, normal,
+                movement / Time.fixedDeltaTime, hasSurfacePoint: false);
+            nearestDistance = distance;
+        }
+
+        allowedFraction = Mathf.Clamp01((nearestDistance - MOVEMENT_SKIN) / distance);
+        return true;
+    }
+
+    internal void QueueChargeGroundStep(Vector3 movement)
+    {
+        chargeStepOrigin = enemyRigidbody.position;
+        chargeStep = movement;
+    }
+
+    private void ApplyChargeGroundStep(Vector3 movement, bool allowPlayerPassThrough)
+    {
+        if (!allowPlayerPassThrough && TrySweepChargeStep(enemyRigidbody.position, movement,
+                1 << playerLayer, out _, out float allowedFraction))
+        {
+            movement *= allowedFraction;
+        }
+
+        if (TryGetChargeGroundSupport(enemyRigidbody.position, out RaycastHit support))
+        {
+            RecordContact(new EnemyContactInfo(support.collider, support.point, support.normal,
+                enemyRigidbody.linearVelocity));
+        }
+
+        // この速度は1物理ステップ分の変位。次の指示や停止処理へ上昇速度を持ち越さない。
+        Vector3 velocity = movement / Time.fixedDeltaTime;
+        if (enemyRigidbody.useGravity)
+        {
+            velocity -= Physics.gravity * Time.fixedDeltaTime;
+        }
+        velocity.z = enemyRigidbody.linearVelocity.z;
+        enemyRigidbody.linearVelocity = velocity;
+        hasAppliedChargeGroundVelocity = true;
+    }
+
+    internal void StopChargeMovement()
+    {
+        chargeStep = null;
+        Vector3 velocity = enemyRigidbody.linearVelocity;
+        if (velocity.x == 0f && !hasAppliedChargeGroundVelocity)
+        {
+            return;
+        }
+
+        velocity.x = 0f;
+        if (hasAppliedChargeGroundVelocity)
+        {
+            velocity.y = 0f;
+            hasAppliedChargeGroundVelocity = false;
+        }
+        enemyRigidbody.linearVelocity = velocity;
+    }
+
+    internal bool TryGetChargeImpactPoint(EnemyContactInfo contact, float directionSign, out Vector3 point)
+    {
+        point = contact.Point;
+        if (contact.HasSurfacePoint)
+        {
+            return true;
+        }
+
+        Collider target = contact.OtherCollider;
+        Vector3 normal = contact.Normal.normalized;
+        Vector3 direction = normal == Vector3.zero ? Vector3.right * directionSign : -normal;
+        Vector3 origin = enemyRigidbody.position;
+        float distance = bodyCollider.bounds.extents.magnitude;
+        if (Physics.ComputePenetration(bodyCollider, origin, bodyCollider.transform.rotation,
+                target, target.transform.position, target.transform.rotation,
+                out Vector3 separation, out float depth))
+        {
+            direction = -separation;
+            origin += separation * depth;
+            distance = depth;
+        }
+
+        RaycastHit[] hits = CastBodyFromPosition(origin - direction * MOVEMENT_SKIN,
+            direction, distance + MOVEMENT_SKIN, 1 << target.gameObject.layer, out int count);
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (hit.collider == target && hit.distance > 0f && hit.distance < nearest &&
+                (normal == Vector3.zero || Vector3.Dot(normal, hit.normal) > 0.5f))
+            {
+                nearest = hit.distance;
+                point = hit.point;
+            }
+        }
+        return nearest < float.PositiveInfinity;
+    }
+
     private bool TryGetPlayerContact(
         float margin, out EnemyContactInfo contact, out Transform player)
     {
@@ -498,6 +819,8 @@ public sealed class EnemyTriggerMovementMotor
     internal void ResetMovementHistory()
     {
         hasLastSafePosition = false;
+        chargeStep = null;
+        hasAppliedChargeGroundVelocity = false;
         ClearContacts();
     }
 
@@ -603,13 +926,17 @@ public sealed class EnemyTriggerMovementMotor
         // 下向きRayで実際の床面を調べ、すでに下端が越えていた場合だけ持ち上げる。
         if (enemyRigidbody.linearVelocity.y <= 0f &&
             TryGetStageGroundSurface(bodyPosition, bodyPosition,
-                out RaycastHit groundHit, out float bottomHeight) &&
-            groundHit.point.y - bottomHeight > MOVEMENT_SKIN * 0.5f)
+                out RaycastHit groundHit, out float bottomHeight))
         {
-            bodyPosition.y += groundHit.point.y - bottomHeight + MOVEMENT_SKIN;
-            RecordContact(new EnemyContactInfo(
-                groundHit.collider, groundHit.point, groundHit.normal,
-                enemyRigidbody.linearVelocity));
+            float depth = groundHit.point.y - bottomHeight;
+            if (depth > MOVEMENT_SKIN * 0.5f &&
+                (chargeData == null || depth + MOVEMENT_SKIN <= chargeData.MaxGroundPenetrationRecovery))
+            {
+                bodyPosition.y += depth + MOVEMENT_SKIN;
+                RecordContact(new EnemyContactInfo(
+                    groundHit.collider, groundHit.point, groundHit.normal,
+                    enemyRigidbody.linearVelocity));
+            }
         }
 
         // 床補正も含めた候補は呼び出し元が再検証してから反映する。
@@ -632,8 +959,10 @@ public sealed class EnemyTriggerMovementMotor
         Vector3 predictedVelocity = velocity + gravityVelocityChange;
         predictedVelocity.z = 0f;
         Vector3 movement = predictedVelocity * Time.fixedDeltaTime;
+        Vector3 origin = enemyRigidbody.position;
+        bool checkGround = chargeData != null && predictedVelocity.y <= 0f;
         if (movement.sqrMagnitude > MIN_MOVEMENT_DISTANCE * MIN_MOVEMENT_DISTANCE &&
-            HasStagePenetrationAtPosition(enemyRigidbody.position + movement))
+            IsPredictedStagePositionBlocked(origin, origin + movement, checkGround))
         {
             // 重なりを検出できた場合は、最初の侵入位置まで移動割合を縮める。
             float safeFraction = 0f;
@@ -641,8 +970,7 @@ public sealed class EnemyTriggerMovementMotor
             for (int iteration = 0; iteration < 10; iteration++)
             {
                 float fraction = (safeFraction + blockedFraction) * 0.5f;
-                if (HasStagePenetrationAtPosition(
-                        enemyRigidbody.position + movement * fraction))
+                if (IsPredictedStagePositionBlocked(origin, origin + movement * fraction, checkGround))
                 {
                     blockedFraction = fraction;
                 }
@@ -654,6 +982,12 @@ public sealed class EnemyTriggerMovementMotor
 
             velocity.x = predictedVelocity.x * safeFraction - gravityVelocityChange.x;
             velocity.y = predictedVelocity.y * safeFraction - gravityVelocityChange.y;
+        }
+
+        // Chargeの空中移動は重力と衝突で制限する。接地移動だけが高さの追従を行う。
+        if (chargeData != null)
+        {
+            return;
         }
 
         // ComputePenetrationはMeshColliderの裏面三角形を無視する。
@@ -699,6 +1033,13 @@ public sealed class EnemyTriggerMovementMotor
             predictedVelocity));
     }
 
+    private bool IsPredictedStagePositionBlocked(Vector3 origin, Vector3 position, bool checkGround)
+    {
+        return HasStagePenetrationAtPosition(position) ||
+            (checkGround && TryGetStageGroundSurface(origin, position,
+                out RaycastHit ground, out float bottom) && ground.point.y > bottom);
+    }
+
     /// <summary>
     /// 本体の予定位置から、足元を横切るStageの上面を検出する。
     /// Overlap/ComputePenetrationが検出できない深い侵入を補うための床専用判定。
@@ -728,11 +1069,30 @@ public sealed class EnemyTriggerMovementMotor
 
         float sampleOffset = horizontalAndVerticalExtents.x *
             GROUND_SAMPLE_HORIZONTAL_RATIO;
+        float bottom = targetBottomHeight;
+        float largestOverlap = float.NegativeInfinity;
+        bool useRoundedBottom = chargeData != null && bodyCollider is CapsuleCollider capsule &&
+            capsule.direction == 1 && Mathf.Abs(bodyCollider.transform.up.y) > 0.999f;
+        if (useRoundedBottom)
+        {
+            // 坂の上や頭上に別の床がある場合も、足元の侵入だけを補助判定する。
+            rayStartHeight = Mathf.Max(bottom, startCenter.y - startExtents.y) +
+                horizontalAndVerticalExtents.x + MOVEMENT_SKIN;
+            rayDistance = rayStartHeight - Mathf.Min(bottom, startCenter.y - startExtents.y) +
+                GROUND_PROBE_DISTANCE;
+        }
         bool foundGround = false;
         for (int sample = -1; sample <= 1; sample++)
         {
+            float offset = sampleOffset * sample;
+            float sampleBottom = bottom;
+            if (useRoundedBottom)
+            {
+                float radius = horizontalAndVerticalExtents.x;
+                sampleBottom += radius - Mathf.Sqrt(radius * radius - offset * offset);
+            }
             Vector3 rayOrigin = new Vector3(
-                targetCenter.x + sampleOffset * sample,
+                targetCenter.x + offset,
                 rayStartHeight, targetCenter.z);
             int count = Physics.RaycastNonAlloc(
                 rayOrigin, Vector3.down, groundRayBuffer, rayDistance,
@@ -752,14 +1112,17 @@ public sealed class EnemyTriggerMovementMotor
                 RaycastHit hit = hits[i];
                 if (!IsBlocking(hit.collider) ||
                     hit.collider.gameObject.layer != stageLayer ||
-                    hit.normal.y <= GROUND_SURFACE_MIN_NORMAL_Y)
+                    !IsWalkableGround(hit.normal))
                 {
                     continue;
                 }
 
-                if (!foundGround || hit.point.y > groundHit.point.y)
+                float overlap = hit.point.y - sampleBottom;
+                if (overlap > largestOverlap)
                 {
+                    largestOverlap = overlap;
                     groundHit = hit;
+                    targetBottomHeight = sampleBottom;
                     foundGround = true;
                 }
             }
@@ -801,19 +1164,21 @@ public sealed class EnemyTriggerMovementMotor
         topHeight = center.y + horizontalAndVerticalExtents.y;
     }
 
-    private bool HasStagePenetrationAtPosition(Vector3 bodyPosition)
+    private bool HasStagePenetrationAtPosition(Vector3 bodyPosition) =>
+        TryGetStagePenetration(bodyPosition, out _, out _);
+
+    private bool TryGetStagePenetration(Vector3 bodyPosition, out Collider collider, out Vector3 normal)
     {
+        collider = null;
+        normal = Vector3.zero;
         Collider[] colliders = OverlapBody(bodyPosition, 1 << stageLayer,
             out int overlapCount);
         for (int i = 0; i < overlapCount; i++)
         {
             Collider obstacle = colliders[i];
             if (!IsBlocking(obstacle) ||
-                !Physics.ComputePenetration(
-                    bodyCollider, GetColliderWorldPosition(bodyPosition),
-                    bodyCollider.transform.rotation,
-                    obstacle, obstacle.transform.position, obstacle.transform.rotation,
-                    out _, out float distance))
+                !TryGetSeparationAtPosition(obstacle, bodyPosition,
+                    out Vector3 separation, out float distance))
             {
                 continue;
             }
@@ -821,6 +1186,8 @@ public sealed class EnemyTriggerMovementMotor
             // XYだけで解消できない奥行き方向の重なりも、安全位置の判定では除外しない。
             if (distance > MOVEMENT_SKIN * 0.5f)
             {
+                collider = obstacle;
+                normal = separation;
                 return true;
             }
         }
@@ -828,18 +1195,31 @@ public sealed class EnemyTriggerMovementMotor
         return false;
     }
 
-    private bool WouldPenetrateAfterMove(Collider obstacle, Vector3 movement)
+    private bool TryGetSeparationAtPosition(Collider obstacle, Vector3 position,
+        out Vector3 separation, out float distance)
     {
         return Physics.ComputePenetration(
-            bodyCollider, GetColliderWorldPosition(enemyRigidbody.position + movement),
+            bodyCollider, GetColliderWorldPosition(position),
             bodyCollider.transform.rotation,
             obstacle, obstacle.transform.position, obstacle.transform.rotation,
-            out _, out _);
+            out separation, out distance);
     }
 
     private bool ProbeGround(out EnemyContactInfo contact)
     {
         contact = default;
+        if (chargeData != null)
+        {
+            if (!TryGetChargeGroundSupport(enemyRigidbody.position, out RaycastHit support))
+            {
+                return false;
+            }
+
+            contact = new EnemyContactInfo(support.collider, support.point, support.normal,
+                enemyRigidbody.linearVelocity);
+            return true;
+        }
+
         RaycastHit[] hits = CastBody(Vector3.down, GROUND_PROBE_DISTANCE,
             1 << stageLayer, out int hitCount);
         for (int i = 0; i < hitCount; i++)

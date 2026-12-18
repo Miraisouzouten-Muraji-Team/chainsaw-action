@@ -15,6 +15,7 @@ using UnityEngine.Rendering;
 /// </remarks>
 public sealed class MeshPlaneSplitter
 {
+    internal bool UseShieldSection { get; set; }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
     // 8分割1回のCreatePieceMeshBuildersだけを対象にする。途中で文字列/配列を生成しない。
@@ -1239,7 +1240,7 @@ public sealed class MeshPlaneSplitter
         }
 
         float geometryEpsilon =
-            CalculateGeometryEpsilon(sourceMesh.bounds);
+            UseShieldSection ? sourceMesh.bounds.size.magnitude * 1e-7f : CalculateGeometryEpsilon(sourceMesh.bounds);
 
         return TrySplitMesh(
             sourceMesh,
@@ -2331,23 +2332,31 @@ public sealed class MeshPlaneSplitter
         }
 
         // 過去の断面を含む入力全体をSurfaceとして扱い、今回の断面には新しいSubMeshを使う。
-        int[][] sourceComponents = getSourceSurfaceComponents != null
-            ? getSourceSurfaceComponents()
-            : BuildSourceSurfaceComponents(sourceMesh, originalSubMeshCount,
-                effectiveSourceTrianglesBySubMesh, sourceConnectivityVertexIds);
         CreatePlaneBasis(cutPlane.normal, out Vector3 axisU, out Vector3 axisV);
-        firstBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
-        secondBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
-        // 発光データがGraphと三角形Listを読むまで、通常分割の要求が作業領域を所有する。
-        using var ownedCapWorkspace = normalSplitSourceData == null ? MeshCutCapGenerator.Workspace.Rent() : null;
-        var capWorkspace = normalSplitSourceData?.PrepareCapWorkspace() ?? ownedCapWorkspace;
-        if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
-                firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
-                geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
-                cutBoundaryRange, useCapFastPath || useWorkingPiece, deferUncutTriangles,
-                out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionSources, capWorkspace))
+        if (UseShieldSection)
         {
-            return false;
+            ChargeShieldCut.FillSection(cutSegments, firstBuilder, secondBuilder, cutPlane.normal,
+                axisU, axisV, cutSurfaceSubMeshIndex, nextConnectivityVertexId);
+        }
+        else
+        {
+            int[][] sourceComponents = getSourceSurfaceComponents != null
+                ? getSourceSurfaceComponents()
+                : BuildSourceSurfaceComponents(sourceMesh, originalSubMeshCount,
+                    effectiveSourceTrianglesBySubMesh, sourceConnectivityVertexIds);
+            firstBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
+            secondBuilder.SetInitialSubMeshIndexCapacity(cutSurfaceSubMeshIndex, cutSegments.Count * 3);
+            // 発光データがGraphと三角形Listを読むまで、通常分割の要求が作業領域を所有する。
+            using var ownedCapWorkspace = normalSplitSourceData == null ? MeshCutCapGenerator.Workspace.Rent() : null;
+            var capWorkspace = normalSplitSourceData?.PrepareCapWorkspace() ?? ownedCapWorkspace;
+            if (!MeshCutCapGenerator.TryGenerate(cutSegments, sourceComponents, sourceVertices.Count,
+                    firstBuilder, secondBuilder, cutPlane, axisU, axisV, cutSurfaceUvScale,
+                    geometryEpsilon, cutSurfaceSubMeshIndex, firstCutConnectivityVertexId, nextConnectivityVertexId,
+                    cutBoundaryRange, useCapFastPath || useWorkingPiece, deferUncutTriangles,
+                    out capFastPathSucceeded, out failureReason, out validatedCapGraphs, cutEmissionSources, capWorkspace))
+            {
+                return false;
+            }
         }
 
         if (isTargetCountSplit &&

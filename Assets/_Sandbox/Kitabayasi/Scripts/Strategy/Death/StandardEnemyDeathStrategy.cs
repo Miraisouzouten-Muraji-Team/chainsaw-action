@@ -49,6 +49,7 @@ public sealed class StandardEnemyDeathStrategy :
         "通常時はRigidbodyを持たせず、死亡時にRigidbodyを追加して物理Pieceへ切り替える。")]
     [SerializeField]
     private Transform[] additionalDeathPieces;
+    [SerializeField] private Mesh intactShield;
 
     [Header("くい込み攻撃Mesh分割")]
     [Tooltip("通常の敵食い込みと食い込み移動中の接触に使用する元AttackData。")]
@@ -215,6 +216,14 @@ public sealed class StandardEnemyDeathStrategy :
 
         CacheAdditionalDeathPieces(
             enemyObject);
+        if (intactShield && enemyMeshCutter && additionalDeathPieces?.Length == 2 &&
+            additionalDeathPieces[0] && additionalDeathPieces[1] &&
+            additionalDeathPieces[0].TryGetComponent<MeshFilter>(out var shieldA) &&
+            additionalDeathPieces[1].TryGetComponent<MeshFilter>(out var shieldB))
+        {
+            enemyMeshCutter.ShieldCut ??= new ChargeShieldCut(intactShield, shieldA, shieldB);
+            enemyMeshCutter.ShieldCut.Reset();
+        }
 
         if (enemyAttackHitReceiver == null)
         {
@@ -465,6 +474,9 @@ public sealed class StandardEnemyDeathStrategy :
                 continue;
             }
 
+            if (pieceIndex == 1 && enemyMeshCutter?.ShieldCut?.HasSecondPiece == false)
+                continue;
+
             if (!pieceTransform.gameObject.activeInHierarchy)
             {
                 Debug.LogWarning(
@@ -674,6 +686,7 @@ public sealed class StandardEnemyDeathStrategy :
             return;
         }
 
+        enemyMeshCutter?.ShieldCut?.UseBakedPieces();
         PrepareAndAppendAdditionalDeathPieces(
             pieceTransforms);
 

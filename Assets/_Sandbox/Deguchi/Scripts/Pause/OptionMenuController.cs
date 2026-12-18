@@ -8,6 +8,8 @@ public class OptionsMenuController : MonoBehaviour
 {
     [SerializeField] private GameObject menuVisualRoot;
     [SerializeField] private GameObject firstSelected;
+    [SerializeField] private OptionUIEmphasis selectionEmphasis;
+    [SerializeField] private PauseMenuSelectionIndicator[] pauseIndicators = System.Array.Empty<PauseMenuSelectionIndicator>();
 
     [Header("Title Scene")]
     [SerializeField] private CanvasGroup titleControls;
@@ -15,6 +17,7 @@ public class OptionsMenuController : MonoBehaviour
     [SerializeField] private InputSystemUIInputModule titleInputModule;
 
     private bool openedFromTitle;
+    private bool pauseSelectionStyle;
     private bool titleWasInteractable;
     private bool titleBlockedRaycasts;
     private bool deselectedOnBackgroundClick;
@@ -90,6 +93,9 @@ public class OptionsMenuController : MonoBehaviour
         if (menuVisualRoot == null)
             return;
 
+        if (!openedFromTitle)
+            SetPauseSelectionStyle(true);
+
         menuVisualRoot.SetActive(true);
         if (EventSystem.current != null && firstSelected != null)
         {
@@ -109,6 +115,21 @@ public class OptionsMenuController : MonoBehaviour
         {
             menuVisualRoot.SetActive(false);
         }
+
+        SetPauseSelectionStyle(false);
+    }
+
+    private void SetPauseSelectionStyle(bool enabled)
+    {
+        if (pauseSelectionStyle == enabled)
+            return;
+
+        pauseSelectionStyle = enabled;
+        if (selectionEmphasis != null)
+            selectionEmphasis.enabled = !enabled;
+
+        foreach (PauseMenuSelectionIndicator indicator in pauseIndicators)
+            indicator.enabled = enabled;
     }
 
     private void OnDisable()

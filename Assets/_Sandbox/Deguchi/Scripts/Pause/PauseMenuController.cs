@@ -3,7 +3,6 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -20,6 +19,8 @@ public enum PauseMenuState
 public class PauseMenuController : MonoBehaviour
 {
     [Header("Pause UI")]
+    [SerializeField] private PauseMenuInput pauseInput;
+
     [SerializeField]
     private GameObject pauseVisualRoot;
 
@@ -131,6 +132,9 @@ public class PauseMenuController : MonoBehaviour
             return;
         }
 
+        if (pauseInput == null || !pauseInput.BeginNavigation())
+            return;
+
         pauseOwner = manager;
         pauseOwner.RequestPause(this);
 
@@ -145,14 +149,6 @@ public class PauseMenuController : MonoBehaviour
         previousCursorVisible = Cursor.visible;
         HidePauseCursor();
         InputSystem.onAfterUpdate += OnPauseCursorInput;
-
-        if (EventSystem.current == null)
-        {
-            var eventSystem = new GameObject("Pause Menu EventSystem");
-            eventSystem.transform.SetParent(transform, false);
-            eventSystem.AddComponent<EventSystem>();
-            eventSystem.AddComponent<InputSystemUIInputModule>();
-        }
 
         State = PauseMenuState.Main;
         pauseVisualRoot.SetActive(true);
@@ -178,6 +174,9 @@ public class PauseMenuController : MonoBehaviour
         }
 
         pauseVisualRoot.SetActive(false);
+        if (pauseInput != null)
+            pauseInput.EndNavigation();
+
         if (State == PauseMenuState.Loading)
         {
             sceneTransition.enabled = false;
@@ -203,17 +202,14 @@ public class PauseMenuController : MonoBehaviour
 
     private void OnPauseCursorInput()
     {
-        if (!Application.isFocused || !OwnsPauseCursor)
-            return;
-
-        CursorLockMode requestedLock = Cursor.lockState;
-        bool requestedVisibility = Cursor.visible;
-        if (requestedLock == CursorLockMode.None && !requestedVisibility)
+        // GameplayCursorのCキー操作があったときだけ、解除後の状態を更新する。
+        if (!Application.isFocused || !OwnsPauseCursor ||
+            Keyboard.current?.cKey.wasPressedThisFrame != true)
             return;
 
         // ゲーム側のカーソル切り替えは、ポーズ解除時に反映する。
-        previousCursorLock = requestedLock;
-        previousCursorVisible = requestedVisibility;
+        previousCursorLock = Cursor.lockState;
+        previousCursorVisible = Cursor.visible;
         HidePauseCursor();
     }
 
@@ -225,10 +221,8 @@ public class PauseMenuController : MonoBehaviour
 
     private static void HidePauseCursor()
     {
-        if (Cursor.lockState != CursorLockMode.None)
-            Cursor.lockState = CursorLockMode.None;
-        if (Cursor.visible)
-            Cursor.visible = false;
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
     }
 
     private async UniTask DispatchSceneTransition(string sceneName)
@@ -255,15 +249,11 @@ public class PauseMenuController : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (Application.isFocused && OwnsPauseCursor)
-            HidePauseCursor();
-
         // 待機時間0のLoadSceneはUpdateを1回だけ実行する。
         if (sceneTransition.enabled)
             sceneTransition.enabled = false;
 
-        if (IsPaused || !restorePlayerInput || Time.frameCount <= resumeInputAfterFrame ||
-            Keyboard.current?.spaceKey.isPressed == true)
+        if (IsPaused || !restorePlayerInput || Time.frameCount <= resumeInputAfterFrame)
         {
             return;
         }

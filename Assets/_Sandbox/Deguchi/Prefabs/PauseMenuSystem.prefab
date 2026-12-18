@@ -5323,9 +5323,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 90670390314457146}
-  - component: {fileID: 9181614736496573652}
   - component: {fileID: 8146214623226014233}
-  - component: {fileID: 3683075636855851884}
   - component: {fileID: 4574920460496748159}
   - component: {fileID: 3392813723501160382}
   m_Layer: 0
@@ -5356,14 +5354,6 @@ RectTransform:
   m_AnchoredPosition: {x: 398.675, y: -30}
   m_SizeDelta: {x: 202.65, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!222 &9181614736496573652
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6039146125938670960}
-  m_CullTransparentMesh: 1
 --- !u!114 &8146214623226014233
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5377,37 +5367,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PauseMenuSelectionIndicator
   selectionMark: {fileID: 5367095695559865308}
-  selectionBar: {fileID: 3683075636855851884}
---- !u!114 &3683075636855851884
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6039146125938670960}
-  m_Enabled: 0
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
-  m_Material: {fileID: 0}
-  m_Color: {r: 0.7058824, g: 0.7058824, b: 0.7058824, a: 0.39215687}
-  m_RaycastTarget: 0
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_Sprite: {fileID: 10905, guid: 0000000000000000f000000000000000, type: 0}
-  m_Type: 1
-  m_PreserveAspect: 0
-  m_FillCenter: 1
-  m_FillMethod: 4
-  m_FillAmount: 1
-  m_FillClockwise: 1
-  m_FillOrigin: 0
-  m_UseSpriteMesh: 0
-  m_PixelsPerUnitMultiplier: 1
+  selectionLabel: {fileID: 3981106160844011552}
 --- !u!114 &4574920460496748159
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -7241,8 +7201,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 8132264707867215849}
-  - component: {fileID: 5236904184372344370}
-  - component: {fileID: 3202054231015838064}
   - component: {fileID: 4536518812621186713}
   - component: {fileID: 4958236708476116028}
   - component: {fileID: 2375185518111571277}
@@ -7274,44 +7232,6 @@ RectTransform:
   m_AnchoredPosition: {x: 101.325, y: -30}
   m_SizeDelta: {x: 202.65, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!222 &5236904184372344370
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9191723458652559244}
-  m_CullTransparentMesh: 1
---- !u!114 &3202054231015838064
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9191723458652559244}
-  m_Enabled: 0
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
-  m_Material: {fileID: 0}
-  m_Color: {r: 0.7058824, g: 0.7058824, b: 0.7058824, a: 0.39215687}
-  m_RaycastTarget: 0
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_Sprite: {fileID: 10905, guid: 0000000000000000f000000000000000, type: 0}
-  m_Type: 1
-  m_PreserveAspect: 0
-  m_FillCenter: 1
-  m_FillMethod: 4
-  m_FillAmount: 1
-  m_FillClockwise: 1
-  m_FillOrigin: 0
-  m_UseSpriteMesh: 0
-  m_PixelsPerUnitMultiplier: 1
 --- !u!114 &4536518812621186713
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -7401,7 +7321,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PauseMenuSelectionIndicator
   selectionMark: {fileID: 1205449090136690198}
-  selectionBar: {fileID: 3202054231015838064}
+  selectionLabel: {fileID: 8632602479397116820}
 --- !u!1 &9217693528681358843
 GameObject:
   m_ObjectHideFlags: 0

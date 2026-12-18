@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -10,6 +11,7 @@ public class PauseMenuSelectionIndicator :
     [SerializeField]
     private GameObject selectionMark;
     [SerializeField] private Image selectionBar;
+    [SerializeField] private TMP_Text selectionLabel;
     [SerializeField] private Selectable arrowOnlyControl;
     [SerializeField] private TitleSEController selectionSound;
 
@@ -51,6 +53,9 @@ public class PauseMenuSelectionIndicator :
     {
         if (selectionBar != null)
             selectionBar.enabled = selected;
+
+        if (selectionLabel != null)
+            selectionLabel.color = selected ? Color.white : Color.black;
 
         if (selectionMark != null)
         {

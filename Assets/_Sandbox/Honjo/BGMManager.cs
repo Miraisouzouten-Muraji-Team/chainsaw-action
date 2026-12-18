@@ -185,7 +185,7 @@ public class BGMManager : MonoBehaviour
         audioSource.Play();
 
         // イントロ終了まで待機
-        yield return new WaitForSeconds(intro.length);
+        yield return new WaitForSecondsRealtime(intro.length);
 
         // 再生対象が変更されていないか確認
         if (currentMainClip != main)

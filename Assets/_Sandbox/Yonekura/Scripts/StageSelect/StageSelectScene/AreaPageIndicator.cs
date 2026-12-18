@@ -182,4 +182,24 @@ public class AreaPageIndicator : MonoBehaviour
             tween?.Kill();
         }
     }
+
+    /// <summary>
+    /// 実行中のドットアニメーションを停止し、表示状態を整える。
+    /// </summary>
+    public void StopAnimations()
+    {
+        for (int i = 0; i < activeTweens.Count; i++)
+        {
+            activeTweens[i]?.Kill();
+            activeTweens[i] = null;
+
+            if (dots[i] == null)
+                continue;
+
+            bool isSelected = i == currentIndex;
+
+            dots[i].rectTransform.localScale =
+                Vector3.one * (isSelected ? selectedScale : unselectedScale);
+        }
+    }
 }

@@ -1719276,7 +1719276,7 @@ PrefabInstance:
     - target: {fileID: 7692793447640424554, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: playerCamera
       value: 
-      objectReference: {fileID: 0}
+      objectReference: {fileID: 60057759}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

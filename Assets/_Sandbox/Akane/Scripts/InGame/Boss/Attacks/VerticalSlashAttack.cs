@@ -44,7 +44,7 @@ namespace Project.InGame.Boss
 
             // 2. 半円状の振りと真下切り下ろしを実行する。
             context.Boss.Sound?.PlayAttackAction(Definition.Type);
-            if (!visuals.BeginVerticalSlashTrail())
+            if (!visuals.BeginVerticalSlashTrail(parameters))
                 PlayWeaponEffect(context);
             OpenAttackWindow(context);
 

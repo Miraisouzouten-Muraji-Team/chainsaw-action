@@ -33,9 +33,9 @@ namespace Project.InGame.Boss
                     await UniTask.Yield(PlayerLoopTiming.Update, cancellationToken);
                     elapsed += Time.deltaTime;
                     context.Animation.SetShieldThrowProgress(
-                        RELEASE_POSE * Mathf.Clamp01(elapsed / preparationTime));
+                        (parameters.HasMigratedTuning ? parameters.ReleasePose : RELEASE_POSE) * Mathf.Clamp01(elapsed / preparationTime));
                 }
-                context.Animation.SetShieldThrowProgress(RELEASE_POSE);
+                context.Animation.SetShieldThrowProgress(parameters.HasMigratedTuning ? parameters.ReleasePose : RELEASE_POSE);
             }
             else
             {
@@ -55,7 +55,7 @@ namespace Project.InGame.Boss
                 parameters,
                 GetAttackDamage(context),
                 scrubLegacyAnimation
-                    ? remaining => context.Animation.SetShieldThrowProgress(RELEASE_POSE * remaining)
+                    ? remaining => context.Animation.SetShieldThrowProgress((parameters.HasMigratedTuning ? parameters.ReleasePose : RELEASE_POSE) * remaining)
                     : null,
                 isOpen =>
                 {

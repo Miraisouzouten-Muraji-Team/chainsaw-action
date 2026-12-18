@@ -29,14 +29,14 @@ namespace Project.InGame.Boss
         public BossVerticalSlashRange SlashRange => verticalSlashRange;
 
         /// <summary>
-        /// 攻撃定義の射程を範囲表示と武器モーションへ反映する。
+        /// 攻撃固有の当たり判定設定を範囲と武器モーションへ反映する。
         /// </summary>
         public void PrepareVerticalSlash(BossAttackDefinition definition)
         {
             if (definition == null || verticalSlashRange == null)
                 return;
 
-            verticalSlashRange.SetDiameter(definition.Range);
+            verticalSlashRange.Configure(definition);
         }
 
         private void Awake()
@@ -102,6 +102,8 @@ namespace Project.InGame.Boss
                 return;
             }
 
+            BossShieldBashParameters settings = definition.GetParameters<BossShieldBashParameters>();
+            shieldBashHitbox.ConfigureAttackBox(settings.HasMigratedTuning ? settings.AttackBox : null);
             shieldBashHitbox.SetSharedHitHistory(shieldBashHits);
             shieldBashHitbox.OpenHitWindow(definition, damage, useScreenSpace: true);
         }
@@ -128,8 +130,15 @@ namespace Project.InGame.Boss
 
             BoxCollider boxCollider = shockwaveHitbox.HitCollider;
             Vector3 originalCenter = boxCollider.center;
-            Vector3 size = boxCollider.size;
+            Vector3 originalSize = boxCollider.size;
+            Vector3 size = originalSize;
             size.x = Mathf.Max(0.01f, width);
+            BossShieldBashParameters settings = definition.GetParameters<BossShieldBashParameters>();
+            if (settings.HasMigratedTuning)
+            {
+                size.y = settings.ShockwaveHeight;
+                size.z = settings.ShockwaveDepth;
+            }
             boxCollider.size = size;
             boxCollider.center = boxCollider.transform.InverseTransformPoint(groundPoint) +
                 Vector3.up * (size.y * 0.5f);
@@ -143,6 +152,8 @@ namespace Project.InGame.Boss
             finally
             {
                 boxCollider.center = originalCenter;
+                // Keep the historical width; restore the authored height and depth.
+                boxCollider.size = new Vector3(size.x, originalSize.y, originalSize.z);
                 ClearShieldBashHistory();
             }
         }

@@ -23,16 +23,16 @@ namespace Project.InGame.Boss
 
         [Header("武器の基準")]
         [SerializeField] private Vector3 localAttackDirection = Vector3.left;
-        [SerializeField, Range(0f, 45f)] private float maxThrustTilt = 12f;
-        [SerializeField, Min(0f)] private float thrustDistance = 2f;
-        [SerializeField, Min(0f)] private float thrustPullbackDistance = 0.5f;
+        [SerializeField, HideInInspector] private float maxThrustTilt = 12f;
+        [SerializeField, HideInInspector] private float thrustDistance = 2f;
+        [SerializeField, HideInInspector] private float thrustPullbackDistance = 0.5f;
 
         [Header("縦切り")]
         [SerializeField] private Transform verticalSlashPivotAnchor;
         [SerializeField] private Transform verticalSlashDropEndAnchor;
         [SerializeField] private BossVerticalSlashRange verticalSlashRange;
         [SerializeField] private Material verticalSlashTrailMaterial;
-        [SerializeField, Min(0.01f)] private float verticalSlashTrailLifetime = 0.16f;
+        [SerializeField, HideInInspector] private float verticalSlashTrailLifetime = 0.16f;
 
         private Vector3 initialPosition;
         private Quaternion initialRotation;
@@ -129,7 +129,7 @@ namespace Project.InGame.Boss
         /// <summary>
         /// 突きの予備動作として武器を後ろへ引く。
         /// </summary>
-        public void PlayThrustPreparation(float duration)
+        public void PlayThrustPreparation(float duration, BossThrustParameters parameters)
         {
             if (swordFollowsHand)
                 return;
@@ -139,7 +139,7 @@ namespace Project.InGame.Boss
             currentSequence = DOTween.Sequence()
                 .Append(weaponPivot.DOLocalMove(
                     initialPosition -
-                    localAttackDirection * thrustPullbackDistance,
+                    localAttackDirection * (parameters.HasMigratedTuning ? parameters.ThrustPullbackDistance : thrustPullbackDistance),
                     Mathf.Max(0.01f, duration)).SetEase(Ease.InOutSine))
                 .SetUpdate(UpdateType.Fixed)
                 .SetLink(gameObject);
@@ -148,7 +148,7 @@ namespace Project.InGame.Boss
         /// <summary>
         /// プレイヤー位置へ武器を向ける。
         /// </summary>
-        public void AimThrustAt(Vector3 targetPosition)
+        public void AimThrustAt(Vector3 targetPosition, BossThrustParameters parameters)
         {
             if (swordFollowsHand)
                 return;
@@ -169,7 +169,8 @@ namespace Project.InGame.Boss
             if (forwardDistance > 0.01f)
             {
                 float pitch = Mathf.Atan2(localOffset.y, forwardDistance) * Mathf.Rad2Deg;
-                pitch = Mathf.Clamp(pitch, -maxThrustTilt, maxThrustTilt);
+                float tilt = parameters.HasMigratedTuning ? parameters.MaxThrustTilt : maxThrustTilt;
+                pitch = Mathf.Clamp(pitch, -tilt, tilt);
                 Vector3 pitchAxis = Vector3.Cross(flatForward, Vector3.up).normalized;
                 direction = Quaternion.AngleAxis(pitch, pitchAxis) * flatForward;
             }
@@ -180,13 +181,13 @@ namespace Project.InGame.Boss
 
             weaponPivot.localPosition =
                 initialPosition -
-                currentThrustDirection * thrustPullbackDistance;
+                currentThrustDirection * (parameters.HasMigratedTuning ? parameters.ThrustPullbackDistance : thrustPullbackDistance);
         }
 
         /// <summary>
         /// 突きの速度倍率を反映して武器を突き出す。
         /// </summary>
-        public void PlayThrust(float duration, float animationSpeed)
+        public void PlayThrust(float duration, float animationSpeed, BossThrustParameters parameters)
         {
             if (swordFollowsHand)
                 return;
@@ -203,7 +204,7 @@ namespace Project.InGame.Boss
             currentSequence = DOTween.Sequence()
                 .Append(weaponPivot.DOLocalMove(
                     initialPosition +
-                    currentThrustDirection * thrustDistance,
+                    currentThrustDirection * (parameters.HasMigratedTuning ? parameters.ThrustDistance : thrustDistance),
                     extend).SetEase(Ease.OutCubic))
                 .AppendInterval(hold)
                 .Append(weaponPivot.DOLocalMove(
@@ -354,7 +355,7 @@ namespace Project.InGame.Boss
                 .SetLink(gameObject);
         }
 
-        internal bool BeginVerticalSlashTrail()
+        internal bool BeginVerticalSlashTrail(BossVerticalSlashParameters parameters)
         {
             if (bladeCube == null || verticalSlashTrailMaterial == null)
                 return false;
@@ -366,7 +367,8 @@ namespace Project.InGame.Boss
                 verticalSlashTrail = trailObject.AddComponent<BossVerticalSlashTrail>();
             }
 
-            verticalSlashTrail.Begin(bladeCube, verticalSlashTrailMaterial, verticalSlashTrailLifetime);
+            verticalSlashTrail.Begin(bladeCube, verticalSlashTrailMaterial,
+                parameters.HasMigratedTuning ? parameters.TrailLifetime : verticalSlashTrailLifetime);
             return true;
         }
 
@@ -442,7 +444,8 @@ namespace Project.InGame.Boss
         /// </summary>
         private Vector3 GetSlashDropPosition()
         {
-            if (verticalSlashDropEndAnchor != null)
+            if (verticalSlashDropEndAnchor != null &&
+                (verticalSlashRange == null || verticalSlashRange.UsesDropAnchor))
             {
                 return weaponPivot.parent != null
                     ? weaponPivot.parent.InverseTransformPoint(

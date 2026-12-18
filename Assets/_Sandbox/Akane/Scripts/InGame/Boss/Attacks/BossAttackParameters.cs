@@ -9,13 +9,17 @@ namespace Project.InGame.Boss
     [Serializable]
     public abstract class BossAttackParameters
     {
+        // 旧アセットではPrefabの設定を引き続き利用する。移行済みアセットのみSOを正とする。
+        [SerializeField, HideInInspector] private int tuningVersion;
+        public bool HasMigratedTuning => tuningVersion >= 1;
+
         public abstract BossAttackType Type { get; }
         public abstract float GetPreparationTime(bool hasShield);
         public abstract float GetDamageMultiplier(bool hasShield);
 
         public static BossAttackParameters Create(BossAttackType type)
         {
-            return type switch
+            BossAttackParameters result = type switch
             {
                 BossAttackType.ShieldBash => new BossShieldBashParameters(),
                 BossAttackType.ShieldThrow => new BossShieldThrowParameters(),
@@ -24,6 +28,8 @@ namespace Project.InGame.Boss
                 BossAttackType.Laser => new BossLaserParameters(),
                 _ => throw new ArgumentOutOfRangeException(nameof(type))
             };
+            result.tuningVersion = 1;
+            return result;
         }
     }
 
@@ -56,6 +62,17 @@ namespace Project.InGame.Boss
         }
     }
 
+    /// <summary>盾の攻撃用BoxColliderのローカル空間設定。</summary>
+    [Serializable]
+    public sealed class BossAttackBoxParameters
+    {
+        [SerializeField] private Vector3 size = new(0.455568f, 2.998536f, 1.2722175f);
+        [SerializeField] private Vector3 center = new(0f, -0.38f, 0.002198279f);
+
+        public Vector3 Size => new(Mathf.Max(0.01f, size.x), Mathf.Max(0.01f, size.y), Mathf.Max(0.01f, size.z));
+        public Vector3 Center => center;
+    }
+
     /// <summary>
     /// 盾を叩きつける攻撃の設定。
     /// </summary>
@@ -72,6 +89,14 @@ namespace Project.InGame.Boss
         [SerializeField, Min(0.01f)] private float fallSpeed = 20f;
         [SerializeField, Min(0.01f)] private float shockwaveWidth = 8f;
 
+        [Header("当たり判定")]
+        [SerializeField] private BossAttackBoxParameters attackBox = new();
+        [SerializeField, Min(0.01f)] private float shockwaveHeight = 2f;
+        [SerializeField, Min(0.01f)] private float shockwaveDepth = 3f;
+
+        public BossAttackBoxParameters AttackBox => attackBox;
+        public float ShockwaveHeight => Mathf.Max(0.01f, shockwaveHeight);
+        public float ShockwaveDepth => Mathf.Max(0.01f, shockwaveDepth);
         public override BossAttackType Type => BossAttackType.ShieldBash;
         public float AscentDuration => ascentDuration;
         public float MinVerticalSpeed => Mathf.Max(0f, minVerticalSpeed);
@@ -118,6 +143,22 @@ namespace Project.InGame.Boss
         private AnimationCurve accelerationCurve =
             AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
 
+        [Header("帰還・地面検出")]
+        [SerializeField, Min(0f)] private float groundRayHeight = 1f;
+        [SerializeField, Min(0f)] private float groundRayDistance = 50f;
+        [SerializeField, Min(0f)] private float returnInitialSpeed = 0.2f;
+        [SerializeField, Min(0.01f)] private float catchBlendDistance = 1.25f;
+        [Header("当たり判定")]
+        [SerializeField] private BossAttackBoxParameters attackBox = new();
+
+        [SerializeField, Range(0f, 1f)] private float releasePose = 0.5f;
+
+        public float ReleasePose => Mathf.Clamp01(releasePose);
+        public float GroundRayHeight => Mathf.Max(0f, groundRayHeight);
+        public float GroundRayDistance => Mathf.Max(0f, groundRayDistance);
+        public float ReturnInitialSpeed => Mathf.Max(0f, returnInitialSpeed);
+        public float CatchBlendDistance => Mathf.Max(0.01f, catchBlendDistance);
+        public BossAttackBoxParameters AttackBox => attackBox;
         public override BossAttackType Type => BossAttackType.ShieldThrow;
         public float OutboundDuration => outboundDuration;
         public float ReturnDelay => returnDelay;
@@ -154,6 +195,21 @@ namespace Project.InGame.Boss
         private BossMeleeVariant unshielded =
             new(0.9f, 1f, 0.6f, 1.2f);
 
+        [Header("仮モーション")]
+        [SerializeField, Range(0f, 45f)] private float maxThrustTilt = 12f;
+        [SerializeField, Min(0f)] private float thrustDistance = 2f;
+        [SerializeField, Min(0f)] private float thrustPullbackDistance = 0.5f;
+
+        [Header("突きの投影判定（Prefabメッシュ基準）")]
+        [SerializeField] private Vector3 hitboxScaleMultiplier = Vector3.one;
+        [SerializeField] private Vector3 hitboxOffset = Vector3.zero;
+
+        public Vector3 HitboxScaleMultiplier => new(Mathf.Max(0.01f, hitboxScaleMultiplier.x),
+            Mathf.Max(0.01f, hitboxScaleMultiplier.y), Mathf.Max(0.01f, hitboxScaleMultiplier.z));
+        public Vector3 HitboxOffset => hitboxOffset;
+        public float MaxThrustTilt => Mathf.Clamp(maxThrustTilt, 0f, 45f);
+        public float ThrustDistance => Mathf.Max(0f, thrustDistance);
+        public float ThrustPullbackDistance => Mathf.Max(0f, thrustPullbackDistance);
         public override BossAttackType Type => BossAttackType.Thrust;
 
         public BossMeleeVariant GetVariant(bool hasShield) =>
@@ -169,6 +225,8 @@ namespace Project.InGame.Boss
     /// <summary>
     /// チェーンソーによる縦切りの設定。
     /// </summary>
+    public enum VerticalSlashDropMode { Anchor, Distance }
+
     [Serializable]
     public sealed class BossVerticalSlashParameters : BossAttackParameters
     {
@@ -185,6 +243,24 @@ namespace Project.InGame.Boss
         [Header("武器モーション")]
         [SerializeField, Range(-180f, 180f)] private float raiseAngle = -90f;
         [SerializeField, Range(-180f, 180f)] private float finishAngle = 90f;
+
+        [Header("縦切りの当たり判定")]
+        [SerializeField, Min(0.01f)] private float hitboxRadius = 2f;
+        [SerializeField] private Vector3 hitboxOffset = Vector3.zero;
+        [SerializeField] private Vector3 hitboxLocalForward = Vector3.left;
+        [SerializeField] private VerticalSlashDropMode dropMode = VerticalSlashDropMode.Anchor;
+        [SerializeField, Min(0f)] private float dropDistance = 2f;
+        [SerializeField, Min(0f)] private float rectangleWidthPadding = 0.5f;
+
+        [SerializeField, Min(0.01f)] private float trailLifetime = 0.16f;
+
+        public float TrailLifetime => Mathf.Max(0.01f, trailLifetime);
+        public float HitboxRadius => Mathf.Max(0.01f, hitboxRadius);
+        public Vector3 HitboxOffset => hitboxOffset;
+        public Vector3 HitboxLocalForward => hitboxLocalForward;
+        public VerticalSlashDropMode DropMode => dropMode;
+        public float DropDistance => Mathf.Max(0f, dropDistance);
+        public float RectangleWidthPadding => Mathf.Max(0f, rectangleWidthPadding);
 
         public override BossAttackType Type => BossAttackType.VerticalSlash;
         public float RaiseAngle => raiseAngle;
@@ -253,6 +329,19 @@ namespace Project.InGame.Boss
         private BossLaserVariant unshielded =
             new(1f, 8, 12.5f, 5f, 0.1f);
 
+        [Header("弾の移動と当たり判定")]
+        [Tooltip("AIの最大射程とは独立した飛翔距離（寿命の計算に使用）。")]
+        [SerializeField, Min(0.01f)] private float projectileTravelDistance = 50f;
+        [SerializeField, Min(0f)] private float projectileLifetimePadding = 1f;
+        [SerializeField, Min(0.01f)] private float sweepRadius = 0.075f;
+        [SerializeField, Min(0.01f)] private float capsuleRadius = 0.49999997f;
+        [SerializeField, Min(0.01f)] private float capsuleHeight = 0.99999994f;
+
+        public float ProjectileTravelDistance => Mathf.Max(0.01f, projectileTravelDistance);
+        public float ProjectileLifetimePadding => Mathf.Max(0f, projectileLifetimePadding);
+        public float SweepRadius => Mathf.Max(0.01f, sweepRadius);
+        public float CapsuleRadius => Mathf.Max(0.01f, capsuleRadius);
+        public float CapsuleHeight => Mathf.Max(CapsuleRadius * 2f, capsuleHeight);
         public override BossAttackType Type => BossAttackType.Laser;
         public float ShotInterval => shotInterval;
         public BossAttackEffect ImpactEffect => impactEffect;

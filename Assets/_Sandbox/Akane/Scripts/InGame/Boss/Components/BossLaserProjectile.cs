@@ -16,7 +16,7 @@ namespace Project.InGame.Boss
         [SerializeField, Tooltip("設定すると判定の中心をこの弾の見た目の中心にそろえます。")]
         private MeshFilter projectileVisual;
         [Tooltip("CapsuleColliderが未設定の弾の判定半径です。")]
-        [SerializeField, Min(0.01f)] private float sweepRadius = 0.075f;
+        [SerializeField, HideInInspector] private float sweepRadius = 0.075f;
 
         private readonly RaycastHit[] hitBuffer =
             new RaycastHit[HIT_BUFFER_SIZE];
@@ -33,6 +33,7 @@ namespace Project.InGame.Boss
         private float speed;
         private float damage;
         private bool initialized;
+        private float activeSweepRadius;
         private bool hitResolved;
 
 #if UNITY_EDITOR
@@ -67,6 +68,13 @@ namespace Project.InGame.Boss
             Collider[] ignoredOwnerColliders)
         {
             definition = attackDefinition;
+            BossLaserParameters settings = definition.GetParameters<BossLaserParameters>();
+            activeSweepRadius = settings.HasMigratedTuning ? settings.SweepRadius : sweepRadius;
+            if (settings.HasMigratedTuning && projectileShape != null)
+            {
+                projectileShape.radius = settings.CapsuleRadius;
+                projectileShape.height = settings.CapsuleHeight;
+            }
             damage = Mathf.Max(0f, attackDamage);
             stageMask = collisionStageMask;
             playerReference = new EnemyPlayerReference();
@@ -133,7 +141,7 @@ namespace Project.InGame.Boss
         {
             center = body.position;
             halfAxis = Vector3.zero;
-            radius = sweepRadius;
+            radius = activeSweepRadius;
             if (projectileShape == null)
                 return;
 

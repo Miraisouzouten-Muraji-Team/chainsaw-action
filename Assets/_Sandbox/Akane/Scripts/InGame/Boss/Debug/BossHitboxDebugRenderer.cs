@@ -490,6 +490,20 @@ namespace Project.InGame.Boss
         }
         private IEnumerable<(Vector3, Vector3)> GetPreviewEdges()
         {
+            // 実行前のプレビューも攻撃アセットの値を使用する。
+            boss ??= GetComponent<BossController>();
+            if (boss != null)
+            {
+                BossAttackDefinition selected = Application.isPlaying ? boss.SelectedAttack?.Definition : null;
+                if (selected != null && selected.Type == BossAttackType.VerticalSlash && selected.IsConfigured)
+                    slashPreview.Configure(selected);
+                else foreach (BossAttackDefinition definition in boss.AttackDefinitions)
+                {
+                    if (definition == null || definition.Type != BossAttackType.VerticalSlash || !definition.IsConfigured) continue;
+                    slashPreview.Configure(definition);
+                    break;
+                }
+            }
             slashPreview.UpdateShape();
             Vector3[] outline = slashPreview.Outline;
             for (int i = 0; i < outline.Length; i++)

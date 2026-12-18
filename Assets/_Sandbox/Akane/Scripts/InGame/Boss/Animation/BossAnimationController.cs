@@ -27,7 +27,7 @@ namespace Project.InGame.Boss
         [SerializeField] private string deadState = "Dead";
 
         [Header("同期設定")]
-        [SerializeField, Min(0.1f)]
+        [SerializeField, HideInInspector]
         private float eventTimeout = 10f;
 
         [Tooltip("武器のボーンと攻撃判定の接続完了後に有効化する。")]
@@ -361,7 +361,8 @@ namespace Project.InGame.Boss
                 if ((receivedEvents & (1 << (int)eventType)) != 0)
                     return;
 
-                if (elapsedTime >= eventTimeout)
+                if (elapsedTime >= (boss != null && boss.Parameters != null && boss.Parameters.HasMigratedTuning
+                    ? boss.Parameters.AnimationEventTimeout : eventTimeout))
                 {
                     throw new TimeoutException(
                         $"BossAnimationController: {eventType}の通知がありません。");

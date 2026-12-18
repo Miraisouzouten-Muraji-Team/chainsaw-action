@@ -22,12 +22,12 @@ namespace Project.InGame.Boss
 
             context.Boss.Telegraph?.Show(variant.PreparationTime);
             context.Boss.AttackVisuals.PlayThrustPreparation(
-                variant.PreparationTime);
+                variant.PreparationTime, parameters);
 
             await WaitForPhaseAsync(context, BossAnimationEventType.Action, variant.PreparationTime, cancellationToken);
             context.Boss.Telegraph?.Hide();
             context.Boss.AttackVisuals.AimThrustAt(
-                context.Boss.GetPlayerAimPosition());
+                context.Boss.GetPlayerAimPosition(), parameters);
 
             context.Boss.Sound?.PlayAttackAction(Definition.Type);
             PlayWeaponEffect(context);
@@ -36,7 +36,7 @@ namespace Project.InGame.Boss
                 Definition.Type, Definition, GetAttackDamage(context));
 
             context.Boss.AttackVisuals.PlayThrust(
-                variant.ActiveTime, variant.AnimationSpeed);
+                variant.ActiveTime, variant.AnimationSpeed, parameters);
 
             await WaitForPhaseAsync(context, BossAnimationEventType.HitboxOff, variant.ActiveTime, cancellationToken);
             context.Boss.AttackHitboxes.CloseHitbox(Definition.Type);

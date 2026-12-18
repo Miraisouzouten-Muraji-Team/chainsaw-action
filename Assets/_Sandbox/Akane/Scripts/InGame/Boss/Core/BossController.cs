@@ -33,7 +33,7 @@ namespace Project.InGame.Boss
 
         [Header("撃破演出")]
         [SerializeField] private GameObject defeatEffectPrefab;
-        [SerializeField, Min(0f)] private float defeatHideDelay = 0.18f;
+        [SerializeField, HideInInspector] private float defeatHideDelay = 0.18f;
 
         [Header("共通パラメータ")]
         [SerializeField] private BossParameters parameters;
@@ -1167,7 +1167,7 @@ namespace Project.InGame.Boss
             {
                 defeatEffect = Instantiate(defeatEffectPrefab, position, Quaternion.identity);
                 SceneManager.MoveGameObjectToScene(defeatEffect, gameObject.scene);
-                yield return new WaitForSeconds(defeatHideDelay);
+                yield return new WaitForSeconds(parameters != null && parameters.HasMigratedTuning ? parameters.DefeatHideDelay : defeatHideDelay);
             }
             else
             {

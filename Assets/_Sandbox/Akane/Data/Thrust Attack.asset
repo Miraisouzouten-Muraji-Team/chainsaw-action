@@ -16,7 +16,7 @@ MonoBehaviour:
   range: 5
   usePreferredDistance: 1
   minPreferredDistance: 2
-  maxPreferredDistance: 3
+  maxPreferredDistance: 4
   distanceTolerance: 0.15
   recoveryTime: 0.1
   knockbackPower: 6
@@ -29,7 +29,7 @@ MonoBehaviour:
     lifetime: 3
   activeEffect:
     prefab: {fileID: 2083864970, guid: 1533fbb900664e6e90c5f7211e63fbcd, type: 3}
-    positionOffset: {x: 5, y: -0.25, z: 0}
+    positionOffset: {x: 5, y: -0.1, z: 0}
     lifetime: 1.5
   parameters:
     rid: 6889452243276005460
@@ -39,6 +39,12 @@ MonoBehaviour:
     - rid: 6889452243276005460
       type: {class: BossThrustParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
+        maxThrustTilt: 12
+        thrustDistance: 2
+        thrustPullbackDistance: 0.5
+        hitboxScaleMultiplier: {x: 1, y: 1, z: 1}
+        hitboxOffset: {x: 0, y: 0, z: 0}
         shielded:
           preparationTime: 0.5
           activeTime: 2

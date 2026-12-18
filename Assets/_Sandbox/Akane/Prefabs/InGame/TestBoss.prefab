@@ -208,7 +208,7 @@ Transform:
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0.4, y: 0.5, z: 0}
   m_LocalScale: {x: 0.35, y: 0.35, z: 0.35}
-  m_ConstrainProportionsScale: 0
+  m_ConstrainProportionsScale: 1
   m_Children: []
   m_Father: {fileID: 2536370292783780535}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
@@ -635,13 +635,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2822422222011252847}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: -1, z: -0, w: 0}
+  m_LocalRotation: {x: 0.034899585, y: -0.99939084, z: 0, w: 0}
   m_LocalPosition: {x: -1.3763325, y: -0, z: 1.0723038}
-  m_LocalScale: {x: 133.55026, y: 133.55026, z: 133.55026}
+  m_LocalScale: {x: 133.55026, y: 133.5503, z: 133.55026}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 3833384375502994289}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: -180, z: -4}
 --- !u!33 &8448435523713027240
 MeshFilter:
   m_ObjectHideFlags: 0
@@ -983,8 +983,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.35, y: 4.4, z: 2.2}
-  m_Center: {x: 0, y: 0, z: 0}
+  m_Size: {x: 0.35, y: 3.25, z: 2.2}
+  m_Center: {x: 0, y: -0.5, z: 0}
 --- !u!114 &4315303144889125315
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1178,8 +1178,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 0
   serializedVersion: 3
-  m_Size: {x: 0.35, y: 4.4, z: 2.2}
-  m_Center: {x: 0, y: 0, z: 0}
+  m_Size: {x: 0.35, y: 3.25, z: 2.2}
+  m_Center: {x: 0, y: -0.5, z: 0}
 --- !u!1 &4315303144889125321
 GameObject:
   m_ObjectHideFlags: 0
@@ -1251,8 +1251,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 0
   serializedVersion: 3
-  m_Size: {x: 0.455568, y: 2.998536, z: 1.2722175}
-  m_Center: {x: 0, y: -0.38, z: 0.002198279}
+  m_Size: {x: 0.455568, y: 2.144367, z: 1.2722175}
+  m_Center: {x: 0, y: -0.8070809, z: 0.002198279}
 --- !u!1 &5616737666689675389
 GameObject:
   m_ObjectHideFlags: 0
@@ -1305,8 +1305,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 0
   serializedVersion: 3
-  m_Size: {x: 0.455568, y: 2.998536, z: 1.2722175}
-  m_Center: {x: 0, y: -0.38, z: 0.002198279}
+  m_Size: {x: 0.455568, y: 2.144367, z: 1.2722175}
+  m_Center: {x: 3.9564213e-11, y: -0.8070809, z: 0.0021982891}
 --- !u!114 &5885841489436593039
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1933,7 +1933,7 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 3, y: 4.3, z: 2}
+  m_Size: {x: 2.5, y: 3.55, z: 2}
   m_Center: {x: 0, y: 0, z: 0}
 --- !u!1 &8411000464735059551
 GameObject:
@@ -1988,43 +1988,6 @@ Transform:
   - {fileID: 759560271151000002}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &6718493007825354791
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 8411000464735059551}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 987528774b8c49b7ac0efd0c7c846fb9, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossSoundPlayer
-  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
-  volume: 0.8
-  footstep: {fileID: 8300000, guid: e20bb8ae6f960814683177dd9e0bf24a, type: 3}
-  bodyHit: {fileID: 8300000, guid: b7c4f2c5b1fc34740aa78fc5124940a3, type: 3}
-  defeat: {fileID: 8300000, guid: 528141368157ff644a80360d9e5e918b, type: 3}
-  shieldHit: {fileID: 8300000, guid: 9f32a2509a2f5b141950b542c7ea2d94, type: 3}
-  shieldBreak: {fileID: 8300000, guid: 0aa0b29f5e954ef4b938f9530783ef00, type: 3}
-  shieldRegenerate: {fileID: 8300000, guid: debf2afa816fac44586d478b1ed6a1dd, type: 3}
-  thrustWindup: {fileID: 8300000, guid: 95ef76178189b3747bb09a7af6617b10, type: 3}
-  thrust: {fileID: 8300000, guid: ff8146621d6338b49aac4ab873dc6ecc, type: 3}
-  verticalSlashWindup: {fileID: 8300000, guid: 612b9fe121193894fb5877c85762e5c2, type: 3}
-  verticalSlash: {fileID: 8300000, guid: 6bd502be2b21085498035a09fb5a945c, type: 3}
-  laserCharge: {fileID: 8300000, guid: 186b9792766c90548980f9ef58695dc7, type: 3}
-  laserShot: {fileID: 8300000, guid: 92cfe6b30f9cf484cb10ae644ff81ee7, type: 3}
-  shieldSlamWindup: {fileID: 8300000, guid: 8716657fcadd6e94a88d9d1042a5638e, type: 3}
-  shieldSlamDrop: {fileID: 8300000, guid: 1f81d524211a90b43b2856e305ba1e57, type: 3}
-  shieldSlamImpact: {fileID: 8300000, guid: eb02cba941526c74894f91226fe020dd, type: 3}
-  useFullShieldThrowSound: 0
-  shieldThrowFull: {fileID: 8300000, guid: 2d09eb778a7bc7d44addd0e0e10851ef, type: 3}
-  shieldThrowWindup: {fileID: 8300000, guid: 9f4017c0cc6349748aa7f81588e9e54a, type: 3}
-  shieldThrow: {fileID: 8300000, guid: 9831934e332ed2143a04911c9e2cee05, type: 3}
-  shieldThrowImpact: {fileID: 8300000, guid: 49e2b7dd27b527343bc8ce6d05fd4a74, type: 3}
-  shieldRecallCue: {fileID: 8300000, guid: f3dd9b984a4893f41951760e4d5edc39, type: 3}
-  shieldRecallLoop: {fileID: 8300000, guid: 91494f4aaccbe5d488e15d1b22b36bf7, type: 3}
-  shieldCatch: {fileID: 8300000, guid: 3d3e6a3cc3bf44e45ae64f23bc4897b1, type: 3}
 --- !u!114 &8663925041302661109
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2051,6 +2014,30 @@ MonoBehaviour:
   fadeDuration: 0.16
   coreWarningColor: {r: 1, g: 0.88, b: 0.72, a: 1}
   coreWarningIntensity: 2.5
+  warningAnimationCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &6196545318531722976
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2146,6 +2133,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossDebugMonitor
   boss: {fileID: 7681428011657913341}
+  warningPreviewShield: 0
 --- !u!54 &5596981180242615136
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -2407,6 +2395,43 @@ MonoBehaviour:
   targetDistanceColor: {r: 1, g: 0.85, b: 0.1, a: 1}
   currentDistanceColor: {r: 0.2, g: 0.8, b: 1, a: 1}
   fillAlpha: 0.12
+--- !u!114 &6718493007825354791
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8411000464735059551}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 987528774b8c49b7ac0efd0c7c846fb9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossSoundPlayer
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  volume: 0.8
+  footstep: {fileID: 8300000, guid: e20bb8ae6f960814683177dd9e0bf24a, type: 3}
+  bodyHit: {fileID: 8300000, guid: b7c4f2c5b1fc34740aa78fc5124940a3, type: 3}
+  defeat: {fileID: 8300000, guid: 528141368157ff644a80360d9e5e918b, type: 3}
+  shieldHit: {fileID: 8300000, guid: 9f32a2509a2f5b141950b542c7ea2d94, type: 3}
+  shieldBreak: {fileID: 8300000, guid: 0aa0b29f5e954ef4b938f9530783ef00, type: 3}
+  shieldRegenerate: {fileID: 8300000, guid: debf2afa816fac44586d478b1ed6a1dd, type: 3}
+  thrustWindup: {fileID: 8300000, guid: 95ef76178189b3747bb09a7af6617b10, type: 3}
+  thrust: {fileID: 8300000, guid: ff8146621d6338b49aac4ab873dc6ecc, type: 3}
+  verticalSlashWindup: {fileID: 8300000, guid: 612b9fe121193894fb5877c85762e5c2, type: 3}
+  verticalSlash: {fileID: 8300000, guid: 6bd502be2b21085498035a09fb5a945c, type: 3}
+  laserCharge: {fileID: 8300000, guid: 186b9792766c90548980f9ef58695dc7, type: 3}
+  laserShot: {fileID: 8300000, guid: 92cfe6b30f9cf484cb10ae644ff81ee7, type: 3}
+  shieldSlamWindup: {fileID: 8300000, guid: 8716657fcadd6e94a88d9d1042a5638e, type: 3}
+  shieldSlamDrop: {fileID: 8300000, guid: 1f81d524211a90b43b2856e305ba1e57, type: 3}
+  shieldSlamImpact: {fileID: 8300000, guid: eb02cba941526c74894f91226fe020dd, type: 3}
+  useFullShieldThrowSound: 0
+  shieldThrowFull: {fileID: 8300000, guid: 2d09eb778a7bc7d44addd0e0e10851ef, type: 3}
+  shieldThrowWindup: {fileID: 8300000, guid: 9f4017c0cc6349748aa7f81588e9e54a, type: 3}
+  shieldThrow: {fileID: 8300000, guid: 9831934e332ed2143a04911c9e2cee05, type: 3}
+  shieldThrowImpact: {fileID: 8300000, guid: 49e2b7dd27b527343bc8ce6d05fd4a74, type: 3}
+  shieldRecallCue: {fileID: 8300000, guid: f3dd9b984a4893f41951760e4d5edc39, type: 3}
+  shieldRecallLoop: {fileID: 8300000, guid: 91494f4aaccbe5d488e15d1b22b36bf7, type: 3}
+  shieldCatch: {fileID: 8300000, guid: 3d3e6a3cc3bf44e45ae64f23bc4897b1, type: 3}
 --- !u!1 &8586960198825688788
 GameObject:
   m_ObjectHideFlags: 0
@@ -2479,8 +2504,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.455568, y: 2.998536, z: 1.2722175}
-  m_Center: {x: 0, y: -0.38, z: 0.002198279}
+  m_Size: {x: 0.455568, y: 2.144367, z: 1.2722175}
+  m_Center: {x: 3.9564213e-11, y: -0.8070809, z: 0.0021982891}
 --- !u!114 &4315303144889125325
 MonoBehaviour:
   m_ObjectHideFlags: 0

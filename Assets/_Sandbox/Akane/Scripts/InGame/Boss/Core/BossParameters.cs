@@ -6,6 +6,9 @@ namespace Project.InGame.Boss
     [CreateAssetMenu(fileName = "Boss Parameters", menuName = "Project/Boss/Boss Parameters")]
     public sealed class BossParameters : ScriptableObject
     {
+        [SerializeField, HideInInspector] private int tuningVersion;
+        public bool HasMigratedTuning => tuningVersion >= 1;
+
         [Header("耐久力と攻撃力")]
         [SerializeField, Min(1f)] private float maxHealth = 500f;
         [SerializeField, Min(1f)] private float shieldMaxHealth = 50f;
@@ -30,6 +33,21 @@ namespace Project.InGame.Boss
         [Header("攻撃")]
         [SerializeField, Min(0f)] private float overheadClearance = 1f;
         [SerializeField] private List<BossAttackDefinition> attackDefinitions = new();
+
+        [Header("攻撃予告・実行精度")]
+        [SerializeField, Min(0f)] private float attackWarningLeadTime = 0.2f;
+        [SerializeField, Range(2, 12)] private int weaponSweepSamples = 6;
+        [SerializeField, Min(0.1f)] private float animationEventTimeout = 10f;
+
+        [Header("盾再生成・撃破")]
+        [SerializeField, Min(0f)] private float shieldDissolveDuration = 1f;
+        [SerializeField, Min(0f)] private float defeatHideDelay = 0.18f;
+
+        public float AttackWarningLeadTime => Mathf.Max(0f, attackWarningLeadTime);
+        public int WeaponSweepSamples => Mathf.Clamp(weaponSweepSamples, 2, 12);
+        public float AnimationEventTimeout => Mathf.Max(0.1f, animationEventTimeout);
+        public float ShieldDissolveDuration => Mathf.Max(0f, shieldDissolveDuration);
+        public float DefeatHideDelay => Mathf.Max(0f, defeatHideDelay);
 
         internal float MaxHealth => Mathf.Max(1f, maxHealth);
         internal float ShieldMaxHealth => Mathf.Max(1f, shieldMaxHealth);

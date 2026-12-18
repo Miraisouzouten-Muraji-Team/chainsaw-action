@@ -594,7 +594,7 @@ MonoBehaviour:
   progressBarImage: {fileID: 1657657837}
   loadingText: {fileID: 223196768}
   nowLoading: NOW LOADING...
-  loadingCompleted: LOADING COMPLETE
+  loadingCompleted: NOW LOADING...
   minimumLoadingTime: 0.85
   gaugeLerpSpeed: 8
 --- !u!4 &376779038

@@ -13,16 +13,20 @@ MonoBehaviour:
   m_Name: Vertical Slash Attack
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackDefinition
   type: 3
-  range: 8
+  range: 4
   usePreferredDistance: 1
-  minPreferredDistance: 2
-  maxPreferredDistance: 4
+  minPreferredDistance: 1.5
+  maxPreferredDistance: 3.5
   distanceTolerance: 0.15
   recoveryTime: 0.1
   knockbackPower: 8
   animatorState: VerticalSlash
   noShieldAnimatorState: VerticalSlash_NoShield
   useAnimationEvents: 1
+  preparationEffect:
+    prefab: {fileID: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    lifetime: 3
   activeEffect:
     prefab: {fileID: 1398397521, guid: 238db80dcf4644e7a92ee218c22ee6f2, type: 3}
     positionOffset: {x: 0, y: 0, z: 0}
@@ -35,15 +39,23 @@ MonoBehaviour:
     - rid: 6889452243276005461
       type: {class: BossVerticalSlashParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
+        tuningVersion: 1
         shielded:
-          preparationTime: 0.75
+          preparationTime: 0.65
           activeTime: 1
-          damageMultiplier: 0.8
-          animationSpeed: 3
+          damageMultiplier: 0.65
+          animationSpeed: 1
         unshielded:
-          preparationTime: 0.8
+          preparationTime: 0.7
           activeTime: 1
-          damageMultiplier: 0.85
-          animationSpeed: 2.85
+          damageMultiplier: 0.75
+          animationSpeed: 2
         raiseAngle: -180
         finishAngle: 0
+        hitboxRadius: 4.5
+        hitboxOffset: {x: 0, y: 0, z: 0}
+        hitboxLocalForward: {x: -1, y: 0, z: 0}
+        dropMode: 0
+        dropDistance: 2
+        rectangleWidthPadding: 0.5
+        trailLifetime: 0.16

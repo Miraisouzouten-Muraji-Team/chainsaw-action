@@ -184,11 +184,7 @@ public class PauseMenuController : MonoBehaviour
         }
         State = PauseMenuState.Closed;
 
-        if (pauseOwner != null)
-        {
-            pauseOwner.ReleasePause(this);
-        }
-        pauseOwner = null;
+        ReleaseOwnedPause();
 
         if (SceneManager.GetActiveScene() == pausedScene)
         {
@@ -198,6 +194,15 @@ public class PauseMenuController : MonoBehaviour
 
         // A UI submit or back press can also be bound to Jump.
         resumeInputAfterFrame = Time.frameCount;
+    }
+
+    private void ReleaseOwnedPause()
+    {
+        PauseManager owner = pauseOwner;
+        pauseOwner = null;
+
+        if (owner != null)
+            owner.ReleasePause(this);
     }
 
     private void OnPauseCursorInput()
@@ -243,6 +248,8 @@ public class PauseMenuController : MonoBehaviour
         if (sceneName == source.name || sceneName == source.path)
             RestoreRetryBgmAfterLoad(source.path);
 
+        // 暗転と入力ロックを維持したまま、ロード要求の直前にポーズだけを解除する。
+        ReleaseOwnedPause();
         sceneTransition.LoadSceneNext(sceneName);
         sceneTransition.enabled = true;
     }
@@ -448,7 +455,7 @@ public class PauseMenuController : MonoBehaviour
             return;
         }
 
-        // ポーズを維持したまま表示を切り替え、描画後に既存のローダーへ渡す。
+        // ポーズ中に暗転へ切り替え、描画後にロードを開始する。
         State = PauseMenuState.Loading;
         previousDimmerColor = pauseDimmer.color;
         pauseDimmer.color = Color.black;

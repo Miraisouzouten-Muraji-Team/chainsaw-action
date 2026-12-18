@@ -140,8 +140,8 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
+  m_LocalScale: {x: 1.2, y: 1.2, z: 1.2}
+  m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 6351129882097626863}
   - {fileID: 5142552796670060070}
@@ -266,10 +266,10 @@ MonoBehaviour:
         - {fileID: 11400000, guid: 51cf14bc037d2294990288d016e884dc, type: 2}
         useExistingModelsForNormalDeath: 0
         existingNormalDeathModels: []
-        intactShield: {fileID: 4300000, guid: 81f139cda3db13d43b655cb5b77d4d68, type: 2}
         additionalDeathPieces:
         - {fileID: 6110191824558765683}
         - {fileID: 4692534878990018981}
+        intactShield: {fileID: 4300000, guid: 81f139cda3db13d43b655cb5b77d4d68, type: 2}
         diggingAttackData: {fileID: 11400000, guid: 574997fa9ed4d2d4ba664ad7f276802f, type: 2}
         additionalDiggingAttackData:
         - {fileID: 11400000, guid: 805e87899d869204da3ec278acfd7d06, type: 2}
@@ -513,6 +513,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDiggingDeathBurst
   burstSpeed: 8
+  minimumAngularSpeed: 3
+  maximumAngularSpeed: 12
 --- !u!136 &2400979624633459438
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -573,6 +575,71 @@ MonoBehaviour:
   enemyHealth: {fileID: 7311387851396604318}
   deathEffectPrefab: {fileID: 8477330435731155599, guid: 5c90876764cf7c14ab4a85682c95225b, type: 3}
   effectLifetime: 5
+--- !u!114 &5327226391023418831
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
+  alert:
+    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
+    volume: 1
+  footstepRight:
+    clip: {fileID: 8300000, guid: 5660e1453a3d21d4d876ff5ea0f68e87, type: 3}
+    volume: 1
+  footstepLeft:
+    clip: {fileID: 8300000, guid: 8ecc71ba6f0d212459b526911c452b96, type: 3}
+    volume: 1
+  chargeWindup:
+    clip: {fileID: 8300000, guid: 6e96efc142cb91d4c9a75983773f6880, type: 3}
+    volume: 1
+  charge:
+    clip: {fileID: 8300000, guid: cf0e5e7d11135a7409c8a89cd73eb88d, type: 3}
+    volume: 1
+  crash:
+    clip: {fileID: 8300000, guid: 5fa33f295a290284a92e924e659a1b98, type: 3}
+    volume: 1
+  droneTurn:
+    clip: {fileID: 0}
+    volume: 0
+  diveWindup:
+    clip: {fileID: 0}
+    volume: 0
+  dive:
+    clip: {fileID: 0}
+    volume: 0
+  aimWindup:
+    clip: {fileID: 0}
+    volume: 0
+  shotWindup:
+    clip: {fileID: 0}
+    volume: 0
+  shot:
+    clip: {fileID: 0}
+    volume: 0
+--- !u!114 &5367743092324639657
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6838508827869361679}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 12d8c8ae67e94c38b6cd804b1a23a81f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyActivityGate
+  activationDistance: 20
+  deactivationDistance: 25
+  distanceCheckInterval: 0.2
+  visibilityPadding: 2
 --- !u!1001 &302273918742294937
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -682,8 +749,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.003385978464549, y: 0.002020595, z: 0.0190025093}
-  m_Center: {x: -0.0016572307347254998, y: -0.00001867250099999991, z: -0.0000046645500000001144}
+  m_Size: {x: 0.0033859785, y: 0.002020595, z: 0.019002508}
+  m_Center: {x: -0.0016572308, y: -0.000018672501, z: -0.00000466455}
 --- !u!4 &6110191824558765683 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5835019768036181994, guid: d9c47f77591623045bad45a02a0478ac, type: 3}
@@ -713,8 +780,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.0033724615844509995, y: 0.002020595, z: 0.0190025093}
-  m_Center: {x: 0.0017219892897745, y: -0.00001867250099999991, z: -0.0000046645500000001144}
+  m_Size: {x: 0.0033724615, y: 0.002020595, z: 0.019002508}
+  m_Center: {x: 0.0017219892, y: -0.000018672501, z: -0.00000466455}
 --- !u!1001 &2364203617537175781
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -835,6 +902,20 @@ MonoBehaviour:
   visualRoot: {fileID: 6351129882097626863}
   cameraTransform: {fileID: 0}
   cameraFacingOffsetAngle: 25
+--- !u!114 &5247360730161648759
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3174544572440251828}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a07cee8ec0f244caa6152bada3c77932, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ChargeEnemyFootstepEvents
+  enemySound: {fileID: 5327226391023418831}
+  activityGate: {fileID: 5367743092324639657}
 --- !u!4 &4499210511205098159 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -7007813540573982134, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
@@ -860,64 +941,3 @@ SkinnedMeshRenderer:
   m_CorrespondingSourceObject: {fileID: -2826752239632088601, guid: 6864af5c54e55b9488e9e5b34342cf04, type: 3}
   m_PrefabInstance: {fileID: 2364203617537175781}
   m_PrefabAsset: {fileID: 0}
---- !u!114 &5327226391023418831
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6838508827869361679}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 46d63e9f05bb45c792acb674688f4441, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::EnemySound
-  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
-  alert:
-    clip: {fileID: 8300000, guid: 276ba7c137a14be4e945b459bbe935f1, type: 3}
-    volume: 1
-  footstepRight:
-    clip: {fileID: 8300000, guid: 5660e1453a3d21d4d876ff5ea0f68e87, type: 3}
-    volume: 1
-  footstepLeft:
-    clip: {fileID: 8300000, guid: 8ecc71ba6f0d212459b526911c452b96, type: 3}
-    volume: 1
-  chargeWindup:
-    clip: {fileID: 8300000, guid: 6e96efc142cb91d4c9a75983773f6880, type: 3}
-    volume: 1
-  charge:
-    clip: {fileID: 8300000, guid: cf0e5e7d11135a7409c8a89cd73eb88d, type: 3}
-    volume: 1
-  crash:
-    clip: {fileID: 8300000, guid: 5fa33f295a290284a92e924e659a1b98, type: 3}
-    volume: 1
---- !u!114 &5247360730161648759
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 3174544572440251828}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: a07cee8ec0f244caa6152bada3c77932, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::ChargeEnemyFootstepEvents
-  enemySound: {fileID: 5327226391023418831}
-  activityGate: {fileID: 5367743092324639657}
---- !u!114 &5367743092324639657
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6838508827869361679}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 12d8c8ae67e94c38b6cd804b1a23a81f, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::EnemyActivityGate
-  activationDistance: 20
-  deactivationDistance: 25
-  distanceCheckInterval: 0.2
-  visibilityPadding: 2

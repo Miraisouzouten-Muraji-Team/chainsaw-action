@@ -119,6 +119,33 @@ namespace Project.Rendering.Pixel
 
         private sealed class TransparentPixelationPass : ScriptableRenderPass
         {
+            private static readonly GroupPassNames EFFECT = new("Pixel Effect");
+            private static readonly GroupPassNames NEAR = new("Pixel Sprite Near");
+            private static readonly GroupPassNames MIDDLE = new("Pixel Sprite Middle");
+            private static readonly GroupPassNames FAR = new("Pixel Sprite Far");
+
+            private sealed class GroupPassNames
+            {
+                public readonly string Black;
+                public readonly string White;
+                public readonly string DrawBlack;
+                public readonly string DrawWhite;
+                public readonly string LowResolution;
+                public readonly string Extract;
+                public readonly string Composite;
+
+                public GroupPassNames(string prefix)
+                {
+                    Black = $"{prefix} Black";
+                    White = $"{prefix} White";
+                    DrawBlack = $"{prefix} Draw Black";
+                    DrawWhite = $"{prefix} Draw White";
+                    LowResolution = $"{prefix} Low Resolution";
+                    Extract = $"{prefix} Extract";
+                    Composite = $"{prefix} Composite";
+                }
+            }
+
             private readonly Material _material;
             private readonly List<ShaderTagId> _shaderTags;
 
@@ -233,7 +260,7 @@ namespace Project.Rendering.Pixel
                         opaqueDepth,
                         uint.MaxValue,
                         _effectResolution,
-                        "Pixel Effect");
+                        EFFECT);
 
                     return;
                 }
@@ -248,7 +275,7 @@ namespace Project.Rendering.Pixel
                         opaqueDepth,
                         PixelRenderingLayerMask.SPRITE_FAR,
                         _farResolution,
-                        "Pixel Sprite Far");
+                        FAR);
                 }
 
                 // MiddleのSpriteを描画する。
@@ -261,7 +288,7 @@ namespace Project.Rendering.Pixel
                         opaqueDepth,
                         PixelRenderingLayerMask.SPRITE_MIDDLE,
                         _middleResolution,
-                        "Pixel Sprite Middle");
+                        MIDDLE);
                 }
 
                 // NearのSpriteを描画する。
@@ -274,7 +301,7 @@ namespace Project.Rendering.Pixel
                         opaqueDepth,
                         PixelRenderingLayerMask.SPRITE_NEAR,
                         _nearResolution,
-                        "Pixel Sprite Near");
+                        NEAR);
                 }
 
                 // 既存の透明エフェクトは従来の解像度で描画する。
@@ -285,7 +312,7 @@ namespace Project.Rendering.Pixel
                     opaqueDepth,
                     PixelRenderingLayerMask.TRANSPARENT_EFFECT,
                     _effectResolution,
-                    "Pixel Effect");
+                    EFFECT);
 
                 resources.cameraColor = currentColor;
             }
@@ -300,7 +327,7 @@ namespace Project.Rendering.Pixel
                 TextureHandle opaqueDepth,
                 uint renderingLayerMask,
                 Vector2Int resolution,
-                string groupName)
+                GroupPassNames names)
             {
                 UniversalRenderingData renderingData =
                     frameData.Get<UniversalRenderingData>();
@@ -329,14 +356,13 @@ namespace Project.Rendering.Pixel
                     drawingSettings,
                     filteringSettings);
 
+                // URPは同じRenderer Listを複数回実行できないため、各背景用に作成する。
                 RendererListHandle blackRendererList =
                     renderGraph.CreateRendererList(rendererListParams);
-
                 RendererListHandle whiteRendererList =
                     renderGraph.CreateRendererList(rendererListParams);
 
-                if (!blackRendererList.IsValid() ||
-                    !whiteRendererList.IsValid())
+                if (!blackRendererList.IsValid() || !whiteRendererList.IsValid())
                 {
                     return inputColor;
                 }
@@ -348,18 +374,16 @@ namespace Project.Rendering.Pixel
                 fullDescriptor.format = GraphicsFormat.R16G16B16A16_SFloat;
                 fullDescriptor.msaaSamples = MSAASamples.None;
                 fullDescriptor.depthBufferBits = DepthBits.None;
-                fullDescriptor.clearBuffer = true;
+                fullDescriptor.clearBuffer = false;
 
                 // 黒背景用RenderTextureを生成する。
-                fullDescriptor.name = $"{groupName} Black";
-                fullDescriptor.clearColor = Color.black;
+                fullDescriptor.name = names.Black;
 
                 TextureHandle blackColor =
                     renderGraph.CreateTexture(fullDescriptor);
 
                 // 白背景用RenderTextureを生成する。
-                fullDescriptor.name = $"{groupName} White";
-                fullDescriptor.clearColor = Color.white;
+                fullDescriptor.name = names.White;
 
                 TextureHandle whiteColor =
                     renderGraph.CreateTexture(fullDescriptor);
@@ -370,7 +394,7 @@ namespace Project.Rendering.Pixel
                     opaqueDepth,
                     blackColor,
                     Color.black,
-                    $"{groupName} Draw Black");
+                    names.DrawBlack);
 
                 AddDrawPass(
                     renderGraph,
@@ -378,12 +402,12 @@ namespace Project.Rendering.Pixel
                     opaqueDepth,
                     whiteColor,
                     Color.white,
-                    $"{groupName} Draw White");
+                    names.DrawWhite);
 
                 // 指定されたグループの解像度に縮小する。
                 TextureDesc effectDescriptor = fullDescriptor;
 
-                effectDescriptor.name = $"{groupName} Low Resolution";
+                effectDescriptor.name = names.LowResolution;
                 effectDescriptor.width = resolution.x;
                 effectDescriptor.height = resolution.y;
                 effectDescriptor.filterMode = FilterMode.Point;
@@ -398,13 +422,13 @@ namespace Project.Rendering.Pixel
                     whiteColor,
                     effectColor,
                     resolution,
-                    groupName);
+                    names.Extract);
 
                 // 合成結果を保存するRenderTextureを生成する。
                 TextureDesc outputDescriptor =
                     renderGraph.GetTextureDesc(inputColor);
 
-                outputDescriptor.name = $"{groupName} Composite";
+                outputDescriptor.name = names.Composite;
                 outputDescriptor.clearBuffer = false;
                 outputDescriptor.msaaSamples = MSAASamples.None;
                 outputDescriptor.depthBufferBits = DepthBits.None;
@@ -417,7 +441,7 @@ namespace Project.Rendering.Pixel
                     inputColor,
                     effectColor,
                     outputColor,
-                    groupName);
+                    names.Composite);
 
                 return outputColor;
             }
@@ -446,7 +470,7 @@ namespace Project.Rendering.Pixel
                 builder.SetRenderAttachment(
                     color,
                     0,
-                    AccessFlags.Write);
+                    AccessFlags.WriteAll);
 
                 // Opaque Depthは書き換えずに参照する。
                 builder.SetRenderAttachmentDepth(
@@ -478,11 +502,11 @@ namespace Project.Rendering.Pixel
                 TextureHandle whiteColor,
                 TextureHandle effectColor,
                 Vector2Int resolution,
-                string groupName)
+                string passName)
             {
                 using var builder =
                     renderGraph.AddRasterRenderPass<ExtractPassData>(
-                        $"{groupName} Extract",
+                        passName,
                         out var passData);
 
                 passData.Material = _material;
@@ -555,11 +579,11 @@ namespace Project.Rendering.Pixel
                 TextureHandle inputColor,
                 TextureHandle effectColor,
                 TextureHandle outputColor,
-                string groupName)
+                string passName)
             {
                 using var builder =
                     renderGraph.AddRasterRenderPass<CompositePassData>(
-                        $"{groupName} Composite",
+                        passName,
                         out var passData);
 
                 passData.Material = _material;

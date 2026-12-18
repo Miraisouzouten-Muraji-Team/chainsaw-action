@@ -22,8 +22,11 @@ namespace Project.Rendering.Pixel
     public sealed class PixelRenderOverride : MonoBehaviour
     {
         [SerializeField] private PixelRenderGroup _group = PixelRenderGroup.Auto;
+        [SerializeField, Tooltip("Autoの静止MeshRenderer用。移動・変形するオブジェクトでは無効にしてください。")]
+        private bool _fixedBounds;
 
         public PixelRenderGroup Group => _group;
+        public bool FixedBounds => _fixedBounds;
 
         /// <summary>
         /// 実行中に描画グループを変更する。
@@ -60,7 +63,7 @@ namespace Project.Rendering.Pixel
 
         private void OnValidate()
         {
-            if (Application.isPlaying) NotifyManager();
+            PixelRenderLayerManager.NotifyOverrideValidated();
         }
 
         /// <summary>
@@ -68,8 +71,8 @@ namespace Project.Rendering.Pixel
         /// </summary>
         private void NotifyManager()
         {
-            PixelRenderLayerManager manager = FindFirstObjectByType<PixelRenderLayerManager>();
-            if (manager != null) manager.RegisterHierarchy(transform);
+            if (Application.IsPlaying(gameObject))
+                PixelRenderLayerManager.NotifyHierarchyChanged(transform);
         }
     }
 }

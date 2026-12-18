@@ -1,3 +1,4 @@
+using Project.Rendering.Pixel;
 using UnityEngine;
 
 namespace Project.InGame.Boss
@@ -126,6 +127,7 @@ namespace Project.InGame.Boss
             for (int i = 0; i < fragmentMaterials.Length; i++)
                 fragmentMaterials[i] = i < materials.Length ? materials[i] : shieldRenderer.sharedMaterial;
             model.AddComponent<MeshRenderer>().sharedMaterials = fragmentMaterials;
+            PixelRenderLayerManager.NotifyHierarchyChanged(model.transform);
 
             Vector3 size = Vector3.Scale(mesh.bounds.size,
                 new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));

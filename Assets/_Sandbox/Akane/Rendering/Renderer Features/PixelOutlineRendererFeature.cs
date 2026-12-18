@@ -112,21 +112,30 @@ namespace Project.Rendering.Pixel
                 TextureHandle sourceColor = resourceData.activeColorTexture;
                 if (!sourceColor.IsValid() || resourceData.isActiveTargetBackBuffer) return;
 
-                // 描画中のColorを直接読み書きしないようにコピー先を作成する。
+                UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
                 TextureDesc colorDescriptor = renderGraph.GetTextureDesc(sourceColor);
-                colorDescriptor.name = "PixelOutlineColorCopy";
+                bool replaceCameraColor = cameraData.renderType == CameraRenderType.Base &&
+                    cameraData.resolveFinalTarget && cameraData.isDefaultViewport &&
+                    !cameraData.xrRendering && !colorDescriptor.useDynamicScale &&
+                    colorDescriptor.msaaSamples == MSAASamples.None;
+                colorDescriptor.name = replaceCameraColor ? "Pixel Outline Color" : "Pixel Outline Color Copy";
                 colorDescriptor.clearBuffer = false;
                 colorDescriptor.msaaSamples = MSAASamples.None;
-                TextureHandle copiedColor = renderGraph.CreateTexture(colorDescriptor);
+                TextureHandle image = renderGraph.CreateTexture(colorDescriptor);
+                TextureHandle input = sourceColor;
+                TextureHandle output = image;
 
-                // 現在の画面色を一時RTへコピーする。
-                renderGraph.AddBlitPass(sourceColor, copiedColor, Vector2.one, Vector2.zero, passName: "Pixel Outline Copy Color");
+                if (!replaceCameraColor)
+                {
+                    renderGraph.AddBlitPass(sourceColor, image, Vector2.one, Vector2.zero, passName: "Pixel Outline Copy Color");
+                    input = image;
+                    output = sourceColor;
+                }
 
-                // 統合Depth・Normalを使って元のCamera ColorへOutlineを描画する。
                 using (var builder = renderGraph.AddRasterRenderPass<PassData>("Pixel Outline Composite", out var passData))
                 {
                     passData.Material = _material;
-                    passData.Color = copiedColor;
+                    passData.Color = input;
                     passData.Depth = opaqueData.Depth;
                     passData.Normal = opaqueData.Normal;
 
@@ -141,7 +150,8 @@ namespace Project.Rendering.Pixel
                     builder.UseTexture(passData.Normal, AccessFlags.Read);
 
                     // Outlineを適用した色をCamera Colorへ書き戻す。
-                    builder.SetRenderAttachment(sourceColor, 0, AccessFlags.Write);
+                    builder.SetRenderAttachment(output, 0,
+                        replaceCameraColor ? AccessFlags.WriteAll : AccessFlags.Write);
 
                     builder.SetRenderFunc(static (PassData data, RasterGraphContext context) =>
                     {
@@ -179,6 +189,7 @@ namespace Project.Rendering.Pixel
                         context.cmd.DrawProcedural(Matrix4x4.identity, data.Material, 0, MeshTopology.Triangles, 3, 1);
                     });
                 }
+                if (replaceCameraColor) resourceData.cameraColor = output;
             }
         }
     }

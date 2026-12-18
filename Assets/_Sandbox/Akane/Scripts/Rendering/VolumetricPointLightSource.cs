@@ -26,6 +26,8 @@ namespace Project.Rendering.Pixel
         private Light _light;
 
         public static IEnumerable<VolumetricPointLightSource> Sources => SOURCES;
+        internal static int SourceCount => SOURCES.Count;
+        internal static HashSet<VolumetricPointLightSource>.Enumerator GetSourceEnumerator() => SOURCES.GetEnumerator();
         public float VolumetricIntensity => _volumetricIntensity;
         public bool CastVolumetricShadows => _castVolumetricShadows;
         public int Priority => _priority;

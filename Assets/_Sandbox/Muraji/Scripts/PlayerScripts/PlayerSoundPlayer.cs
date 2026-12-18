@@ -25,18 +25,19 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private const float AUTO_HEAL_FADE_OUT_SECONDS = 0.25f;
     private AudioSource idleEngineSource;
     private AudioSource revEngineSource;
-    private AudioSource diggingSource;
+    private DiggingVoice[] diggingVoices;
     private AudioSource biteBonusSource;
     private PlayerSoundTransitionFilter biteBonusFilter;
     private PlayerSoundTransitionFilter.Ramp biteBonusRamp;
     private const float BITE_BONUS_FADE_IN_SECONDS = 0.02f;
-    private AudioSource terrainApproachSource;
+    private DiggingVoice[] terrainApproachVoices;
     private AudioSource enemyDiggingStartSource;
-    private AudioSource surfaceLayerSource;
-    private AudioSource enemyDamageSource;
-    private LoopFade diggingFade;
-    private LoopFade surfaceLayerFade;
-    private LoopFade enemyDamageFade;
+    private DiggingVoice[] surfaceLayerVoices;
+    private DiggingVoice[] enemyDamageVoices;
+
+    // 素材の切り替え時は短いクロスフェードでつなぎ、解除時は既存設定の余韻を残す。
+    private const float DIGGING_SWITCH_FADE_SECONDS = 0.06f;
+    private const float DIGGING_FADE_IN_SECONDS = 0.02f;
     private PlayerHealth health;
     private int weakHitIndex;
     private int enemyDamageIndex;
@@ -70,11 +71,12 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private bool IsGameplaySoundHeld => goalReached || GameplaySequenceLock.IsSequenceLocked;
     private bool IsGameplaySoundSuppressed => IsGameplaySoundHeld || transitionTargetsSilence;
 
-    private struct LoopFade
+    // 各素材を切り替えても、前の音が消えるまで独立した音源で再生する。
+    private sealed class DiggingVoice
     {
-        public double StartedAt;
-        public float Duration;
-        public float StartVolume;
+        public AudioSource Source;
+        public PlayerSoundTransitionFilter Filter;
+        public PlayerSoundTransitionFilter.Ramp Ramp;
     }
 
     // 一回再生・エンジンの2レイヤー・食い込み用に、独立した再生元を用意する。
@@ -83,8 +85,9 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         destructionToken = destroyCancellationToken;
         GimmickSoundPlayer.RegisterForScene(gameObject.scene, gimmickSoundData);
         health = GetComponentInChildren<PlayerHealth>(true);
-        surfaceLayerSource = CreateSource(true, "SurfaceLoop");
-        enemyDamageSource = CreateSource(true, "EnemyDamageSE");
+        // 床・壁・天井の3種類、敵の与ダメージ音4種類を同時に退避できる固定数の音源。
+        surfaceLayerVoices = CreateDiggingVoices(3, "SurfaceLoop");
+        enemyDamageVoices = CreateDiggingVoices(4, "EnemyDamageSE");
         controller = GetComponent<SensorPlayerController>();
         digging = GetComponent<SensorChainsawDigging>();
         playerAnimator = GetComponent<PlayerAnimator>();
@@ -94,10 +97,10 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         autoHealFilter = autoHealSource.GetComponent<PlayerSoundTransitionFilter>();
         idleEngineSource = CreateSource(true, "IdleEngineSE");
         revEngineSource = CreateSource(true, "RevEngineSE");
-        diggingSource = CreateSource(true, "DiggingLoopSE");
+        diggingVoices = CreateDiggingVoices(2, "DiggingLoopSE");
         biteBonusSource = CreateSource(true, "BonusSE");
         biteBonusFilter = biteBonusSource.GetComponent<PlayerSoundTransitionFilter>();
-        terrainApproachSource = CreateSource(true, "TerrainSE");
+        terrainApproachVoices = CreateDiggingVoices(1, "TerrainSE");
         enemyDiggingStartSource = CreateSource(false, "EnemyDiggingSE");
         SubscribeToBattleAreaEntries();
     }
@@ -222,20 +225,22 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
                 }
             }
         }
-        SetPlayback(terrainApproachSource, approach, 1f, 1f);
-        SetPlayback(enemyDiggingStartSource, default, 0f, 1f);
-        SetDiggingLoop(diggingSource, cue, ref diggingFade);
-        SetDiggingLoop(surfaceLayerSource, surfaceLayer, ref surfaceLayerFade);
-        SetDiggingLoop(enemyDamageSource, default, ref enemyDamageFade);
+        float pitch = soundData.EvaluateDiggingPitch(ReadAcceleratorPower());
+        float release = soundData.BiteReleaseFadeSeconds;
+        SetDiggingLoop(terrainApproachVoices, approach, 1f, DIGGING_SWITCH_FADE_SECONDS);
+        SetDiggingLoop(diggingVoices, cue, pitch, release);
+        SetDiggingLoop(surfaceLayerVoices, surfaceLayer, pitch, release);
+        SetDiggingLoop(enemyDamageVoices, default, pitch, release);
     }
 
     // 敵への接続時に食い込み音を切り替える。場面切り替え中は現在の音の余韻を優先する。
     internal void OnEnemyBiteConnected()
     {
         if (IsGameplaySoundSuppressed || !isActiveAndEnabled ||
-            soundData == null || diggingSource == null) return;
-        SetPlayback(terrainApproachSource, default, 0f, 1f);
-        SetDiggingLoop(surfaceLayerSource, default, ref surfaceLayerFade);
+            soundData == null || digging == null || diggingVoices == null) return;
+        SetDiggingLoop(terrainApproachVoices, default, 1f, DIGGING_SWITCH_FADE_SECONDS);
+        SetDiggingLoop(surfaceLayerVoices, default,
+            soundData.EvaluateDiggingPitch(ReadAcceleratorPower()), soundData.BiteReleaseFadeSeconds);
         UpdateEnemyDiggingSound();
     }
 
@@ -243,16 +248,19 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
     private void UpdateEnemyDiggingSound()
     {
         uint entry = digging.EnemyDiggingEntryVersion;
-        SetDiggingLoop(enemyDamageSource, enemyDamageEntry == entry ? activeEnemyDamageLoop : default, ref enemyDamageFade);
+        float pitch = soundData.EvaluateDiggingPitch(ReadAcceleratorPower());
+        float release = soundData.BiteReleaseFadeSeconds;
+        SetDiggingLoop(enemyDamageVoices, enemyDamageEntry == entry ? activeEnemyDamageLoop : default, pitch, release);
         if (lastEnemyDiggingEntry != entry)
         {
             lastEnemyDiggingEntry = entry;
-            enemyDiggingStartSource.Stop();
-            diggingSource.Stop();
-            SetPlayback(enemyDiggingStartSource, soundData.EnemyDiggingStart, 1f, 1f);
+            // 開始音は単発として最後まで鳴らし、再接続時にも前の開始音を切断しない。
+            PlayerSoundData.Cue start = soundData.EnemyDiggingStart;
+            if (enemyDiggingStartSource != null && start.Clip != null && start.Volume > 0f)
+                enemyDiggingStartSource.PlayOneShot(start.Clip, start.Volume);
         }
 
-        SetDiggingLoop(diggingSource, soundData.EnemyDigging, ref diggingFade);
+        SetDiggingLoop(diggingVoices, soundData.EnemyDigging, pitch, release);
     }
 
     // アニメーションイベントで指定した位置で、移動食い込み一回につき一度だけ鳴らす。
@@ -338,7 +346,8 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         enemyDamageEntry = entry;
         activeEnemyDamageLoop = soundData.NextEnemyDamageLoop(ref enemyDamageIndex);
         if (!IsGameplaySoundSuppressed)
-            SetDiggingLoop(enemyDamageSource, activeEnemyDamageLoop, ref enemyDamageFade);
+            SetDiggingLoop(enemyDamageVoices, activeEnemyDamageLoop,
+                soundData.EvaluateDiggingPitch(ReadAcceleratorPower()), soundData.BiteReleaseFadeSeconds);
     }
 
     internal void CheckLowHealth(float previous, float current, float maximum)
@@ -545,57 +554,123 @@ public sealed class PlayerSoundPlayer : MonoBehaviour
         if (!source.isPlaying) source.Play();
     }
 
-    // 接続中は再生位置を保ってピッチを更新し、解除後は最後のピッチのまま音量を下げる。
-    private void SetDiggingLoop(AudioSource source, PlayerSoundData.Cue cue, ref LoopFade fade)
+    // 初期化時に必要数の音源とDSPフィルターを作成し、プレイ中は再利用する。
+    private DiggingVoice[] CreateDiggingVoices(int count, string label)
     {
-        if (source == null) return;
-        if (cue.Clip != null && cue.Volume > 0f)
+        var voices = new DiggingVoice[count];
+        for (int i = 0; i < count; i++)
         {
-            // フェード中に食い込み直したときは、その場で通常の再生に戻す。
-            fade = default;
-            float pitch = soundData.EvaluateDiggingPitch(ReadAcceleratorPower());
-            SetPlayback(source, cue, 1f, pitch);
+            AudioSource source = CreateSource(true, i == 0 ? label : $"{label}_{i + 1}");
+            voices[i] = new DiggingVoice
+            {
+                Source = source,
+                Filter = source.GetComponent<PlayerSoundTransitionFilter>()
+            };
+        }
+        return voices;
+    }
+
+    // 現在の波形上の音量を始点にして、途中で反転しても音が跳ねないようにする。
+    private void SetDiggingVoiceRamp(DiggingVoice voice, double now, float duration, float target)
+    {
+        float from = voice.Ramp?.Evaluate(now) ?? 1f;
+        voice.Ramp = new PlayerSoundTransitionFilter.Ramp(now, duration, from, target);
+        voice.Filter.SetCueRamp(voice.Ramp);
+    }
+
+    // 無音になった音源だけを停止し、次回の素材の再生に備える。
+    private void StopDiggingVoice(DiggingVoice voice)
+    {
+        SetPlayback(voice.Source, default, 0f, 1f);
+        voice.Ramp = null;
+        voice.Filter.SetCueRamp(null);
+    }
+
+    // 同じ素材なら再生位置を維持し、異なる素材なら前の音を残したまま新しい音を再生する。
+    private void SetDiggingLoop(DiggingVoice[] voices, PlayerSoundData.Cue cue, float pitch, float releaseSeconds)
+    {
+        if (voices == null) return;
+        AudioClip requested = cue.Volume > 0f ? cue.Clip : null;
+        double now = AudioSettings.dspTime;
+        DiggingVoice selected = null;
+        DiggingVoice available = null;
+        bool hasOtherVoice = false;
+
+        // フェードが終わった音源を回収し、同じクリップの再生位置を優先して使う。
+        foreach (DiggingVoice voice in voices)
+        {
+            if (voice.Source.clip != null &&
+                (!voice.Source.isPlaying || (voice.Ramp?.To == 0f && now >= voice.Ramp.EndsAt)))
+                StopDiggingVoice(voice);
+
+            if (voice.Source.clip == null)
+            {
+                available ??= voice;
+            }
+            else if (voice.Source.clip == requested)
+            {
+                selected = voice;
+            }
+            else
+            {
+                hasOtherVoice = true;
+            }
+        }
+
+        // 切り替えならクロスフェード、解除なら既存の解除フェード時間を使用する。
+        float duration = requested != null ? DIGGING_SWITCH_FADE_SECONDS : releaseSeconds;
+        foreach (DiggingVoice voice in voices)
+        {
+            if (voice == selected || voice.Source.clip == null) continue;
+            if (voice.Ramp?.To != 0f)
+            {
+                if (duration <= 0f)
+                    StopDiggingVoice(voice);
+                else
+                    SetDiggingVoiceRamp(voice, now, duration, 0f);
+            }
+        }
+
+        if (requested == null) return;
+
+        if (selected != null)
+        {
+            // 同じ素材をフェード中に再開するときは、音量だけ滑らかに元へ戻す。
+            if (selected.Ramp?.To == 0f)
+                SetDiggingVoiceRamp(selected, now,
+                    hasOtherVoice ? DIGGING_SWITCH_FADE_SECONDS : DIGGING_FADE_IN_SECONDS, 1f);
+            SetPlayback(selected.Source, cue, 1f, pitch);
             return;
         }
 
-        float duration = soundData.BiteReleaseFadeSeconds;
-        if (duration > 0f && source.isPlaying && source.clip != null)
-        {
-            double now = Time.unscaledTimeAsDouble;
-            if (fade.Duration == 0f)
-            {
-                fade.StartedAt = now;
-                fade.Duration = duration;
-                fade.StartVolume = sourceVolumes[source];
-            }
+        // 固定音源が全て使用中なら、前の音を切断せず次の更新で再試行する。
+        if (available == null) return;
+        available.Ramp = new PlayerSoundTransitionFilter.Ramp(now,
+            hasOtherVoice ? DIGGING_SWITCH_FADE_SECONDS : DIGGING_FADE_IN_SECONDS, 0f, 1f);
+        available.Filter.SetCueRamp(available.Ramp);
+        SetPlayback(available.Source, cue, 1f, pitch);
+    }
 
-            // ヒットストップ中も余韻を進め、残り時間が短いほど滑らかに消す。
-            float remaining = 1f - Mathf.Clamp01((float)((now - fade.StartedAt) / fade.Duration));
-            if (remaining > 0f)
-            {
-                SetSourceVolume(source, fade.StartVolume * remaining * remaining);
-                return;
-            }
-        }
-
-        fade = default;
-        SetPlayback(source, default, 0f, 1f);
+    // 死亡・シーン終了など既存の全停止経路で、余韻用の音源もまとめて解放する。
+    private void StopDiggingVoices(DiggingVoice[] voices)
+    {
+        if (voices == null) return;
+        foreach (DiggingVoice voice in voices)
+            StopDiggingVoice(voice);
     }
 
     // 退場や操作停止に合わせ、食い込みの開始音と継続音を停止する。
     private void StopContinuousSounds()
     {
-        diggingFade = default;
-        surfaceLayerFade = default;
-        enemyDamageFade = default;
         StopBiteBonusLoop();
-        SetPlayback(terrainApproachSource, default, 0f, 1f);
-        SetPlayback(surfaceLayerSource, default, 0f, 1f);
-        SetPlayback(enemyDamageSource, default, 0f, 1f);
+        StopDiggingVoices(terrainApproachVoices);
+        StopDiggingVoices(surfaceLayerVoices);
+        StopDiggingVoices(enemyDamageVoices);
+        StopDiggingVoices(diggingVoices);
         SetPlayback(idleEngineSource, default, 0f, 1f);
         SetPlayback(revEngineSource, default, 0f, 1f);
-        SetPlayback(diggingSource, default, 0f, 1f);
-        SetPlayback(enemyDiggingStartSource, default, 0f, 1f);
+        if (enemyDiggingStartSource != null && enemyDiggingStartSource.isPlaying)
+            enemyDiggingStartSource.Stop();
     }
 
     // ゴール時は画面フェードの時間内にプレイヤーSEの減衰を完了させる。

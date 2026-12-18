@@ -97,7 +97,7 @@ MonoBehaviour:
   biteRelease:
     clip: {fileID: 8300000, guid: 164ae936ade54ae4c9e2e4ec6025a10c, type: 3}
     volume: 1
-  biteReleaseFadeSeconds: 0.5
+  biteReleaseFadeSeconds: 1
   biteBonus:
     clip: {fileID: 8300000, guid: 9bacdeb61678abf46921473adc5ce84a, type: 3}
     volume: 0.5

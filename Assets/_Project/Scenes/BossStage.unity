@@ -64442,6 +64442,10 @@ PrefabInstance:
       propertyPath: parameters
       value: 
       objectReference: {fileID: 11400000, guid: 394b249d9263471c9a5442736796bdf8, type: 2}
+    - target: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: debugAttackSelection
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 8411000464735059551, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_Name
       value: TestBoss
@@ -96378,7 +96382,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.Volume
   m_IsGlobal: 1
   priority: 5

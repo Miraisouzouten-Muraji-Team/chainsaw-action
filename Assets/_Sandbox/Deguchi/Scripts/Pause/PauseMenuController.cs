@@ -91,6 +91,8 @@ public class PauseMenuController : MonoBehaviour
     public bool IsPaused =>
         State != PauseMenuState.Closed;
 
+    private bool OwnsPauseCursor => IsPaused && SceneManager.GetActiveScene() == pausedScene;
+
     private LoadScene sceneTransition;
     private string pendingSceneName;
     private Color previousDimmerColor;
@@ -141,8 +143,8 @@ public class PauseMenuController : MonoBehaviour
         pausedScene = SceneManager.GetActiveScene();
         previousCursorLock = Cursor.lockState;
         previousCursorVisible = Cursor.visible;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        HidePauseCursor();
+        InputSystem.onAfterUpdate += OnPauseCursorInput;
 
         if (EventSystem.current == null)
         {
@@ -167,6 +169,8 @@ public class PauseMenuController : MonoBehaviour
     {
         if (!IsPaused)
             return;
+
+        InputSystem.onAfterUpdate -= OnPauseCursorInput;
 
         if (optionsMenu != null)
         {
@@ -197,6 +201,36 @@ public class PauseMenuController : MonoBehaviour
         resumeInputAfterFrame = Time.frameCount;
     }
 
+    private void OnPauseCursorInput()
+    {
+        if (!Application.isFocused || !OwnsPauseCursor)
+            return;
+
+        CursorLockMode requestedLock = Cursor.lockState;
+        bool requestedVisibility = Cursor.visible;
+        if (requestedLock == CursorLockMode.None && !requestedVisibility)
+            return;
+
+        // ゲーム側のカーソル切り替えは、ポーズ解除時に反映する。
+        previousCursorLock = requestedLock;
+        previousCursorVisible = requestedVisibility;
+        HidePauseCursor();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && OwnsPauseCursor)
+            HidePauseCursor();
+    }
+
+    private static void HidePauseCursor()
+    {
+        if (Cursor.lockState != CursorLockMode.None)
+            Cursor.lockState = CursorLockMode.None;
+        if (Cursor.visible)
+            Cursor.visible = false;
+    }
+
     private async UniTask DispatchSceneTransition(string sceneName)
     {
         var cancellationToken = destroyCancellationToken;
@@ -221,6 +255,9 @@ public class PauseMenuController : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (Application.isFocused && OwnsPauseCursor)
+            HidePauseCursor();
+
         // 待機時間0のLoadSceneはUpdateを1回だけ実行する。
         if (sceneTransition.enabled)
             sceneTransition.enabled = false;

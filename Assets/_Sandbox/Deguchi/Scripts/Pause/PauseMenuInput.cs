@@ -23,17 +23,27 @@ public class PauseMenuInput : MonoBehaviour
         InputActionMap map = actions.AddActionMap("PauseMenu");
 
         toggle = map.AddAction("Toggle", InputActionType.Button, "<Gamepad>/start");
-        toggle.AddBinding("<Keyboard>/p");
         back = map.AddAction("Back", InputActionType.Button, "<Gamepad>/buttonEast");
 
         InputAction navigate = map.AddAction("Navigate", InputActionType.Value,
             "<Gamepad>/leftStick", expectedControlLayout: "Vector2");
         navigate.AddBinding("<Gamepad>/dpad");
         navigate.AddBinding("<Gamepad>/rightStick");
-        move = InputActionReference.Create(navigate);
+        InputAction confirm = map.AddAction("Submit", InputActionType.Button, "<Gamepad>/buttonSouth");
 
-        submit = InputActionReference.Create(map.AddAction("Submit", InputActionType.Button,
-            "<Gamepad>/buttonSouth"));
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        toggle.AddBinding("<Keyboard>/p");
+        back.AddBinding("<Keyboard>/backspace");
+        navigate.AddCompositeBinding("2DVector")
+            .With("Up", "<Keyboard>/upArrow")
+            .With("Down", "<Keyboard>/downArrow")
+            .With("Left", "<Keyboard>/leftArrow")
+            .With("Right", "<Keyboard>/rightArrow");
+        confirm.AddBinding("<Keyboard>/enter");
+#endif
+
+        move = InputActionReference.Create(navigate);
+        submit = InputActionReference.Create(confirm);
     }
 
     private void OnEnable()

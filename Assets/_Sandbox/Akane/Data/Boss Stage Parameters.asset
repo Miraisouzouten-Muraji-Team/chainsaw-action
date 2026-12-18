@@ -24,7 +24,7 @@ MonoBehaviour:
   maxDistanceAdjustmentTime: 12
   turnDeadZone: 0.5
   oppositeHoldTime: 0.25
-  turnCooldown: 0.6
+  turnCooldown: 0.8
   maxTurnsPerCycle: 1
   finalCorrectionTime: 0.2
   overheadClearance: 1

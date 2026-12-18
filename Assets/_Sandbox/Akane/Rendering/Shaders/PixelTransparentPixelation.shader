@@ -19,6 +19,12 @@ Shader "Custom/PixelTransparentPixelation"
         TEXTURE2D_X(_PixelEffectBlackTex);
         TEXTURE2D_X(_PixelEffectWhiteTex);
         TEXTURE2D_X(_PixelEffectDataTex);
+        TEXTURE2D_X(_PixelEffectFarDataTex);
+        TEXTURE2D_X(_PixelEffectMiddleDataTex);
+        TEXTURE2D_X(_PixelEffectNearDataTex);
+        TEXTURE2D_X(_PixelEffectCombinedDataTex);
+
+        int _PixelEffectGroupMask;
 
         float4 _PixelEffectTexelSize;
 
@@ -119,6 +125,32 @@ Shader "Custom/PixelTransparentPixelation"
             return float4(max(finalColor, 0.0), opaqueColor.a);
         }
 
+        float3 ApplyTransparentGroup(float3 color, float4 group)
+        {
+            return max(color * group.a + group.rgb, 0.0);
+        }
+
+        // Same order and per-layer clamp as the existing standalone composites.
+        // Only the intermediate full-resolution color round trips are removed.
+        float4 FragCompositeGroups(Varyings input) : SV_Target
+        {
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+            float2 uv = input.texcoord.xy;
+            float4 opaque = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_PointClamp, uv);
+            float3 color = opaque.rgb;
+
+            if ((_PixelEffectGroupMask & 1) != 0)
+                color = ApplyTransparentGroup(color, SAMPLE_TEXTURE2D_X(_PixelEffectFarDataTex, sampler_PointClamp, uv));
+            if ((_PixelEffectGroupMask & 2) != 0)
+                color = ApplyTransparentGroup(color, SAMPLE_TEXTURE2D_X(_PixelEffectMiddleDataTex, sampler_PointClamp, uv));
+            if ((_PixelEffectGroupMask & 4) != 0)
+                color = ApplyTransparentGroup(color, SAMPLE_TEXTURE2D_X(_PixelEffectNearDataTex, sampler_PointClamp, uv));
+            if ((_PixelEffectGroupMask & 8) != 0)
+                color = ApplyTransparentGroup(color, SAMPLE_TEXTURE2D_X(_PixelEffectCombinedDataTex, sampler_PointClamp, uv));
+
+            return float4(color, opaque.a);
+        }
+
         ENDHLSL
 
         Pass
@@ -138,6 +170,15 @@ Shader "Custom/PixelTransparentPixelation"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment FragComposite
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "CompositeTransparentGroups"
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragCompositeGroups
             ENDHLSL
         }
     }

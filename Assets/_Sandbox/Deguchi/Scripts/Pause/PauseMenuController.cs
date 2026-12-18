@@ -1,8 +1,8 @@
-﻿using TMPro;
+﻿using Cysharp.Threading.Tasks;
+using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -11,14 +11,20 @@ public enum PauseMenuState
     Closed,
     Main,
     Settings,
-    Confirm
+    Confirm,
+    Loading
 }
 
+[RequireComponent(typeof(LoadScene))]
 public class PauseMenuController : MonoBehaviour
 {
     [Header("Pause UI")]
+    [SerializeField] private PauseMenuInput pauseInput;
+
     [SerializeField]
     private GameObject pauseVisualRoot;
+
+    [SerializeField] private Image pauseDimmer;
 
     [SerializeField] private GameObject gameServicesPrefab;
 
@@ -86,9 +92,19 @@ public class PauseMenuController : MonoBehaviour
     public bool IsPaused =>
         State != PauseMenuState.Closed;
 
+    private bool OwnsPauseCursor => IsPaused && SceneManager.GetActiveScene() == pausedScene;
+
+    private LoadScene sceneTransition;
     private string pendingSceneName;
+    private Color previousDimmerColor;
 
     private GameObject lastSelectedMainButton;
+
+    private void Awake()
+    {
+        sceneTransition = GetComponent<LoadScene>();
+        sceneTransition.enabled = false;
+    }
 
     private void Start()
     {
@@ -116,6 +132,9 @@ public class PauseMenuController : MonoBehaviour
             return;
         }
 
+        if (pauseInput == null || !pauseInput.BeginNavigation())
+            return;
+
         pauseOwner = manager;
         pauseOwner.RequestPause(this);
 
@@ -128,16 +147,8 @@ public class PauseMenuController : MonoBehaviour
         pausedScene = SceneManager.GetActiveScene();
         previousCursorLock = Cursor.lockState;
         previousCursorVisible = Cursor.visible;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
-
-        if (EventSystem.current == null)
-        {
-            var eventSystem = new GameObject("Pause Menu EventSystem");
-            eventSystem.transform.SetParent(transform, false);
-            eventSystem.AddComponent<EventSystem>();
-            eventSystem.AddComponent<InputSystemUIInputModule>();
-        }
+        HidePauseCursor();
+        InputSystem.onAfterUpdate += OnPauseCursorInput;
 
         State = PauseMenuState.Main;
         pauseVisualRoot.SetActive(true);
@@ -155,19 +166,25 @@ public class PauseMenuController : MonoBehaviour
         if (!IsPaused)
             return;
 
+        InputSystem.onAfterUpdate -= OnPauseCursorInput;
+
         if (optionsMenu != null)
         {
             optionsMenu.CloseFromPause();
         }
 
-        State = PauseMenuState.Closed;
         pauseVisualRoot.SetActive(false);
+        if (pauseInput != null)
+            pauseInput.EndNavigation();
 
-        if (pauseOwner != null)
+        if (State == PauseMenuState.Loading)
         {
-            pauseOwner.ReleasePause(this);
+            sceneTransition.enabled = false;
+            pauseDimmer.color = previousDimmerColor;
         }
-        pauseOwner = null;
+        State = PauseMenuState.Closed;
+
+        ReleaseOwnedPause();
 
         if (SceneManager.GetActiveScene() == pausedScene)
         {
@@ -179,10 +196,71 @@ public class PauseMenuController : MonoBehaviour
         resumeInputAfterFrame = Time.frameCount;
     }
 
+    private void ReleaseOwnedPause()
+    {
+        PauseManager owner = pauseOwner;
+        pauseOwner = null;
+
+        if (owner != null)
+            owner.ReleasePause(this);
+    }
+
+    private void OnPauseCursorInput()
+    {
+        // GameplayCursorのCキー操作があったときだけ、解除後の状態を更新する。
+        if (!Application.isFocused || !OwnsPauseCursor ||
+            Keyboard.current?.cKey.wasPressedThisFrame != true)
+            return;
+
+        // ゲーム側のカーソル切り替えは、ポーズ解除時に反映する。
+        previousCursorLock = Cursor.lockState;
+        previousCursorVisible = Cursor.visible;
+        HidePauseCursor();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && OwnsPauseCursor)
+            HidePauseCursor();
+    }
+
+    private static void HidePauseCursor()
+    {
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+    }
+
+    private async UniTask DispatchSceneTransition(string sceneName)
+    {
+        var cancellationToken = destroyCancellationToken;
+        do
+        {
+            // 表示を1フレーム描画し、次のフレームのUpdateより先にLoadSceneを有効にする。
+            await UniTask.NextFrame(PlayerLoopTiming.LastPreUpdate, cancellationToken: cancellationToken);
+            if (State != PauseMenuState.Loading)
+                return;
+
+            // LoadScene自身がR/T入力で遷移先を上書きするフレームは避ける。
+        } while (Keyboard.current is Keyboard keyboard &&
+                 (keyboard.rKey.wasPressedThisFrame || keyboard.tKey.wasPressedThisFrame));
+
+        Scene source = gameObject.scene;
+        if (sceneName == source.name || sceneName == source.path)
+            RestoreRetryBgmAfterLoad(source.path);
+
+        // 暗転と入力ロックを維持したまま、ロード要求の直前にポーズだけを解除する。
+        ReleaseOwnedPause();
+        sceneTransition.LoadSceneNext(sceneName);
+        sceneTransition.enabled = true;
+    }
+
     private void LateUpdate()
     {
-        if (IsPaused || !restorePlayerInput || Time.frameCount <= resumeInputAfterFrame ||
-            Keyboard.current?.spaceKey.isPressed == true)
+        // 待機時間0のLoadSceneはUpdateを1回だけ実行する。
+        if (sceneTransition.enabled)
+            sceneTransition.enabled = false;
+
+        if (IsPaused || !restorePlayerInput || Time.frameCount <= resumeInputAfterFrame)
         {
             return;
         }
@@ -211,6 +289,9 @@ public class PauseMenuController : MonoBehaviour
 
     public void HandleMenuButton()
     {
+        if (State == PauseMenuState.Loading)
+            return;
+
         if (IsPaused)
             ClosePauseMenu();
         else
@@ -220,6 +301,9 @@ public class PauseMenuController : MonoBehaviour
     // ○ボタン用
     public void HandleBackButton()
     {
+        if (State == PauseMenuState.Loading)
+            return;
+
         switch (State)
         {
             case PauseMenuState.Main:
@@ -341,6 +425,9 @@ public class PauseMenuController : MonoBehaviour
         string message,
         GameObject returnButton)
     {
+        if (State == PauseMenuState.Loading)
+            return;
+
         pendingSceneName = sceneName;
 
         lastSelectedMainButton =
@@ -359,32 +446,44 @@ public class PauseMenuController : MonoBehaviour
 
     public void ConfirmYes()
     {
-        if (string.IsNullOrWhiteSpace(
-                pendingSceneName))
-        {
-            Debug.LogError(
-                "遷移先のScene名が設定されていません。"
-            );
+        if (State != PauseMenuState.Confirm)
+            return;
 
+        if (string.IsNullOrWhiteSpace(pendingSceneName) || !Application.CanStreamedLevelBeLoaded(pendingSceneName))
+        {
+            Debug.LogError($"遷移先シーン '{pendingSceneName}' を読み込めません。", this);
             return;
         }
 
-        if (!Application.CanStreamedLevelBeLoaded(
-                pendingSceneName))
+        // ポーズ中に暗転へ切り替え、描画後にロードを開始する。
+        State = PauseMenuState.Loading;
+        previousDimmerColor = pauseDimmer.color;
+        pauseDimmer.color = Color.black;
+        confirmPanel.SetActive(false);
+        if (EventSystem.current != null)
+            EventSystem.current.SetSelectedGameObject(null);
+        DispatchSceneTransition(pendingSceneName).Forget();
+    }
+
+    private static void RestoreRetryBgmAfterLoad(string sourcePath)
+    {
+        SceneManager.sceneLoaded += OnSceneLoaded;
+
+        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            Debug.LogError(
-                $"Scene '{pendingSceneName}' を読み込めません。" +
-                "Build Settings / Build Profile に追加されているか確認してください。"
-            );
+            if (mode != LoadSceneMode.Single || scene.name == "LoadScene")
+                return;
 
-            return;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            BGMManager bgm = BGMManager.instance;
+            // ロード中のフェードが残っている場合や、再生が止まっている場合はBGMを再開する。
+            if (scene.path == sourcePath && bgm != null &&
+                bgm.TryGetComponent(out AudioSource audioSource) &&
+                (!audioSource.isPlaying || audioSource.volume < 1f))
+            {
+                bgm.ResumeBGM();
+            }
         }
-
-        ClosePauseMenu();
-
-        SceneManager.LoadScene(
-            pendingSceneName
-        );
     }
 
     public void CancelConfirmation()

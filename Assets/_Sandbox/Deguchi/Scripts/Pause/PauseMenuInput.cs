@@ -1,60 +1,54 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
+using UnityEngine.InputSystem.UI;
 
 [DefaultExecutionOrder(-100)]
 public class PauseMenuInput : MonoBehaviour
 {
-    [Header("Menu")]
-    [SerializeField]
-    private PauseMenuController pauseMenu;
+    [SerializeField] private PauseMenuController pauseMenu;
 
-    [SerializeField]
-    private bool useVirtualCursor = true;
+    private InputActionAsset actions;
+    private InputAction toggle;
+    private InputAction back;
+    private InputActionReference move;
+    private InputActionReference submit;
+    private InputSystemUIInputModule activeModule;
+    private ModuleActions previousActions;
+    private GameObject previousSelection;
 
-    [Header("Virtual Cursor")]
-    [SerializeField]
-    private Canvas cursorCanvas;
-
-    [SerializeField]
-    private RectTransform cursorVisual;
-
-    [SerializeField]
-    private float cursorSpeed = 900f;
-
-    [SerializeField]
-    [Range(0f, 1f)]
-    private float stickDeadZone = 0.2f;
-
-    private Vector2 cursorScreenPosition;
-
-    private bool cursorMode;
-
-    private PointerEventData pointerData;
-
-    private GameObject pointerPress;
-
-    private GameObject pointerDrag;
-
-    private Vector2 previousPointerPosition;
-
-    private InputAction pauseAction;
-
-    private void Start()
+    private void Awake()
     {
-        pauseAction = InputSystem.actions?.FindAction("PauseMenu/Toggle");
+        actions = ScriptableObject.CreateInstance<InputActionAsset>();
+        InputActionMap map = actions.AddActionMap("PauseMenu");
 
-        cursorScreenPosition =
-            new Vector2(
-                Screen.width * 0.5f,
-                Screen.height * 0.5f
-            );
+        toggle = map.AddAction("Toggle", InputActionType.Button, "<Gamepad>/start");
+        back = map.AddAction("Back", InputActionType.Button, "<Gamepad>/buttonEast");
 
-        UpdateCursorVisual();
+        InputAction navigate = map.AddAction("Navigate", InputActionType.Value,
+            "<Gamepad>/leftStick", expectedControlLayout: "Vector2");
+        navigate.AddBinding("<Gamepad>/dpad");
+        navigate.AddBinding("<Gamepad>/rightStick");
+        InputAction confirm = map.AddAction("Submit", InputActionType.Button, "<Gamepad>/buttonSouth");
 
-        EnterNavigationMode();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        toggle.AddBinding("<Keyboard>/p");
+        back.AddBinding("<Keyboard>/backspace");
+        navigate.AddCompositeBinding("2DVector")
+            .With("Up", "<Keyboard>/upArrow")
+            .With("Down", "<Keyboard>/downArrow")
+            .With("Left", "<Keyboard>/leftArrow")
+            .With("Right", "<Keyboard>/rightArrow");
+        confirm.AddBinding("<Keyboard>/enter");
+#endif
+
+        move = InputActionReference.Create(navigate);
+        submit = InputActionReference.Create(confirm);
+    }
+
+    private void OnEnable()
+    {
+        toggle.Enable();
     }
 
     private void Update()
@@ -62,457 +56,120 @@ public class PauseMenuInput : MonoBehaviour
         if (pauseMenu == null)
             return;
 
-        if (pauseAction?.WasPressedThisFrame() == true)
-        {
+        if (toggle.WasPressedThisFrame())
             pauseMenu.HandleMenuButton();
-            EnterNavigationMode();
-            return;
-        }
-
-        if (!pauseMenu.IsPaused)
-        {
-            if (cursorMode)
-            {
-                EnterNavigationMode();
-            }
-            return;
-        }
-
-        if (Gamepad.current?.buttonEast.wasPressedThisFrame == true)
-        {
+        else if (pauseMenu.IsPaused && back.WasPressedThisFrame())
             pauseMenu.HandleBackButton();
-            EnterNavigationMode();
-            return;
+    }
+
+    internal bool BeginNavigation()
+    {
+        EventSystem eventSystem = EventSystem.current;
+        if (eventSystem == null)
+        {
+            var holder = new GameObject("Pause Menu EventSystem");
+            holder.transform.SetParent(transform, false);
+            eventSystem = holder.AddComponent<EventSystem>();
+            holder.AddComponent<InputSystemUIInputModule>();
         }
 
-        // Production scenes use InputSystemUIInputModule for submit and pointer input.
-        if (useVirtualCursor)
+        var module = eventSystem.currentInputModule as InputSystemUIInputModule
+            ?? eventSystem.GetComponent<InputSystemUIInputModule>();
+        if (module == null || !module.isActiveAndEnabled)
+            return false;
+
+        // „Éù„Éº„Ç∫‰∏≠„Å†„Åë„ÄÅ„Åì„ÅÆ„É¢„Ç∏„É•„Éº„É´„ÅÆÂÖ•ÂäõÂèÇÁÖß„ÇíÂ∑Æ„ÅóÊõø„Åà„Çã„ÄÇ
+        activeModule = module;
+        previousSelection = eventSystem.currentSelectedGameObject;
+        previousActions = new ModuleActions(module);
+        new ModuleActions(move, submit).Apply(module);
+        back.Enable();
+        return true;
+    }
+
+    internal void EndNavigation()
+    {
+        back.Disable();
+        if (activeModule != null)
         {
-            HandleNavigationMode();
-            HandleStickCursor();
-            HandleCrossButton();
+            previousActions.Apply(activeModule);
+            EventSystem eventSystem = EventSystem.current;
+            if (eventSystem != null && eventSystem.gameObject == activeModule.gameObject &&
+                previousSelection != null && previousSelection.activeInHierarchy)
+            {
+                eventSystem.SetSelectedGameObject(previousSelection);
+            }
         }
+
+        activeModule = null;
+        previousActions = default;
+        previousSelection = null;
     }
 
     private void OnDisable()
     {
-        EnterNavigationMode();
+        toggle.Disable();
         if (pauseMenu != null && pauseMenu.isActiveAndEnabled)
-        {
             pauseMenu.ClosePauseMenu();
-        }
+
+        EndNavigation();
     }
 
-    private void HandleNavigationMode()
+    private void OnDestroy()
     {
-        Gamepad pad = Gamepad.current;
-
-        if (pad == null)
-            return;
-
-        Vector2 dpad =
-            pad.dpad.ReadValue();
-
-        if (dpad.sqrMagnitude > 0.25f)
-        {
-            EnterNavigationMode();
-        }
+        Destroy(move);
+        Destroy(submit);
+        Destroy(actions);
     }
 
-    // -------------------------
-    // ç∂ÉXÉeÉBÉbÉNÉJÅ[É\Éã
-    // -------------------------
-
-    private void HandleStickCursor()
+    private readonly struct ModuleActions
     {
-        Gamepad pad = Gamepad.current;
+        private readonly InputActionReference point;
+        private readonly InputActionReference leftClick;
+        private readonly InputActionReference middleClick;
+        private readonly InputActionReference rightClick;
+        private readonly InputActionReference scrollWheel;
+        private readonly InputActionReference trackedPosition;
+        private readonly InputActionReference trackedOrientation;
+        private readonly InputActionReference move;
+        private readonly InputActionReference submit;
+        private readonly InputActionReference cancel;
+        private readonly bool deselectOnBackgroundClick;
 
-        if (pad == null)
-            return;
-
-        Vector2 stick =
-            pad.leftStick.ReadValue();
-
-        if (stick.magnitude < stickDeadZone)
-            return;
-
-        EnterCursorMode();
-
-        cursorScreenPosition +=
-            stick *
-            cursorSpeed *
-            Time.unscaledDeltaTime;
-
-        cursorScreenPosition.x =
-            Mathf.Clamp(
-                cursorScreenPosition.x,
-                0f,
-                Screen.width
-            );
-
-        cursorScreenPosition.y =
-            Mathf.Clamp(
-                cursorScreenPosition.y,
-                0f,
-                Screen.height
-            );
-
-        UpdateCursorVisual();
-
-        SelectObjectUnderCursor();
-    }
-
-    private void UpdateCursorVisual()
-    {
-        if (cursorVisual == null ||
-            cursorCanvas == null)
+        public ModuleActions(InputSystemUIInputModule module)
         {
-            return;
+            point = module.point;
+            leftClick = module.leftClick;
+            middleClick = module.middleClick;
+            rightClick = module.rightClick;
+            scrollWheel = module.scrollWheel;
+            trackedPosition = module.trackedDevicePosition;
+            trackedOrientation = module.trackedDeviceOrientation;
+            move = module.move;
+            submit = module.submit;
+            cancel = module.cancel;
+            deselectOnBackgroundClick = module.deselectOnBackgroundClick;
         }
 
-        RectTransform canvasRect =
-            cursorCanvas.transform
-                as RectTransform;
-
-        if (canvasRect == null)
-            return;
-
-        if (RectTransformUtility
-            .ScreenPointToLocalPointInRectangle(
-                canvasRect,
-                cursorScreenPosition,
-                null,
-                out Vector2 localPoint))
+        public ModuleActions(InputActionReference move, InputActionReference submit) : this()
         {
-            cursorVisual.localPosition =
-                localPoint;
-        }
-    }
-
-    // -------------------------
-    // ÉJÅ[É\Éãâ∫ÇÃUIÇëIë
-    // -------------------------
-
-    private void SelectObjectUnderCursor()
-    {
-        if (!TryRaycast(
-                out RaycastResult hit))
-        {
-            return;
+            this.move = move;
+            this.submit = submit;
         }
 
-        Selectable selectable =
-            hit.gameObject
-                .GetComponentInParent<Selectable>();
-
-        if (selectable == null)
-            return;
-
-        if (!selectable.IsInteractable())
-            return;
-
-        EventSystem.current
-            .SetSelectedGameObject(
-                selectable.gameObject
-            );
-    }
-
-    // -------------------------
-    // Å~
-    // -------------------------
-
-    private void HandleCrossButton()
-    {
-        Gamepad pad = Gamepad.current;
-
-        if (pad == null)
-            return;
-
-        // è\éöÉLÅ[ëÄçÏ
-        if (!cursorMode)
+        public void Apply(InputSystemUIInputModule module)
         {
-            if (pad.buttonSouth
-                .wasPressedThisFrame)
-            {
-                SubmitSelected();
-            }
-
-            return;
-        }
-
-        // âºëzÉJÅ[É\ÉãëÄçÏ
-        if (pad.buttonSouth.wasPressedThisFrame)
-        {
-            PointerDown();
-        }
-
-        if (pad.buttonSouth.isPressed)
-        {
-            PointerDrag();
-        }
-
-        if (pad.buttonSouth.wasReleasedThisFrame)
-        {
-            PointerUp();
-        }
-    }
-
-    // -------------------------
-    // è\éöÉLÅ[ëIëéûÇÃåàíË
-    // -------------------------
-
-    private void SubmitSelected()
-    {
-        if (EventSystem.current == null)
-            return;
-
-        GameObject selected =
-            EventSystem.current
-                .currentSelectedGameObject;
-
-        if (selected == null)
-            return;
-
-        BaseEventData data =
-            new BaseEventData(
-                EventSystem.current
-            );
-
-        ExecuteEvents.Execute(
-            selected,
-            data,
-            ExecuteEvents.submitHandler
-        );
-    }
-
-    // -------------------------
-    // âºëzÉ}ÉEÉX Down
-    // -------------------------
-
-    private void PointerDown()
-    {
-        if (!TryRaycast(
-                out RaycastResult hit))
-        {
-            return;
-        }
-
-        pointerData =
-            CreatePointerData();
-
-        pointerData.pointerCurrentRaycast =
-            hit;
-
-        pointerData.pointerPressRaycast =
-            hit;
-
-        pointerData.pressPosition =
-            cursorScreenPosition;
-
-        GameObject target =
-            hit.gameObject;
-
-        pointerPress =
-            ExecuteEvents.ExecuteHierarchy(
-                target,
-                pointerData,
-                ExecuteEvents.pointerDownHandler
-            );
-
-        if (pointerPress == null)
-        {
-            pointerPress =
-                ExecuteEvents
-                    .GetEventHandler<
-                        IPointerClickHandler
-                    >(target);
-        }
-
-        pointerData.pointerPress =
-            pointerPress;
-
-        pointerData.rawPointerPress =
-            target;
-
-        pointerDrag =
-            ExecuteEvents
-                .GetEventHandler<IDragHandler>(
-                    target
-                );
-
-        pointerData.pointerDrag =
-            pointerDrag;
-
-        if (pointerDrag != null)
-        {
-            ExecuteEvents.Execute(
-                pointerDrag,
-                pointerData,
-                ExecuteEvents.beginDragHandler
-            );
-        }
-
-        previousPointerPosition =
-            cursorScreenPosition;
-    }
-
-    // -------------------------
-    // âºëzÉ}ÉEÉX Drag
-    // -------------------------
-
-    private void PointerDrag()
-    {
-        if (pointerData == null ||
-            pointerDrag == null)
-        {
-            return;
-        }
-
-        pointerData.position =
-            cursorScreenPosition;
-
-        pointerData.delta =
-            cursorScreenPosition -
-            previousPointerPosition;
-
-        ExecuteEvents.Execute(
-            pointerDrag,
-            pointerData,
-            ExecuteEvents.dragHandler
-        );
-
-        previousPointerPosition =
-            cursorScreenPosition;
-    }
-
-    // -------------------------
-    // âºëzÉ}ÉEÉX Up
-    // -------------------------
-
-    private void PointerUp(bool allowClick = true)
-    {
-        if (pointerData == null)
-            return;
-
-        pointerData.position =
-            cursorScreenPosition;
-
-        if (pointerPress != null)
-        {
-            ExecuteEvents.Execute(
-                pointerPress,
-                pointerData,
-                ExecuteEvents.pointerUpHandler
-            );
-        }
-
-        GameObject clickHandler = null;
-
-        if (allowClick && TryRaycast(
-                out RaycastResult hit))
-        {
-            clickHandler =
-                ExecuteEvents
-                    .GetEventHandler<
-                        IPointerClickHandler
-                    >(hit.gameObject);
-        }
-
-        if (pointerPress != null &&
-            pointerPress == clickHandler)
-        {
-            ExecuteEvents.Execute(
-                pointerPress,
-                pointerData,
-                ExecuteEvents.pointerClickHandler
-            );
-        }
-
-        if (pointerDrag != null)
-        {
-            ExecuteEvents.Execute(
-                pointerDrag,
-                pointerData,
-                ExecuteEvents.endDragHandler
-            );
-        }
-
-        pointerPress = null;
-        pointerDrag = null;
-        pointerData = null;
-    }
-
-    // -------------------------
-    // Raycast
-    // -------------------------
-
-    private bool TryRaycast(
-        out RaycastResult hit)
-    {
-        hit = default;
-
-        if (EventSystem.current == null)
-            return false;
-
-        PointerEventData data =
-            CreatePointerData();
-
-        List<RaycastResult> results =
-            new List<RaycastResult>();
-
-        EventSystem.current.RaycastAll(
-            data,
-            results
-        );
-
-        if (results.Count == 0)
-            return false;
-
-        hit = results[0];
-
-        return true;
-    }
-
-    private PointerEventData CreatePointerData()
-    {
-        PointerEventData data =
-            new PointerEventData(
-                EventSystem.current
-            );
-
-        data.position =
-            cursorScreenPosition;
-
-        data.button =
-            PointerEventData.InputButton.Left;
-
-        return data;
-    }
-
-    // -------------------------
-    // ÉÇÅ[Éhêÿë÷
-    // -------------------------
-
-    private void EnterNavigationMode()
-    {
-        PointerUp(allowClick: false);
-        cursorMode = false;
-
-        if (cursorVisual != null)
-        {
-            cursorVisual.gameObject
-                .SetActive(false);
-        }
-    }
-
-    private void EnterCursorMode()
-    {
-        cursorMode = true;
-
-        if (cursorVisual != null)
-        {
-            cursorVisual.gameObject
-                .SetActive(true);
+            module.deselectOnBackgroundClick = deselectOnBackgroundClick;
+            module.point = point;
+            module.leftClick = leftClick;
+            module.middleClick = middleClick;
+            module.rightClick = rightClick;
+            module.scrollWheel = scrollWheel;
+            module.trackedDevicePosition = trackedPosition;
+            module.trackedDeviceOrientation = trackedOrientation;
+            module.move = move;
+            module.submit = submit;
+            module.cancel = cancel;
         }
     }
 }

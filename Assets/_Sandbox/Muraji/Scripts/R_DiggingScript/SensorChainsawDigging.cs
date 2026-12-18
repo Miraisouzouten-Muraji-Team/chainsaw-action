@@ -2211,4 +2211,3 @@ public class SensorChainsawDigging : MonoBehaviour
     [SerializeField, HideInInspector] private float movementContactDamageMultiplier = 0.3f;
 #endif
 }
-

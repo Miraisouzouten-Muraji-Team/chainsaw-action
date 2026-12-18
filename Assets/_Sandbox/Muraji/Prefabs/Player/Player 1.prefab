@@ -1546,7 +1546,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSoundPlayer
   soundData: {fileID: 11400000, guid: 8549ab6bf6790014b95239a7eb80868f, type: 2}
   gimmickSoundData: {fileID: 11400000, guid: 8de12b94f33bbd5459fe2090fadd26cb, type: 2}
-  outputMixerGroup: {fileID: 0}
+  outputMixerGroup: {fileID: -828009979096270475, guid: c55c681a368dbf345b67114be79d4a62, type: 2}
 --- !u!114 &5952893495656786395
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1561,7 +1561,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerBonusDiggingDissolve
   effectPrefab: {fileID: 600923936045920417, guid: 02216b8b9a5602d49bca7a8a7c43088d, type: 3}
   attachPoint: {fileID: 2542484686250553154}
-  dissolveSeconds: 1
   dissolveProperty: _Dissolve
 --- !u!114 &3801874579783274043
 MonoBehaviour:

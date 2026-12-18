@@ -113412,6 +113412,18 @@ PrefabInstance:
       propertyPath: m_Center.y
       value: -27.53949
       objectReference: {fileID: 0}
+    - target: {fileID: 7042631805170025012, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: fadeGroup
+      value: 
+      objectReference: {fileID: 1566857827}
+    - target: {fileID: 7042631805170025012, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: stageData
+      value: 
+      objectReference: {fileID: 11400000, guid: 71689242fd126e44db3e7929ebcd4547, type: 2}
+    - target: {fileID: 7042631805170025012, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: playerCamera
+      value: 
+      objectReference: {fileID: 703966301}
     - target: {fileID: 7046549722495819202, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0.91

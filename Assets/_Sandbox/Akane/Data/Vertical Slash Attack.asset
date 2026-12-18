@@ -13,10 +13,10 @@ MonoBehaviour:
   m_Name: Vertical Slash Attack
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossAttackDefinition
   type: 3
-  range: 8
+  range: 6
   usePreferredDistance: 1
   minPreferredDistance: 1.5
-  maxPreferredDistance: 4
+  maxPreferredDistance: 3.5
   distanceTolerance: 0.15
   recoveryTime: 0.1
   knockbackPower: 8

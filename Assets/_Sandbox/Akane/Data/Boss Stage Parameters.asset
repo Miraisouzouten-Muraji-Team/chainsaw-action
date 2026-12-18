@@ -12,14 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6211174c183e4dd1baec7b997acad21f, type: 3}
   m_Name: Boss Stage Parameters
   m_EditorClassIdentifier: Assembly-CSharp::Project.InGame.Boss.BossParameters
-  maxHealth: 2500
-  shieldMaxHealth: 500
-  shieldRespawnTime: 20
+  maxHealth: 2300
+  shieldMaxHealth: 350
+  shieldRespawnTime: 25
   attackPower: 45
   idleDuration: 1.25
-  moveSpeed: 15
+  moveSpeed: 12
   noShieldIdleDuration: 0.75
-  noShieldMoveSpeed: 12
+  noShieldMoveSpeed: 16
   blockedMoveTime: 0.5
   maxDistanceAdjustmentTime: 12
   turnDeadZone: 0.5

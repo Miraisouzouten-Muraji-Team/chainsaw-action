@@ -16,13 +16,21 @@ MonoBehaviour:
   range: 50
   usePreferredDistance: 1
   minPreferredDistance: 2
-  maxPreferredDistance: 3
+  maxPreferredDistance: 17
   distanceTolerance: 0.15
-  recoveryTime: 0.1
+  recoveryTime: 0.5
   knockbackPower: 12
   animatorState: ShieldBash
   noShieldAnimatorState: 
   useAnimationEvents: 1
+  preparationEffect:
+    prefab: {fileID: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    lifetime: 3
+  activeEffect:
+    prefab: {fileID: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    lifetime: 3
   parameters:
     rid: 6889452243276005458
   references:

@@ -15,8 +15,8 @@ MonoBehaviour:
   type: 1
   range: 50
   usePreferredDistance: 1
-  minPreferredDistance: 10
-  maxPreferredDistance: 20
+  minPreferredDistance: 9
+  maxPreferredDistance: 15
   distanceTolerance: 0.15
   recoveryTime: 0.1
   knockbackPower: 9
@@ -45,7 +45,7 @@ MonoBehaviour:
         returnDelay: 1
         returnMaxSpeed: 30
         returnDistance: 0.12
-        arcHeight: 7
+        arcHeight: 8
         minVerticalSpeed: 1
         landingEffect:
           prefab: {fileID: 9099900020627513181, guid: cfe00b9d3078b30449f7bde0c020aee0, type: 3}

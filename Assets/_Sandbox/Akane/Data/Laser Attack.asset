@@ -48,11 +48,11 @@ MonoBehaviour:
           preparationTime: 0.5
           shotCount: 5
           speed: 15
-          aimWidth: 3
+          aimWidth: 2
           damageMultiplier: 0.2
         unshielded:
           preparationTime: 0.1
           shotCount: 8
           speed: 20
-          aimWidth: 5
-          damageMultiplier: 0.1
+          aimWidth: 1
+          damageMultiplier: 0.2

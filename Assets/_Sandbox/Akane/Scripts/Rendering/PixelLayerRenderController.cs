@@ -38,8 +38,8 @@ namespace Project.Rendering.Pixel
         [Header("Pixel Rendering")]
         [SerializeField] private bool _pixelRenderingEnabled = true;
 
-        [Tooltip("Experimental: reuse identical main-light shadow maps across game capture cameras. Unmatched cameras render their own shadows.")]
-        [SerializeField] private bool _shareMainLightShadows = false;
+        [Tooltip("Reuse identical main-light shadow maps across the game cameras. Unmatched cameras render their own shadows.")]
+        [SerializeField] private bool _shareMainLightShadows = true;
 
         private RenderTexture _nearTexture;
         private RenderTexture _middleTexture;
@@ -111,18 +111,21 @@ namespace Project.Rendering.Pixel
 
         private void SyncCaptureCamerasBeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
-            // 追従・揺れが確定したカメラと、背景を描くCaptureの投影をそろえる。
-            if (!_initialized || !_pixelRenderingEnabled || !cameras.Contains(_mainCamera))
+            if (!_initialized || !_pixelRenderingEnabled)
                 return;
 
+            // Unity can render the offscreen captures before the display camera in a separate context.
+            bool hasMain = cameras.Contains(_mainCamera);
+            bool hasCaptures = cameras.Contains(_nearCamera) && cameras.Contains(_middleCamera) &&
+                cameras.Contains(_farCamera);
+            if (!hasMain && !hasCaptures)
+                return;
+
+            // 追従・揺れが確定したカメラと、背景を描くCaptureの投影をそろえる。
             SyncAllCaptureCameras();
 
-            // Only opt in if every member of the game camera group participates in this context.
-            if (_shareMainLightShadows && cameras.Contains(_nearCamera) &&
-                cameras.Contains(_middleCamera) && cameras.Contains(_farCamera))
-            {
-                PixelMainLightShadowSharing.RegisterGroup(_mainCamera, _nearCamera, _middleCamera, _farCamera);
-            }
+            if (_shareMainLightShadows)
+                PixelMainLightShadowSharing.RegisterGroup(_mainCamera, _nearCamera, _middleCamera, _farCamera, hasCaptures, hasMain);
         }
 
         /// <summary>
@@ -283,8 +286,17 @@ namespace Project.Rendering.Pixel
             if (captureCamera.depth != _mainCamera.depth + depthOffset)
                 captureCamera.depth = _mainCamera.depth + depthOffset;
 
+            // Native shadow culling also derives cascade bounds from camera properties.
+            if (captureCamera.aspect != _mainCamera.aspect)
+                captureCamera.aspect = _mainCamera.aspect;
+            if (!captureCamera.worldToCameraMatrix.Equals(_mainCamera.worldToCameraMatrix))
+                captureCamera.worldToCameraMatrix = _mainCamera.worldToCameraMatrix;
+
             if (!captureCamera.projectionMatrix.Equals(projection))
                 captureCamera.projectionMatrix = projection;
+
+            if (!captureCamera.cullingMatrix.Equals(_mainCamera.cullingMatrix))
+                captureCamera.cullingMatrix = _mainCamera.cullingMatrix;
         }
 
         private static uint GetRenderingLayerMask(int index)

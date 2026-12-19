@@ -131973,11 +131973,11 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 53.99
+      value: 811.6
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 6.59
+      value: 46.8
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.z
@@ -132015,6 +132015,10 @@ PrefabInstance:
       propertyPath: arrivalPoint
       value: 
       objectReference: {fileID: 1416655478}
+    - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
+      propertyPath: moveDuration
+      value: 5
+      objectReference: {fileID: 0}
     - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: targetPlayerCamera
       value: 

@@ -40,6 +40,7 @@ namespace Project.InGame.Boss
 
         [Header("表示内容")]
         [SerializeField] private bool showVerticalSlashPreview = true;
+        [SerializeField] private bool showThrustMesh = false;
         [SerializeField] private bool showInSceneView = true;
         [SerializeField] private bool showInGameView = true;
 
@@ -57,10 +58,10 @@ namespace Project.InGame.Boss
         private BossHitboxDebugContent content = BossHitboxDebugContent.Both;
 
         public BossHitboxDebugContent Content => content;
-
         public BossHitboxDebugScope Scope => scope;
         public BossHitboxDebugTiming Timing => timing;
         public bool ShowVerticalSlashPreview => showVerticalSlashPreview;
+        public bool ShowThrustMesh => showThrustMesh;
         public bool ShowInSceneView => showInSceneView;
         public bool ShowInGameView => showInGameView;
         public float MomentDuration => momentDuration;
@@ -68,5 +69,14 @@ namespace Project.InGame.Boss
         public Color ActiveColor => activeColor;
         public Color InactiveColor => inactiveColor;
         public Color PreviewColor => previewColor;
+
+        /// <summary>
+        /// 突きの攻撃判定メッシュを表示するか判定する。
+        /// </summary>
+        public bool ShouldShowThrustMesh =>
+            scope != BossHitboxDebugScope.None &&
+            content != BossHitboxDebugContent.PreviewOnly &&
+            showInGameView &&
+            showThrustMesh;
     }
 }

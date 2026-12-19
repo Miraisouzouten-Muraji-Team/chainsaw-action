@@ -47,6 +47,7 @@ namespace Project.InGame.Boss
         private Vector3 thrustScale;
         private BossThrustParameters thrustSettings;
         private Matrix4x4 previousThrustPose;
+        private BossHitboxDebugSettings debugSettings;
 
 #if UNITY_EDITOR
         internal readonly BossHitboxSnapshot DebugSweep = new();
@@ -61,14 +62,19 @@ namespace Project.InGame.Boss
             hitbox = GetComponent<BossAttackHitbox>();
             boss = GetComponentInParent<BossController>();
             bladeCollider = GetComponent<BoxCollider>();
+
+            debugSettings = GetComponentInParent<BossHitboxDebugSettings>();
+
             if (thrustMesh != null)
             {
                 thrustRenderer = thrustMesh.GetComponent<Renderer>();
                 thrustOffset = thrustMesh.transform.localPosition;
                 thrustScale = thrustMesh.transform.localScale;
+
                 if (thrustMesh.sharedMesh is { isReadable: true } mesh)
                     mesh.GetVertices(thrustVertices);
             }
+
             EndWindow();
         }
 
@@ -78,15 +84,28 @@ namespace Project.InGame.Boss
         internal void BeginWindow(BossAttackDefinition definition)
         {
             activeAttack = definition.Type;
+
             thrustSettings = activeAttack == BossAttackType.Thrust
-                ? definition.GetParameters<BossThrustParameters>() : null;
+                ? definition.GetParameters<BossThrustParameters>()
+                : null;
+
             previousBox = new BossAttackBox(bladeCollider);
             hasPreviousPose = true;
+
             if (activeAttack == BossAttackType.Thrust && thrustVertices.Count > 0)
             {
                 previousThrustPose = UpdateThrustPose();
+
                 if (thrustRenderer != null)
-                    thrustRenderer.enabled = true;
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    thrustRenderer.enabled =
+                        debugSettings != null &&
+                        debugSettings.ShouldShowThrustMesh;
+#else
+            thrustRenderer.enabled = false;
+#endif
+                }
             }
         }
 

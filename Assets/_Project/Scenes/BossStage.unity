@@ -5056,6 +5056,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 2
+  _fixedBounds: 0
 --- !u!1001 &15890472
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -10350,6 +10351,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 2
+  _fixedBounds: 0
 --- !u!4 &239557175
 Transform:
   m_ObjectHideFlags: 0
@@ -15519,6 +15521,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 0
+  _fixedBounds: 0
 --- !u!1001 &315554143
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -20963,6 +20966,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 2
+  _fixedBounds: 0
 --- !u!4 &433430076 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 169385903611086587, guid: db4111ca2698d3c469a020e833fe953e, type: 3}
@@ -26775,6 +26779,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!23 &660260908
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -37750,6 +37755,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 2
+  _fixedBounds: 0
 --- !u!225 &1052617450 stripped
 CanvasGroup:
   m_CorrespondingSourceObject: {fileID: 2386757191086093469, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
@@ -58726,6 +58732,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 3
+  _fixedBounds: 0
 --- !u!1 &1262489121
 GameObject:
   m_ObjectHideFlags: 0
@@ -64272,6 +64279,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!1 &1438135517
 GameObject:
   m_ObjectHideFlags: 0
@@ -64455,6 +64463,10 @@ PrefabInstance:
       propertyPath: maxHealth
       value: 2700
       objectReference: {fileID: 0}
+    - target: {fileID: 6700451992399797503, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: m_Enabled
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: player
       value: 
@@ -64521,7 +64533,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 42e14f2e1e87ac748ac640938933eb6a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LocalMotionFreeze
-  freezeDuration: 4
+  freezeDuration: 2
   freezeOnEnable: 1
   pauseBossActions: 1
   includeChildren: 1
@@ -64923,6 +64935,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!4 &1514493372 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5536155622025955733, guid: abe85545f8096504a91e8c781839c548, type: 3}
@@ -75365,6 +75378,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 2
+  _fixedBounds: 0
 --- !u!1 &1764246317
 GameObject:
   m_ObjectHideFlags: 0
@@ -75561,6 +75575,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!1 &1840522928
 GameObject:
   m_ObjectHideFlags: 0

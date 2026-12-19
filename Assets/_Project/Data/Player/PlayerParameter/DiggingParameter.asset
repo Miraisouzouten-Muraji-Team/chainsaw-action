@@ -33,7 +33,7 @@ MonoBehaviour:
   ceilingTipContactTolerance: 0.05
   wallAndCeilingTipInset: 1.25
   enemyEvadeTime: 0.5
-  movementEnemyDiggingBufferSeconds: 0.2
+  movementEnemyDiggingBufferSeconds: 0.35
   movementEnemyDiggingBufferExtraReach: 0.5
   enemyTipInsetDistance: 1
   enemyTipInsetSeconds: 0.5

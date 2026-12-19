@@ -2088,6 +2088,11 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 4725536114988490955, guid: 47c10135b5c676e429f166cfe248df65, type: 3}
   m_PrefabInstance: {fileID: 884586928}
   m_PrefabAsset: {fileID: 0}
+--- !u!4 &985473653 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 3833384375502994289, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+  m_PrefabInstance: {fileID: 1438884989}
+  m_PrefabAsset: {fileID: 0}
 --- !u!225 &1052617450 stripped
 CanvasGroup:
   m_CorrespondingSourceObject: {fileID: 2386757191086093469, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
@@ -3189,6 +3194,10 @@ PrefabInstance:
       propertyPath: parameters
       value: 
       objectReference: {fileID: 11400000, guid: 394b249d9263471c9a5442736796bdf8, type: 2}
+    - target: {fileID: 7681428011657913341, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      propertyPath: debugAttackSelection
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 8411000464735059551, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       propertyPath: m_Name
       value: TestBoss
@@ -3196,6 +3205,9 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: 3833384375502994289, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1596396581}
     - targetCorrespondingSourceObject: {fileID: 5383354769391764465, guid: ccf6d003dd9409b40a27da94f76674e1, type: 3}
       insertIndex: -1
       addedObject: {fileID: 476732243}
@@ -3779,6 +3791,76 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
+--- !u!1001 &1596396580
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 985473653}
+    m_Modifications:
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0.77
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 1.39
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 0.9980973
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: -0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: -0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0.061658274
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 7.07
+      objectReference: {fileID: 0}
+    - target: {fileID: 8793005171546104413, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+      propertyPath: m_Name
+      value: PF_BossHoverJet
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+--- !u!4 &1596396581 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 4002540816851284432, guid: 7604227e0570ad640b092fed469eefe6, type: 3}
+  m_PrefabInstance: {fileID: 1596396580}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &1703996680
 PrefabInstance:
   m_ObjectHideFlags: 0

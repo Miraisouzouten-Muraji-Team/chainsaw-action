@@ -1040,7 +1040,7 @@ public class StageSelectController : MonoBehaviour
         // 移動先のカードを取得する。
         StageCardView selectedCard = FindCard(selectedIndex);
 
-        if (selectedCard == null)
+        if(selectedCard == null)
         {
             Debug.LogError(
                 "決定対象のカードが見つかりません。",
@@ -1048,8 +1048,7 @@ public class StageSelectController : MonoBehaviour
 
             return;
         }
-
-        if (lockMessageText != null)
+        if(lockMessageText != null)
         {
             lockMessageText.gameObject.SetActive(false);
         }

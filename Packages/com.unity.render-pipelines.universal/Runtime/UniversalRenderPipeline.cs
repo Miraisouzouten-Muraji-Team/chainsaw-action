@@ -557,6 +557,7 @@ namespace UnityEngine.Rendering.Universal
         /// <typeparam name="RequestData"></typeparam>
         protected override void ProcessRenderRequests<RequestData>(ScriptableRenderContext context, Camera camera, RequestData renderRequest)
         {
+            using var pixelShadowScope = PixelMainLightShadowSharing.RenderRequestScope.Suspend();
             StandardRequest standardRequest = renderRequest as StandardRequest;
             SingleCameraRequest singleRequest = renderRequest as SingleCameraRequest;
 

@@ -42,7 +42,7 @@ namespace UnityEngine.Rendering.Universal.Internal
 
 
         // RenderGraph textures are camera-local. Only an imported, renderer-owned RTHandle
-        // can be shared across the explicitly registered cameras in one rendering context.
+        // can be shared across the explicitly registered cameras in one frame.
         private RTHandle m_PixelSharedShadowmap;
         private static readonly ProfilingSampler s_ReusePixelShadowSampler = new("Reuse Pixel Main Light Shadowmap");
         private static readonly ShadowSliceData[] s_PixelSharedSlices = new ShadowSliceData[k_MaxCascades];
@@ -122,7 +122,8 @@ namespace UnityEngine.Rendering.Universal.Internal
         private bool CanReusePixelShadow(UniversalCameraData cameraData, UniversalLightData lightData, UniversalShadowData shadowData)
         {
             if (s_PixelSharedTexture == null || s_PixelSharedCamera == null ||
-                s_PixelSharedCamera == cameraData.camera || s_PixelSharedTexture.rt == null)
+                s_PixelSharedCamera == cameraData.camera || s_PixelSharedTexture.rt == null ||
+                !s_PixelSharedTexture.rt.IsCreated())
                 return false;
 
             Camera camera = cameraData.camera;
@@ -649,7 +650,8 @@ namespace UnityEngine.Rendering.Universal.Internal
 
             bool canShare = CanSharePixelShadow(cameraData, lightData);
             bool reuse = canShare && CanReusePixelShadow(cameraData, lightData, shadowData);
-            bool produce = canShare && s_PixelSharedTexture == null;
+            bool produce = canShare && PixelMainLightShadowSharing.CanProduce(cameraData.camera) &&
+                s_PixelSharedTexture == null;
             TextureHandle shadowTexture;
 
             using (var builder = graph.AddRasterRenderPass<PassData>(

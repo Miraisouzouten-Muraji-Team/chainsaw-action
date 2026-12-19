@@ -132017,7 +132017,7 @@ PrefabInstance:
       objectReference: {fileID: 1416655478}
     - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: moveDuration
-      value: 5
+      value: 4
       objectReference: {fileID: 0}
     - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: targetPlayerCamera

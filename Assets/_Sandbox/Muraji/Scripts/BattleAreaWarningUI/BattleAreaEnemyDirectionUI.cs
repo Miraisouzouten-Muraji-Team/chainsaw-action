@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -11,15 +12,20 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
 {
     private const string ENEMY_LAYER = "Enemy";
     private const string WARNING_PIVOT_NAME = "Pivot";
-    private const string DAMAGE_POPUP_CANVAS_NAME = "Damage Popup Canvas";
+    private const string CLOSE_GATE_NAME = "Close_ShutterGate";
+
+    // 現行のShutterDoorGimmickは開閉の最終位置に到達した後にdoorOpenedをtrueにする。
+    // 閉じる扉も同じGimmickを使用するが完了状態の公開APIがないため、読み取り専用で参照する。
+    // フィールドを変更したり、扉自身のスクリプトを変更したりしない。
+    private static readonly FieldInfo DoorTravelCompletedField =
+        typeof(ShutterDoorGimmick).GetField("doorOpened", BindingFlags.Instance | BindingFlags.NonPublic);
     private const float CONTAINMENT_TOLERANCE_SQUARED = 0.000001f;
-    private const float FULL_SCREEN_TOLERANCE = 1f;
 
     [Header("バトルエリア")]
-    [Tooltip("指定オブジェクトが中にあるエリアだけを対象にします。既存の3D Box Colliderなどを登録してください。")]
+    [Tooltip("指定オブジェクトが中にあり、閉鎖用の扉がある場合は閉鎖が完了したエリアだけを対象にします。既存の3D Box Colliderなどを登録してください。")]
     [SerializeField] private Collider[] battleAreas = Array.Empty<Collider>();
 
-    [Tooltip("このオブジェクトの原点がエリアに入ると表示を開始します。プレイヤー本体や、プレイヤーの足元に置いた空オブジェクトなどを指定してください。")]
+    [Tooltip("このオブジェクトの原点でエリアへの進入を判定し、扉が閉まりきった後から表示します。プレイヤー本体や、プレイヤーの足元に置いた空オブジェクトなどを指定してください。")]
     [SerializeField] private Transform activationTarget;
 
     [Tooltip("重なった矢印を薄くする対象です。未設定ならPlayerタグのオブジェクトを探します。")]
@@ -42,8 +48,11 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     [Tooltip("矢印の配置に最低限確保する幅と高さです。アニメーションで見た目が広がる場合は、最大時の範囲に合わせてください。")]
     [SerializeField] private Vector2 indicatorSize = new(58f, 48f);
 
-    [Tooltip("画面端、HUD、矢印同士の間に空ける幅です。Canvas上の単位です。")]
+    [Tooltip("画面端とプレイヤーHUDから空ける幅です。矢印同士の間隔には使用しません。Canvas上の単位です。")]
     [SerializeField, Min(0f)] private float padding = 8f;
+
+    [Tooltip("表示中の矢印の位置・回転・透明度の追従時間（秒）です。0なら即時追従します。")]
+    [SerializeField, Min(0f)] private float followSmoothingTime = 0.055f;
 
     [Tooltip("プレイヤーと重なったときの透明度です。0は透明、1は通常表示です。")]
     [SerializeField, Range(0f, 1f)] private float playerOverlapAlpha = 0.35f;
@@ -51,11 +60,8 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     [Tooltip("敵の出現と消滅を検索する間隔（秒）です。矢印の位置と画面内判定は毎フレーム更新します。")]
     [SerializeField, Min(0.05f)] private float scanInterval = 0.2f;
 
-    [Tooltip("自動判定に加えて避けたいUI領域です。ワールド空間のUIや、複数のUIを含む親のRectTransformも指定できます。")]
+    [Tooltip("自動判定に加えて避けたいHUD領域です。独自配置の場合はHUD背景のRectTransformを指定してください。")]
     [SerializeField] private RectTransform[] extraHudAreas = Array.Empty<RectTransform>();
-
-    [Tooltip("HUDの重なり判定から外す背景などです。指定したRectTransformとその子が対象です。")]
-    [SerializeField] private RectTransform[] ignoredHudRoots = Array.Empty<RectTransform>();
 
     private sealed class EnemyTarget
     {
@@ -67,7 +73,6 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     private struct Warning
     {
         public Vector2 Target;
-        public float DistanceSquared;
         public int EnemyId;
     }
 
@@ -77,9 +82,13 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         public CanvasGroup Group;
         public Transform RotationTarget;
         public Quaternion BaseRotation;
+        public float DisplayedAngle;
+        public Graphic[] Graphics;
     }
 
     private readonly List<Collider> activeAreas = new();
+    private readonly Dictionary<Collider, ShutterDoorGimmick> closingGates = new();
+    private readonly HashSet<Collider> completedClosingAreas = new();
     private readonly List<EnemyTarget> enemies = new();
     private readonly HashSet<Transform> foundEnemies = new();
     private readonly Dictionary<Transform, EnemyTarget> cachedEnemies = new();
@@ -93,10 +102,9 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     private readonly Vector3[] rectCorners = new Vector3[4];
     private Canvas canvas;
     private RectTransform indicatorRoot;
-    private Vector2 warningLayoutSize;
+    private Vector2 safeWarningSize;
     private Vector2 warningPivotOffset;
-    private bool warningRotatesAtRoot;
-    private Canvas[] sceneCanvases = Array.Empty<Canvas>();
+    private readonly HashSet<RectTransform> playerHudRects = new();
     private CameraShake_System[] cameraShakes = Array.Empty<CameraShake_System>();
     private Transform resolvedPlayer;
     private Renderer[] playerRenderers = Array.Empty<Renderer>();
@@ -132,6 +140,19 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             return;
         }
 
+        // BattleAreaSetの構成に従い、エリアColliderと同じ親にある閉鎖扉を登録する。
+        foreach (Collider area in battleAreas)
+        {
+            if (area == null) continue;
+            ShutterDoorGimmick gate = FindClosingGate(area.transform);
+            if (gate != null) closingGates[area] = gate;
+        }
+        if (closingGates.Count > 0 &&
+            (DoorTravelCompletedField == null || DoorTravelCompletedField.FieldType != typeof(bool)))
+        {
+            Debug.LogError("敵方向UI: ShutterDoorGimmickの閉鎖完了状態を取得できません。扉付きエリアの警告を安全のため表示しません。", this);
+        }
+
         indicatorRoot = (RectTransform)new GameObject("Enemy Direction Indicators", typeof(RectTransform)).transform;
         indicatorRoot.gameObject.layer = canvas.gameObject.layer;
         indicatorRoot.SetParent(canvas.transform, false);
@@ -142,16 +163,26 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
 
         // 最初の表示用インスタンスから、Prefabの大きさも含めて予約範囲を決める。
         WarningView firstWarning = CreateWarningView();
-        warningLayoutSize = firstWarning.Holder.sizeDelta;
+        // 回転やアニメーションで画像が広がってもHUDを避けるため、全方向の範囲を予約する。
+        safeWarningSize = MeasureSafeWarningSize(firstWarning);
         warningPivotOffset = (Vector2)firstWarning.Holder.InverseTransformPoint(firstWarning.RotationTarget.position);
-        warningRotatesAtRoot = firstWarning.RotationTarget == firstWarning.Holder;
         pooledWarnings.Push(firstWarning);
     }
 
-    // カメラ移動後に敵の表示状態を確かめ、HUDを避けて矢印を表示する。
+    // カメラ移動後に敵の表示状態を確かめ、矢印を表示する。
     private void LateUpdate()
     {
-        // 命中したフレームから表示を保持し、ゲーム時間が再び進んだフレームで更新を再開する。
+        // 扉の演出ではヒットストップと違い、表示済みの警告も隠す。
+        // 操作ロック解除時には閉鎖と通常カメラへの復帰が済んでいる。
+        if (GameplaySequenceLock.IsSequenceLocked)
+        {
+            nextScanTime = 0f;
+            placedEnemies.Clear();
+            HideUnused();
+            return;
+        }
+
+        // 通常のヒットストップでは従来通り表示を保持する。
         if (Time.timeScale <= 0f || Time.deltaTime <= 0f) return;
 
         placedEnemies.Clear();
@@ -196,33 +227,82 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         }
 
         Vector3 shakeOffset = GetCameraShakeOffset(camera.transform);
-        Vector3 playerPosition = resolvedPlayer != null ? resolvedPlayer.position : activationTarget.position;
         bool hasPlayerBounds = TryGetPlayerRect(camera, uiCamera, cameraPixels, shakeOffset, out Rect playerRect);
         Vector2 origin = hasPlayerBounds ? playerRect.center : display.center;
         Rect hideViewport = ClampViewport(hideWarningViewport);
-        CollectWarnings(camera, uiCamera, cameraPixels, hideViewport, playerPosition, shakeOffset);
+        CollectWarnings(camera, uiCamera, cameraPixels, hideViewport, shakeOffset);
         if (warnings.Count == 0)
         {
             HideUnused();
             return;
         }
 
+        // HUDのみを障害物にする。矢印は互いに独立して配置し、重なっても押し出さない。
         CollectHudRects(rootCanvas, camera, uiCamera, display);
+
+        // 現在のアニメーションで広がった表示範囲を反映。最大値を保持してサイズの揺れを防ぐ。
+        foreach (WarningView view in visibleWarnings.Values)
+            safeWarningSize = Vector2.Max(safeWarningSize, MeasureSafeWarningSize(view));
+
+        // 時間ベースの指数補間で、フレームレートによらず同じ追従感にする。
+        float smoothing = Mathf.Max(0f, followSmoothingTime);
+        float blend = smoothing <= 0f ? 1f : 1f - Mathf.Exp(-Time.deltaTime / smoothing);
         foreach (Warning warning in warnings)
         {
-            if (!BattleAreaWarningPlacement.TryPlace(display, origin, warning.Target, warningLayoutSize, blockedRects,
-                Mathf.Max(0f, padding), warningPivotOffset, warningRotatesAtRoot, out Rect footprint, out float angle)) continue;
+            float clearance = Mathf.Max(0f, padding);
+            if (!BattleAreaWarningPlacement.TryPlace(display, origin, warning.Target, safeWarningSize, blockedRects,
+                clearance, warningPivotOffset, false, out Rect footprint, out float angle)) continue;
 
             float alpha = hasPlayerBounds && playerRect.Overlaps(footprint) ? playerOverlapAlpha : 1f;
-            ShowWarning(warning.EnemyId, footprint.center, angle, alpha);
+            bool isNew = !visibleWarnings.ContainsKey(warning.EnemyId);
+            WarningView view = ShowWarning(warning.EnemyId, footprint.center, angle, alpha, blend, display, clearance);
+
+            // プールからの再表示やAnimator初期化で想定より大きい画像になった場合も、
+            // そのフレームにHUDへ重ねない。置ける場所がなければHideUnusedで非表示にする。
+            if (isNew)
+                safeWarningSize = Vector2.Max(safeWarningSize, MeasureSafeWarningSize(view));
+            if (!IsWarningPositionClear(view.Holder.anchoredPosition, safeWarningSize, display, clearance))
+            {
+                if (!BattleAreaWarningPlacement.TryPlace(display, origin, warning.Target, safeWarningSize, blockedRects,
+                    clearance, warningPivotOffset, false, out footprint, out angle)) continue;
+
+                view.Holder.anchoredPosition = footprint.center;
+                view.DisplayedAngle = angle;
+                view.RotationTarget.localRotation = Quaternion.Euler(0f, 0f, angle) * view.BaseRotation;
+            }
             placedEnemies.Add(warning.EnemyId);
-            blockedRects.Add(footprint);
         }
 
         HideUnused();
     }
 
-    // 判定用オブジェクトの原点が入っているColliderだけを調べる。
+    // 実際のBattleAreaSetではBattleAreaColliderとClose_ShutterGateが同じ親の子。
+    // Colliderをルートに登録している場合にも対応し、別エリアの扉をシーン全体から探さない。
+    private static ShutterDoorGimmick FindClosingGate(Transform areaTransform)
+    {
+        for (Transform root = areaTransform; root != null; root = root.parent)
+        {
+            Transform child = root.Find(CLOSE_GATE_NAME);
+            if (child != null && child.TryGetComponent(out ShutterDoorGimmick gate))
+                return gate;
+        }
+        return null;
+    }
+
+    // 現在の扉は一度だけ閉鎖する設計。実際の閉鎖完了を確認してから記録する。
+    // カメラ演出なし(isPlay=false)でも、閉鎖中は表示を開始しない。
+    private bool IsAreaReady(Collider area)
+    {
+        if (!closingGates.TryGetValue(area, out ShutterDoorGimmick gate)) return true; // 扉のないエリアは従来通り。
+        if (completedClosingAreas.Contains(area)) return true;
+        if (gate == null || DoorTravelCompletedField == null ||
+            DoorTravelCompletedField.FieldType != typeof(bool)) return false;
+        if (!(DoorTravelCompletedField.GetValue(gate) is bool completed) || !completed) return false;
+        completedClosingAreas.Add(area);
+        return true;
+    }
+
+    // プレイヤーが範囲内にいて、閉鎖完了済みのエリアだけを対象にする。
     private void RefreshActiveAreas()
     {
         activeAreas.Clear();
@@ -231,7 +311,8 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         Vector3 position = activationTarget.position;
         foreach (Collider area in battleAreas)
         {
-            if (area != null && area.enabled && area.gameObject.activeInHierarchy && Contains(area, position))
+            if (area != null && area.enabled && area.gameObject.activeInHierarchy &&
+                Contains(area, position) && IsAreaReady(area))
                 activeAreas.Add(area);
         }
     }
@@ -274,7 +355,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         }
         foreach (Transform departed in departedEnemies) cachedEnemies.Remove(departed);
 
-        sceneCanvases = FindObjectsByType<Canvas>(FindObjectsSortMode.None);
+        CachePlayerHudRects();
         cameraShakes = FindObjectsByType<CameraShake_System>(FindObjectsSortMode.None);
         Transform currentPlayer = playerRoot;
         if (currentPlayer == null)
@@ -304,7 +385,7 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
 
     // エリア内にいる生存敵のうち、非表示用の画面範囲に到達していない敵を集める。
     private void CollectWarnings(Camera camera, Camera uiCamera, Rect cameraPixels, Rect hideViewport,
-        Vector3 playerPosition, Vector3 shakeOffset)
+        Vector3 shakeOffset)
     {
         warnings.Clear();
         foreach (EnemyTarget enemy in enemies)
@@ -326,13 +407,10 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             warnings.Add(new Warning
             {
                 Target = targetPoint,
-                DistanceSquared = (enemy.Root.position - playerPosition).sqrMagnitude,
                 EnemyId = enemy.Root.GetInstanceID()
             });
         }
 
-        // 空きが少ないときは近い敵を優先し、同距離なら順番を固定する。
-        warnings.Sort(CompareWarnings);
     }
 
     // 有効なモデルの描画範囲をまとめ、その中心を敵の位置として使う。
@@ -397,46 +475,60 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         return true;
     }
 
-    // 表示中のスクリーン空間UIと、明示的に登録したUI領域を避ける範囲に加える。
-    private void CollectHudRects(Canvas rootCanvas, Camera camera, Camera uiCamera, Rect display)
+    // 現行IngameUI.prefabのBackgroundはIngameUIShakerを持ち、HP/アクセル/回復ゲージを含む。
+    // 名前が変わっていてもコンポーネントで見つける。旧InGameCanvasの構成にも対応する。
+    // HPの残量や発光、数字の幅の変化で回避範囲が動かないように、ゲージの土台を登録する。
+    private void CachePlayerHudRects()
     {
-        blockedRects.Clear();
-        foreach (Canvas other in sceneCanvases)
+        playerHudRects.Clear();
+        foreach (IngameUIShaker shaker in FindObjectsByType<IngameUIShaker>(FindObjectsInactive.Include, FindObjectsSortMode.None))
         {
-            if (other == null || !other.isActiveAndEnabled) continue;
-            Canvas otherRoot = other.rootCanvas;
-            if (otherRoot.renderMode == RenderMode.WorldSpace || otherRoot.targetDisplay != rootCanvas.targetDisplay)
-                continue;
-            // ワールド座標に追従するダメージ数字・敵HPバーで、画面端の矢印を押し出さない。
-            if (otherRoot.name == DAMAGE_POPUP_CANVAS_NAME ||
-                otherRoot.TryGetComponent<EnemyHealthBarCanvas>(out _) || other.TryGetComponent<EnemyHealthBarCanvas>(out _))
-                continue;
-
-            Camera sourceCamera = GetCanvasCamera(otherRoot, camera);
-            IList<Graphic> graphics = GraphicRegistry.GetGraphicsForCanvas(other);
-            for (int i = 0; i < graphics.Count; i++)
-            {
-                Graphic graphic = graphics[i];
-                if (graphic == null || !graphic.isActiveAndEnabled || graphic.color.a <= 0f ||
-                    graphic.canvasRenderer.cull || graphic.canvasRenderer.GetAlpha() <= 0f ||
-                    graphic.canvasRenderer.GetInheritedAlpha() <= 0f ||
-                    graphic.transform.IsChildOf(indicatorRoot) || IsIgnoredHud(graphic.rectTransform)) continue;
-
-                AddHudRect(graphic.rectTransform, sourceCamera, uiCamera, display, ignoreFullScreen: true);
-            }
+            if (shaker != null && shaker.transform is RectTransform rect)
+                playerHudRects.Add(rect);
         }
 
-        foreach (RectTransform extra in extraHudAreas)
+        foreach (Canvas hudCanvas in FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
         {
-            if (extra == null || !extra.gameObject.activeInHierarchy) continue;
-            Canvas extraCanvas = extra.GetComponentInParent<Canvas>();
-            if (extraCanvas != null)
-                AddHudRect(extra, GetCanvasCamera(extraCanvas.rootCanvas, camera), uiCamera, display, ignoreFullScreen: false);
+            if (hudCanvas == null) continue;
+            // IngameUI/InGameCanvasの実際のPrefab名とClone/複製にも対応。
+            string objectName = hudCanvas.name;
+            if (!objectName.StartsWith("IngameUI", StringComparison.OrdinalIgnoreCase) &&
+                !objectName.StartsWith("InGameCanvas", StringComparison.OrdinalIgnoreCase)) continue;
+            if (hudCanvas.transform.Find("Background") is RectTransform background)
+                playerHudRects.Add(background);
+        }
+
+        // 旧式のプレイヤーHP Sliderだけを使用するシーンでも保護する。
+        foreach (PlayerHealthSlider slider in FindObjectsByType<PlayerHealthSlider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (slider != null && slider.transform is RectTransform rect)
+                playerHudRects.Add(rect);
         }
     }
 
+    // 登録済みのHUDだけを毎フレーム現在のCanvas座標へ投影する。
+    private void CollectHudRects(Canvas rootCanvas, Camera camera, Camera uiCamera, Rect display)
+    {
+        blockedRects.Clear();
+        foreach (RectTransform hud in playerHudRects)
+            AddPlayerHudRect(hud, rootCanvas, camera, uiCamera, display);
+        foreach (RectTransform extra in extraHudAreas)
+            AddPlayerHudRect(extra, rootCanvas, camera, uiCamera, display);
+    }
+
+    private void AddPlayerHudRect(RectTransform hud, Canvas rootCanvas, Camera camera, Camera uiCamera, Rect display)
+    {
+        if (hud == null || !hud.gameObject.activeInHierarchy || hud.IsChildOf(indicatorRoot)) return;
+        Canvas hudCanvas = hud.GetComponentInParent<Canvas>();
+        if (hudCanvas == null || !hudCanvas.isActiveAndEnabled ||
+            !hudCanvas.rootCanvas.isActiveAndEnabled ||
+            hudCanvas.rootCanvas.targetDisplay != rootCanvas.targetDisplay) return;
+
+        AddHudRect(hud, GetCanvasCamera(hudCanvas.rootCanvas, camera), uiCamera, display);
+    }
+
     // 別Canvasを含めたUIの四隅を、矢印を置くCanvasの座標へ変換する。
-    private void AddHudRect(RectTransform source, Camera sourceCamera, Camera uiCamera, Rect display, bool ignoreFullScreen)
+    private void AddHudRect(RectTransform source, Camera sourceCamera, Camera uiCamera, Rect display)
     {
         source.GetWorldCorners(rectCorners);
         Vector2 min = Vector2.one * float.PositiveInfinity;
@@ -451,35 +543,69 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         }
 
         Rect occupied = Intersect(display, Rect.MinMaxRect(min.x, min.y, max.x, max.y));
-        // 全画面の背景・演出が点灯しても、画面端の全枠を塞がないようにする。
-        if (ignoreFullScreen && occupied.width >= display.width - FULL_SCREEN_TOLERANCE &&
-            occupied.height >= display.height - FULL_SCREEN_TOLERANCE) return;
         if (occupied.width > 0f && occupied.height > 0f) blockedRects.Add(occupied);
     }
 
-    // 調整用に登録された背景と、その子を自動のHUD判定から外す。
-    private bool IsIgnoredHud(RectTransform graphic)
+    // 配置先だけでなく実際に描画される補間位置もHUDから外れているか確認する。
+    private bool IsWarningPositionClear(Vector2 position, Vector2 size, Rect display, float clearance)
     {
-        foreach (RectTransform root in ignoredHudRoots)
+        Vector2 extents = size * 0.5f + Vector2.one * clearance;
+        Rect occupied = new Rect(position - extents, extents * 2f);
+        // 浮動小数点誤差による画面端の再配置を防ぐ。
+        const float edgeEpsilon = 0.01f;
+        if (occupied.xMin < display.xMin - edgeEpsilon || occupied.xMax > display.xMax + edgeEpsilon ||
+            occupied.yMin < display.yMin - edgeEpsilon || occupied.yMax > display.yMax + edgeEpsilon)
+            return false;
+        foreach (Rect hud in blockedRects)
         {
-            if (root != null && graphic.IsChildOf(root)) return true;
+            if (occupied.Overlaps(hud)) return false;
         }
-        return false;
+        return true;
+    }
+
+    private Vector2 GetSafeSmoothedPosition(Vector2 current, Vector2 target, float t, Rect display, float clearance)
+    {
+        // HUDの移動・解像度変更等で現在位置がすでに重なる場合は、すぐ安全な位置へ戻す。
+        if (!IsWarningPositionClear(current, safeWarningSize, display, clearance)) return target;
+        Vector2 next = Vector2.Lerp(current, target, t);
+        if (IsWarningPositionClear(next, safeWarningSize, display, clearance)) return next;
+
+        // 斜めの補間経路でHUDに入る場合は、縁に沿って片軸ずつ移動する。
+        Vector2 horizontal = new(next.x, current.y);
+        Vector2 vertical = new(current.x, next.y);
+        bool canMoveX = Mathf.Abs(next.x - current.x) > 0.001f &&
+            IsWarningPositionClear(horizontal, safeWarningSize, display, clearance);
+        bool canMoveY = Mathf.Abs(next.y - current.y) > 0.001f &&
+            IsWarningPositionClear(vertical, safeWarningSize, display, clearance);
+        if (canMoveX && canMoveY)
+            return (horizontal - target).sqrMagnitude <= (vertical - target).sqrMagnitude ? horizontal : vertical;
+        if (canMoveX) return horizontal;
+        if (canMoveY) return vertical;
+        // 両軸とも塞がれている場合だけ、重なりを避けることを優先する。
+        return target;
     }
 
     // 表示位置と透明度を外側の親で調整し、Prefab内のPivotを敵の方向に向ける。
-    private void ShowWarning(int enemyId, Vector2 position, float angle, float alpha)
+    private WarningView ShowWarning(int enemyId, Vector2 position, float angle, float alpha, float blend,
+        Rect display, float clearance)
     {
-        if (!visibleWarnings.TryGetValue(enemyId, out WarningView view))
+        bool isNew = !visibleWarnings.TryGetValue(enemyId, out WarningView view);
+        if (isNew)
         {
             view = pooledWarnings.Count > 0 ? pooledWarnings.Pop() : CreateWarningView();
             visibleWarnings.Add(enemyId, view);
         }
 
-        view.Holder.anchoredPosition = position;
-        view.RotationTarget.localRotation = Quaternion.Euler(0f, 0f, angle) * view.BaseRotation;
-        view.Group.alpha = Mathf.Clamp01(alpha);
+        // 新規表示・プールからの再利用時は前の敵の位置を引き継がない。
+        // 表示中のみ補間し、モデルのアニメーション等による細かな位置変化も滑らかにする。
+        float t = isNew || !view.Holder.gameObject.activeSelf ? 1f : blend;
+        view.Holder.anchoredPosition = t >= 1f ? position :
+            GetSafeSmoothedPosition(view.Holder.anchoredPosition, position, t, display, clearance);
+        view.DisplayedAngle = Mathf.LerpAngle(view.DisplayedAngle, angle, t);
+        view.RotationTarget.localRotation = Quaternion.Euler(0f, 0f, view.DisplayedAngle) * view.BaseRotation;
+        view.Group.alpha = Mathf.Lerp(view.Group.alpha, Mathf.Clamp01(alpha), t);
         if (!view.Holder.gameObject.activeSelf) view.Holder.gameObject.SetActive(true);
+        return view;
     }
 
     // Prefabの基準姿勢を保ったまま中央に置き、アニメーションとは別に制御する親を作る。
@@ -541,7 +667,8 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
             Holder = holder,
             Group = group,
             RotationTarget = rotationTarget,
-            BaseRotation = rotationTarget.localRotation
+            BaseRotation = rotationTarget.localRotation,
+            Graphics = graphics
         };
     }
 
@@ -571,6 +698,34 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
         return Vector2.Max(fixedExtents, arrowExtents) * 2f;
     }
 
+    // 表示されたGraphicの四隅を測り、回転中の全角度でも収まる矩形を求める。
+    // Graphic配列は生成時に取得済みなので、毎フレームの階層検索やGCを増やさない。
+    private Vector2 MeasureSafeWarningSize(WarningView view)
+    {
+        Vector2 extents = view.Holder.sizeDelta * 0.5f;
+        bool rotatesAtRoot = view.RotationTarget == view.Holder;
+        Vector2 pivotOffset = view.Holder.InverseTransformPoint(view.RotationTarget.position);
+        float radiusSquared = rotatesAtRoot ? extents.sqrMagnitude : 0f;
+        foreach (Graphic graphic in view.Graphics)
+        {
+            if (graphic == null) continue;
+            graphic.rectTransform.GetWorldCorners(rectCorners);
+            bool rotates = rotatesAtRoot || graphic.transform.IsChildOf(view.RotationTarget);
+            foreach (Vector3 corner in rectCorners)
+            {
+                Vector2 local = view.Holder.InverseTransformPoint(corner);
+                if (rotates)
+                    radiusSquared = Mathf.Max(radiusSquared, (local - pivotOffset).sqrMagnitude);
+                else
+                    extents = Vector2.Max(extents, new Vector2(Mathf.Abs(local.x), Mathf.Abs(local.y)));
+            }
+        }
+
+        float radius = Mathf.Sqrt(radiusSquared);
+        Vector2 rotatedExtents = new(Mathf.Abs(pivotOffset.x) + radius, Mathf.Abs(pivotOffset.y) + radius);
+        return Vector2.Max(extents, rotatedExtents) * 2f;
+    }
+
     // 有効なエリアの実形状に敵の原点が入っているか調べる。
     private bool IsInActiveArea(Vector3 position)
     {
@@ -589,13 +744,6 @@ public sealed class BattleAreaEnemyDirectionUI : MonoBehaviour
     private static bool IsModelRenderer(Renderer renderer) => renderer != null && renderer.enabled &&
         renderer.gameObject.activeInHierarchy &&
         (renderer is SkinnedMeshRenderer || renderer is MeshRenderer || renderer is SpriteRenderer);
-
-    // 並び順を距離と敵のIDで決める。
-    private static int CompareWarnings(Warning a, Warning b)
-    {
-        int distance = a.DistanceSquared.CompareTo(b.DistanceSquared);
-        return distance != 0 ? distance : a.EnemyId.CompareTo(b.EnemyId);
-    }
 
     // Overlayはカメラなし、Cameraモードは描画に使うカメラを使う。
     private static Camera GetCanvasCamera(Canvas target, Camera fallback) => target.renderMode == RenderMode.ScreenSpaceOverlay

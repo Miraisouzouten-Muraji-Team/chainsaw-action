@@ -52,7 +52,7 @@ namespace Project.Tutorial
         // 範囲から出たColliderを解除する。
         private void OnTriggerExit(Collider other) { contacts.Remove(other); }
 
-        // 無効な接触を除去し、最も近いプレイヤーを返す。
+        // 無効な接触を除去し、到着演出が終わった最も近いプレイヤーを返す。
         internal TutorialPlayer FindPlayer()
         {
             stale.Clear();
@@ -63,6 +63,9 @@ namespace Project.Tutorial
                 if (pair.Key == null || !pair.Key.enabled || !pair.Key.gameObject.activeInHierarchy ||
                     pair.Value == null || !pair.Value.isActiveAndEnabled)
                 { stale.Add(pair.Key); continue; }
+                // カメラの到着演出中は表示候補から外す。接触自体は保持し、
+                // 演出終了後に範囲内ならOnTriggerEnterを待たずに表示できるようにする。
+                if (pair.Value.InputHandler?.IsStageArrivalInputLocked == true) continue;
                 float distance = (pair.Value.transform.position - transform.position).sqrMagnitude;
                 if (distance < best) { best = distance; nearest = pair.Value; }
             }

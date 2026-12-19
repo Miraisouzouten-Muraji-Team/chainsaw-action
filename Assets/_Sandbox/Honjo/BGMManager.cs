@@ -112,15 +112,17 @@ public class BGMManager : MonoBehaviour
     /// </summary>
     private void ChangeBGM(string sceneName)
     {
-        AudioClipList? targetBGM = null;
+        AudioClipList? targetBGM = FindBGM(sceneName);
 
-        // シーンに対応するBGMを検索
-        foreach (var data in audioClipList)
+        // 中継ロード画面から同じBGMのシーンへ遷移する場合は、
+        // 再生中のBGMとイントロ切り替えをそのまま維持する。
+        // ロード画面自体にBGM設定がある場合は従来通り処理する。
+        if (sceneName == "LoadScene" && targetBGM == null && currentMainClip != null)
         {
-            if (data.sceneName == sceneName)
+            AudioClipList? nextBGM = FindBGM(SceneLoader.NextSceneName);
+            if (nextBGM.HasValue && nextBGM.Value.mainClip == currentMainClip)
             {
-                targetBGM = data;
-                break;
+                return;
             }
         }
 
@@ -139,14 +141,34 @@ public class BGMManager : MonoBehaviour
 
         AudioClipList bgm = targetBGM.Value;
 
-        // 同じBGMなら再生を継続
+        // 新しいシーンでBGMを再生するなら、同じ曲でも先に
+        // フェードアウトを中断し、後から停止されるのを防ぐ。
+        bool wasFading = fadeCoroutine != null;
+        StopFade();
+
         if (currentMainClip == bgm.mainClip)
         {
-            return;
-        }
+            bool playingMain = audioSource.isPlaying &&
+                               audioSource.clip == bgm.mainClip;
+            bool playingIntro = audioSource.isPlaying &&
+                                introCoroutine != null &&
+                                bgm.introClip != null &&
+                                audioSource.clip == bgm.introClip;
 
-        // フェードアウトを中断
-        StopFade();
+            if (playingMain || playingIntro)
+            {
+                if (wasFading)
+                {
+                    audioSource.volume = 1.0f;
+                }
+
+                // 同じ曲の再生位置を維持する。
+                return;
+            }
+
+            // 停止済み、またはイントロ切り替えが中断されている場合は、
+            // 下の通常再生処理で復帰する。
+        }
 
         // イントロを中断
         StopIntro();
@@ -169,6 +191,25 @@ public class BGMManager : MonoBehaviour
             audioSource.volume = 1.0f;
             audioSource.Play();
         }
+    }
+
+
+    private AudioClipList? FindBGM(string sceneName)
+    {
+        if (string.IsNullOrEmpty(sceneName) || audioClipList == null)
+        {
+            return null;
+        }
+
+        foreach (var data in audioClipList)
+        {
+            if (data.sceneName == sceneName)
+            {
+                return data;
+            }
+        }
+
+        return null;
     }
 
 

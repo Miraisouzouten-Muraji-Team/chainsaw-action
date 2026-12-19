@@ -1148,7 +1148,7 @@ public class StageSelectController : MonoBehaviour
                 "TransitionManagerが設定されていません。",
                 this);
 
-            return; 
+            return;
         }
 
         // 戻るSE

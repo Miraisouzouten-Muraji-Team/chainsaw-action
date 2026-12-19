@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Project.Rendering.Pixel;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -106,6 +107,7 @@ namespace Project.InGame.Boss
             }
             Present(0f);
             outgoingRoot.gameObject.SetActive(true);
+            PixelRenderLayerManager.NotifyHierarchyChanged(outgoingRoot);
         }
 
         internal void Present(float progress)

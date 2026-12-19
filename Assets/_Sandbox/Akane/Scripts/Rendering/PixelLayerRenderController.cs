@@ -38,6 +38,9 @@ namespace Project.Rendering.Pixel
         [Header("Pixel Rendering")]
         [SerializeField] private bool _pixelRenderingEnabled = true;
 
+        [Tooltip("Reuse identical main-light shadow maps across the game cameras. Unmatched cameras render their own shadows.")]
+        [SerializeField] private bool _shareMainLightShadows = true;
+
         private RenderTexture _nearTexture;
         private RenderTexture _middleTexture;
         private RenderTexture _farTexture;
@@ -89,12 +92,6 @@ namespace Project.Rendering.Pixel
                 return;
             }
 
-            CreateRenderTextures();
-            ConfigureCaptureCamera(_nearCamera, _nearTexture, 0, -3f);
-            ConfigureCaptureCamera(_middleCamera, _middleTexture, 1, -2f);
-            ConfigureCaptureCamera(_farCamera, _farTexture, 2, -1f);
-            ApplyTexturesToMaterial();
-
             _initialized = true;
             SetPixelRenderingEnabled(_pixelRenderingEnabled);
         }
@@ -114,9 +111,21 @@ namespace Project.Rendering.Pixel
 
         private void SyncCaptureCamerasBeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
+            if (!_initialized || !_pixelRenderingEnabled)
+                return;
+
+            // Unity can render the offscreen captures before the display camera in a separate context.
+            bool hasMain = cameras.Contains(_mainCamera);
+            bool hasCaptures = cameras.Contains(_nearCamera) && cameras.Contains(_middleCamera) &&
+                cameras.Contains(_farCamera);
+            if (!hasMain && !hasCaptures)
+                return;
+
             // 追従・揺れが確定したカメラと、背景を描くCaptureの投影をそろえる。
-            if (_initialized && _pixelRenderingEnabled && cameras.Contains(_mainCamera))
-                SyncAllCaptureCameras();
+            SyncAllCaptureCameras();
+
+            if (_shareMainLightShadows)
+                PixelMainLightShadowSharing.RegisterGroup(_mainCamera, _nearCamera, _middleCamera, _farCamera, hasCaptures, hasMain);
         }
 
         /// <summary>
@@ -127,12 +136,22 @@ namespace Project.Rendering.Pixel
             _pixelRenderingEnabled = isEnabled;
             if (!_initialized) return;
 
+            if (isEnabled && _nearTexture == null)
+            {
+                CreateRenderTextures();
+                ConfigureCaptureCamera(_nearCamera, _nearTexture, 0, -3f);
+                ConfigureCaptureCamera(_middleCamera, _middleTexture, 1, -2f);
+                ConfigureCaptureCamera(_farCamera, _farTexture, 2, -1f);
+                ApplyTexturesToMaterial();
+            }
+
             SetCaptureCamerasEnabled(isEnabled);
             SetMainCameraRenderer(isEnabled);
             SetMaterialState(isEnabled);
 
             if (isEnabled) SyncAllCaptureCameras();
             _appliedPixelRenderingEnabled = isEnabled;
+            PixelRenderLayerManager.NotifyPixelRenderingChanged(_mainCamera);
         }
 
         public void TogglePixelRendering()
@@ -198,6 +217,8 @@ namespace Project.Rendering.Pixel
         /// </summary>
         private void ConfigureCaptureCamera(Camera captureCamera, RenderTexture targetTexture, int index, float depthOffset)
         {
+            captureCamera.CopyFrom(_mainCamera);
+
             if (!captureCamera.TryGetComponent(out PixelCaptureViewMarker marker))
             {
                 marker = captureCamera.gameObject.AddComponent<PixelCaptureViewMarker>();
@@ -230,23 +251,52 @@ namespace Project.Rendering.Pixel
 
         private void SyncAllCaptureCameras()
         {
-            SyncCamera(_nearCamera, _nearTexture, 0, -3f);
-            SyncCamera(_middleCamera, _middleTexture, 1, -2f);
-            SyncCamera(_farCamera, _farTexture, 2, -1f);
+            Transform sourceTransform = _mainCamera.transform;
+            sourceTransform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
+            Matrix4x4 projection = _mainCamera.projectionMatrix;
+            SyncCamera(_nearCamera, position, rotation, projection, -3f);
+            SyncCamera(_middleCamera, position, rotation, projection, -2f);
+            SyncCamera(_farCamera, position, rotation, projection, -1f);
         }
 
-        private void SyncCamera(Camera captureCamera, RenderTexture targetTexture, int index, float depthOffset)
+        private void SyncCamera(Camera captureCamera, Vector3 position, Quaternion rotation,
+            Matrix4x4 projection, float depthOffset)
         {
-            // 投影・描画距離・カメラ位置をMain Cameraと一致させる。
-            captureCamera.CopyFrom(_mainCamera);
-            captureCamera.transform.SetPositionAndRotation(
-                _mainCamera.transform.position,
-                _mainCamera.transform.rotation);
+            Transform captureTransform = captureCamera.transform;
+            captureTransform.GetPositionAndRotation(out Vector3 previousPosition, out Quaternion previousRotation);
+            if (!previousPosition.Equals(position) || !previousRotation.Equals(rotation))
+                captureTransform.SetPositionAndRotation(position, rotation);
 
-            // CopyFrom後にCapture固有の設定を復元する。
-            ConfigureCaptureCamera(captureCamera, targetTexture, index, depthOffset);
-            // RenderTextureの縦横比が異なる場合も、合成先と同じ画角で描く。
-            captureCamera.projectionMatrix = _mainCamera.projectionMatrix;
+            if (captureCamera.orthographic != _mainCamera.orthographic)
+                captureCamera.orthographic = _mainCamera.orthographic;
+            if (captureCamera.orthographicSize != _mainCamera.orthographicSize)
+                captureCamera.orthographicSize = _mainCamera.orthographicSize;
+            if (captureCamera.fieldOfView != _mainCamera.fieldOfView)
+                captureCamera.fieldOfView = _mainCamera.fieldOfView;
+            if (captureCamera.nearClipPlane != _mainCamera.nearClipPlane)
+                captureCamera.nearClipPlane = _mainCamera.nearClipPlane;
+            if (captureCamera.farClipPlane != _mainCamera.farClipPlane)
+                captureCamera.farClipPlane = _mainCamera.farClipPlane;
+            if (captureCamera.cullingMask != _mainCamera.cullingMask)
+                captureCamera.cullingMask = _mainCamera.cullingMask;
+            if (captureCamera.useOcclusionCulling != _mainCamera.useOcclusionCulling)
+                captureCamera.useOcclusionCulling = _mainCamera.useOcclusionCulling;
+            if (captureCamera.rect != _mainCamera.rect)
+                captureCamera.rect = _mainCamera.rect;
+            if (captureCamera.depth != _mainCamera.depth + depthOffset)
+                captureCamera.depth = _mainCamera.depth + depthOffset;
+
+            // Native shadow culling also derives cascade bounds from camera properties.
+            if (captureCamera.aspect != _mainCamera.aspect)
+                captureCamera.aspect = _mainCamera.aspect;
+            if (!captureCamera.worldToCameraMatrix.Equals(_mainCamera.worldToCameraMatrix))
+                captureCamera.worldToCameraMatrix = _mainCamera.worldToCameraMatrix;
+
+            if (!captureCamera.projectionMatrix.Equals(projection))
+                captureCamera.projectionMatrix = projection;
+
+            if (!captureCamera.cullingMatrix.Equals(_mainCamera.cullingMatrix))
+                captureCamera.cullingMatrix = _mainCamera.cullingMatrix;
         }
 
         private static uint GetRenderingLayerMask(int index)

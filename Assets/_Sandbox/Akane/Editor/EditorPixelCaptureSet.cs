@@ -19,6 +19,7 @@ namespace Project.Rendering.Pixel.Editor
         private readonly string _namePrefix;
         private readonly Camera[] _cameras = new Camera[CAPTURE_COUNT];
         private readonly RenderTexture[] _textures = new RenderTexture[CAPTURE_COUNT];
+        private readonly Dictionary<Renderer, uint> _originalMasks = new();
 
         public EditorPixelCaptureSet(string namePrefix)
         {
@@ -58,17 +59,12 @@ namespace Project.Rendering.Pixel.Editor
             PixelRenderLayerManager manager =
                 UnityEngine.Object.FindFirstObjectByType<PixelRenderLayerManager>();
 
-            // Editor Capture前のRendering Layerを保存する。
-            // Capture時にRendererの値が書き換わるため、終了後に復元する。
-            Dictionary<Renderer, uint> originalMasks =
-                manager != null ? CaptureRenderingLayerState() : null;
-
             try
             {
                 // GameまたはSceneの視点を基準にAutoを振り分ける。
                 if (manager != null)
                 {
-                    manager.DiscoverAndRefresh(sourceCamera);
+                    manager.ApplyPreviewLayers(sourceCamera, _originalMasks);
                 }
 
                 for (int i = 0; i < CAPTURE_COUNT; i++)
@@ -160,26 +156,9 @@ namespace Project.Rendering.Pixel.Editor
             {
                 // Captureが成功・失敗した場合のどちらでも
                 // 元のRendering Layerを復元する。
-                RestoreRenderingLayerState(originalMasks);
+                RestoreRenderingLayerState(_originalMasks);
+                _originalMasks.Clear();
             }
-        }
-
-        /// <summary>
-        /// Capture前のRendererのRendering Layerを保存する。
-        /// </summary>
-        private static Dictionary<Renderer, uint> CaptureRenderingLayerState()
-        {
-            Renderer[] renderers = UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-
-            Dictionary<Renderer, uint> originalMasks = new(renderers.Length);
-
-            foreach (Renderer renderer in renderers)
-            {
-                if (renderer == null) continue;
-                originalMasks.Add(renderer, renderer.renderingLayerMask);
-            }
-
-            return originalMasks;
         }
 
         /// <summary>

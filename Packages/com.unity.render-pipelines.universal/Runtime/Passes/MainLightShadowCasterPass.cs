@@ -40,6 +40,167 @@ namespace UnityEngine.Rendering.Universal.Internal
         private PassData m_PassData;
 #endif
 
+
+        // RenderGraph textures are camera-local. Only an imported, renderer-owned RTHandle
+        // can be shared across the explicitly registered cameras in one frame.
+        private RTHandle m_PixelSharedShadowmap;
+        private static readonly ProfilingSampler s_ReusePixelShadowSampler = new("Reuse Pixel Main Light Shadowmap");
+        private static readonly ShadowSliceData[] s_PixelSharedSlices = new ShadowSliceData[k_MaxCascades];
+        private static readonly Vector4[] s_PixelSharedBiases = new Vector4[k_MaxCascades];
+        private static RTHandle s_PixelSharedTexture;
+        private static Camera s_PixelSharedCamera;
+        private static Light s_PixelSharedLight;
+        private static Matrix4x4 s_PixelSharedCullMatrix;
+        private static Matrix4x4 s_PixelSharedLightMatrix;
+        private static int s_PixelSharedLightCullingMask;
+        private static uint s_PixelSharedLightRenderingLayers;
+        private static LightShadows s_PixelSharedLightShadows;
+        private static float s_PixelSharedLightNearPlane;
+        private static bool s_PixelSharedUseRenderingLayers;
+        private static float[] s_PixelSharedLayerCullDistances;
+        private static int s_PixelSharedCullingMask;
+        private static bool s_PixelSharedLayerCullSpherical;
+        private static bool s_PixelSharedOcclusion;
+        private static int s_PixelSharedWidth;
+        private static int s_PixelSharedHeight;
+        private static int s_PixelSharedCascadeCount;
+        private static float s_PixelSharedMaxDistanceSq;
+        private static float s_PixelSharedCascadeBorder;
+        private static bool s_PixelSharedSoftShadows;
+
+        internal static void ResetPixelShadowCache()
+        {
+            s_PixelSharedTexture = null;
+            s_PixelSharedCamera = null;
+            s_PixelSharedLight = null;
+            s_PixelSharedLayerCullDistances = null;
+        }
+
+        private bool CanSharePixelShadow(UniversalCameraData cameraData, UniversalLightData lightData)
+        {
+            return !m_CreateEmptyShadowmap && !cameraData.xrRendering &&
+                cameraData.cameraType == CameraType.Game && cameraData.renderType == CameraRenderType.Base &&
+                PixelMainLightShadowSharing.CanShare(cameraData.camera) &&
+                lightData.mainLightIndex >= 0 &&
+                lightData.visibleLights[lightData.mainLightIndex].lightType == LightType.Directional &&
+                lightData.visibleLights[lightData.mainLightIndex].light != null;
+        }
+
+        private static bool MatchingCullDistances(float[] a, float[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+                return false;
+
+            for (int i = 0; i < a.Length; ++i)
+                if (a[i] != b[i])
+                    return false;
+
+            return true;
+        }
+
+        private static bool MatchingShadowSlice(in ShadowSliceData a, in ShadowSliceData b)
+        {
+            if (!a.viewMatrix.Equals(b.viewMatrix) || !a.projectionMatrix.Equals(b.projectionMatrix) ||
+                !a.shadowTransform.Equals(b.shadowTransform) ||
+                a.offsetX != b.offsetX || a.offsetY != b.offsetY || a.resolution != b.resolution ||
+                !a.splitData.cullingSphere.Equals(b.splitData.cullingSphere) ||
+                a.splitData.shadowCascadeBlendCullingFactor != b.splitData.shadowCascadeBlendCullingFactor ||
+                a.splitData.cullingPlaneCount != b.splitData.cullingPlaneCount)
+                return false;
+
+            for (int i = 0; i < a.splitData.cullingPlaneCount; ++i)
+            {
+                Plane planeA = a.splitData.GetCullingPlane(i);
+                Plane planeB = b.splitData.GetCullingPlane(i);
+                if (!planeA.normal.Equals(planeB.normal) || planeA.distance != planeB.distance)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private bool CanReusePixelShadow(UniversalCameraData cameraData, UniversalLightData lightData, UniversalShadowData shadowData)
+        {
+            if (s_PixelSharedTexture == null || s_PixelSharedCamera == null ||
+                s_PixelSharedCamera == cameraData.camera || s_PixelSharedTexture.rt == null ||
+                !s_PixelSharedTexture.rt.IsCreated())
+                return false;
+
+            Camera camera = cameraData.camera;
+            int lightIndex = lightData.mainLightIndex;
+            VisibleLight light = lightData.visibleLights[lightIndex];
+
+            if (light.light != s_PixelSharedLight || !light.localToWorldMatrix.Equals(s_PixelSharedLightMatrix) ||
+                light.light.cullingMask != s_PixelSharedLightCullingMask ||
+                (uint)light.light.renderingLayerMask != s_PixelSharedLightRenderingLayers ||
+                light.light.shadows != s_PixelSharedLightShadows ||
+                light.light.shadowNearPlane != s_PixelSharedLightNearPlane ||
+                UniversalRenderPipeline.asset.useRenderingLayers != s_PixelSharedUseRenderingLayers ||
+                !camera.cullingMatrix.Equals(s_PixelSharedCullMatrix) ||
+                camera.cullingMask != s_PixelSharedCullingMask ||
+                camera.layerCullSpherical != s_PixelSharedLayerCullSpherical ||
+                camera.useOcclusionCulling != s_PixelSharedOcclusion ||
+                camera.scene != s_PixelSharedCamera.scene ||
+                !MatchingCullDistances(camera.layerCullDistances, s_PixelSharedLayerCullDistances) ||
+                m_RenderTargetWidth != s_PixelSharedWidth || m_RenderTargetHeight != s_PixelSharedHeight ||
+                m_ShadowCasterCascadesCount != s_PixelSharedCascadeCount ||
+                m_MaxShadowDistanceSq != s_PixelSharedMaxDistanceSq || m_CascadeBorder != s_PixelSharedCascadeBorder ||
+                shadowData.supportsSoftShadows != s_PixelSharedSoftShadows)
+                return false;
+
+            // Reuse only if URP independently computed identical cascade layout and shadow biases.
+            // Even within the same group, divergence must fall back to a regular shadow pass.
+            for (int i = 0; i < m_ShadowCasterCascadesCount; ++i)
+            {
+                if (!MatchingShadowSlice(in m_CascadeSlices[i], in s_PixelSharedSlices[i]))
+                    return false;
+
+                Vector4 bias = ShadowUtils.GetShadowBias(ref light, lightIndex, shadowData,
+                    m_CascadeSlices[i].projectionMatrix, m_CascadeSlices[i].resolution);
+                if (!bias.Equals(s_PixelSharedBiases[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private void PublishPixelShadow(PassData data)
+        {
+            Camera camera = data.cameraData.camera;
+            int lightIndex = data.lightData.mainLightIndex;
+            VisibleLight light = data.lightData.visibleLights[lightIndex];
+
+            s_PixelSharedCamera = camera;
+            s_PixelSharedLight = light.light;
+            s_PixelSharedLightMatrix = light.localToWorldMatrix;
+            s_PixelSharedLightCullingMask = light.light.cullingMask;
+            s_PixelSharedLightRenderingLayers = (uint)light.light.renderingLayerMask;
+            s_PixelSharedLightShadows = light.light.shadows;
+            s_PixelSharedLightNearPlane = light.light.shadowNearPlane;
+            s_PixelSharedUseRenderingLayers = UniversalRenderPipeline.asset.useRenderingLayers;
+            s_PixelSharedCullMatrix = camera.cullingMatrix;
+            s_PixelSharedCullingMask = camera.cullingMask;
+            s_PixelSharedLayerCullSpherical = camera.layerCullSpherical;
+            s_PixelSharedOcclusion = camera.useOcclusionCulling;
+            s_PixelSharedLayerCullDistances = camera.layerCullDistances;
+            s_PixelSharedWidth = m_RenderTargetWidth;
+            s_PixelSharedHeight = m_RenderTargetHeight;
+            s_PixelSharedCascadeCount = m_ShadowCasterCascadesCount;
+            s_PixelSharedMaxDistanceSq = m_MaxShadowDistanceSq;
+            s_PixelSharedCascadeBorder = m_CascadeBorder;
+            s_PixelSharedSoftShadows = data.shadowData.supportsSoftShadows;
+
+            for (int i = 0; i < m_ShadowCasterCascadesCount; ++i)
+            {
+                s_PixelSharedSlices[i] = m_CascadeSlices[i];
+                s_PixelSharedBiases[i] = ShadowUtils.GetShadowBias(ref light, lightIndex, data.shadowData,
+                    m_CascadeSlices[i].projectionMatrix, m_CascadeSlices[i].resolution);
+            }
+
+            // Publish only from the executed producer pass, never from graph recording alone.
+            s_PixelSharedTexture = m_PixelSharedShadowmap;
+        }
+
         // Classes
         private static class MainLightShadowConstantBuffer
         {
@@ -60,6 +221,8 @@ namespace UnityEngine.Rendering.Universal.Internal
         {
             internal bool emptyShadowmap;
             internal bool setKeywordForEmptyShadowmap;
+            internal bool reusePixelShadow;
+            internal bool producePixelShadow;
             internal UniversalRenderingData renderingData;
             internal UniversalCameraData cameraData;
             internal UniversalLightData lightData;
@@ -96,6 +259,10 @@ namespace UnityEngine.Rendering.Universal.Internal
         public void Dispose()
         {
             m_MainLightShadowmapTexture?.Release();
+            if (s_PixelSharedTexture == m_PixelSharedShadowmap)
+                ResetPixelShadowCache();
+            m_PixelSharedShadowmap?.Release();
+            m_PixelSharedShadowmap = null;
 
 #if URP_COMPATIBILITY_MODE
             m_EmptyMainLightShadowmapTexture?.Release();
@@ -361,13 +528,17 @@ namespace UnityEngine.Rendering.Universal.Internal
                     ShadowUtils.RenderShadowSlice(cmd, ref m_CascadeSlices[cascadeIndex], ref shadowRendererList, m_CascadeSlices[cascadeIndex].projectionMatrix, m_CascadeSlices[cascadeIndex].viewMatrix);
                 }
 
-                data.shadowData.isKeywordSoftShadowsEnabled = shadowLight.light.shadows == LightShadows.Soft && data.shadowData.supportsSoftShadows;
-                cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadows, data.shadowData.mainLightShadowCascadesCount == 1);
-                cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowCascades, data.shadowData.mainLightShadowCascadesCount > 1);
-                ShadowUtils.SetSoftShadowQualityShaderKeywords(cmd, data.shadowData);
-
-                SetupMainLightShadowReceiverConstants(cmd, ref shadowLight, data.shadowData);
+                SetMainLightShadowKeywordsAndConstants(cmd, ref shadowLight, data.shadowData);
             }
+        }
+
+        private void SetMainLightShadowKeywordsAndConstants(RasterCommandBuffer cmd, ref VisibleLight shadowLight, UniversalShadowData shadowData)
+        {
+            shadowData.isKeywordSoftShadowsEnabled = shadowLight.light.shadows == LightShadows.Soft && shadowData.supportsSoftShadows;
+            cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadows, shadowData.mainLightShadowCascadesCount == 1);
+            cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowCascades, shadowData.mainLightShadowCascadesCount > 1);
+            ShadowUtils.SetSoftShadowQualityShaderKeywords(cmd, shadowData);
+            SetupMainLightShadowReceiverConstants(cmd, ref shadowLight, shadowData);
         }
 
         void SetupMainLightShadowReceiverConstants(RasterCommandBuffer cmd, ref VisibleLight shadowLight, UniversalShadowData shadowData)
@@ -477,21 +648,56 @@ namespace UnityEngine.Rendering.Universal.Internal
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
             UniversalShadowData shadowData = frameData.Get<UniversalShadowData>();
 
+            bool canShare = CanSharePixelShadow(cameraData, lightData);
+            bool reuse = canShare && CanReusePixelShadow(cameraData, lightData, shadowData);
+            bool produce = canShare && PixelMainLightShadowSharing.CanProduce(cameraData.camera) &&
+                s_PixelSharedTexture == null;
             TextureHandle shadowTexture;
 
-            using (var builder = graph.AddRasterRenderPass<PassData>(passName, out var passData, profilingSampler))
+            using (var builder = graph.AddRasterRenderPass<PassData>(
+                reuse ? "Reuse Pixel Main Light Shadowmap" : passName, out var passData,
+                reuse ? s_ReusePixelShadowSampler : profilingSampler))
             {
                 InitPassData(ref passData, renderingData, cameraData, lightData, shadowData);
-                InitRendererLists(ref passData, default(ScriptableRenderContext), graph, true);
+                passData.reusePixelShadow = reuse;
+                passData.producePixelShadow = produce;
 
-                if (!m_CreateEmptyShadowmap)
+                if (reuse)
                 {
-                    for (int cascadeIndex = 0; cascadeIndex < m_ShadowCasterCascadesCount; ++cascadeIndex)
+                    // Keep the producer's depth contents. Rebind the resource and receiver
+                    // constants for this camera; do not submit any shadow renderer lists.
+                    shadowTexture = graph.ImportTexture(s_PixelSharedTexture, new ImportResourceParams
                     {
+                        clearOnFirstUse = false,
+                        discardOnLastUse = false
+                    });
+                    builder.UseTexture(shadowTexture, AccessFlags.Read);
+                }
+                else if (!m_CreateEmptyShadowmap)
+                {
+                    InitRendererLists(ref passData, default(ScriptableRenderContext), graph, true);
+                    for (int cascadeIndex = 0; cascadeIndex < m_ShadowCasterCascadesCount; ++cascadeIndex)
                         builder.UseRendererList(passData.shadowRendererListsHandle[cascadeIndex]);
+
+                    if (produce)
+                    {
+                        ShadowUtils.ShadowRTReAllocateIfNeeded(ref m_PixelSharedShadowmap,
+                            m_RenderTargetWidth, m_RenderTargetHeight, k_ShadowmapBufferBits,
+                            name: k_MainLightShadowMapTextureName + "_PixelShared");
+                        shadowTexture = graph.ImportTexture(m_PixelSharedShadowmap, new ImportResourceParams
+                        {
+                            clearOnFirstUse = true,
+                            discardOnLastUse = false
+                        });
+                        builder.AllowPassCulling(false);
+                    }
+                    else
+                    {
+                        shadowTexture = UniversalRenderer.CreateRenderGraphTexture(graph, m_MainLightShadowDescriptor,
+                            k_MainLightShadowMapTextureName, true,
+                            ShadowUtils.m_ForceShadowPointSampling ? FilterMode.Point : FilterMode.Bilinear);
                     }
 
-                    shadowTexture = UniversalRenderer.CreateRenderGraphTexture(graph, m_MainLightShadowDescriptor, k_MainLightShadowMapTextureName, true, ShadowUtils.m_ForceShadowPointSampling ? FilterMode.Point : FilterMode.Bilinear);
                     builder.SetRenderAttachmentDepth(shadowTexture, AccessFlags.Write);
                 }
                 else
@@ -507,9 +713,17 @@ namespace UnityEngine.Rendering.Universal.Internal
                 builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
                 {
                     RasterCommandBuffer rasterCommandBuffer = context.cmd;
-                    if (!data.emptyShadowmap)
+                    if (data.reusePixelShadow)
+                    {
+                        ShadowUtils.SetCameraPosition(rasterCommandBuffer, data.cameraData.worldSpaceCameraPos);
+                        VisibleLight light = data.lightData.visibleLights[data.lightData.mainLightIndex];
+                        data.pass.SetMainLightShadowKeywordsAndConstants(rasterCommandBuffer, ref light, data.shadowData);
+                    }
+                    else if (!data.emptyShadowmap)
                     {
                         data.pass.RenderMainLightCascadeShadowmap(rasterCommandBuffer, ref data, true);
+                        if (data.producePixelShadow)
+                            data.pass.PublishPixelShadow(data);
                     }
                     else
                     {

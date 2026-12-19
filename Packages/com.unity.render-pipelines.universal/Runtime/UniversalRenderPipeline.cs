@@ -425,6 +425,7 @@ namespace UnityEngine.Rendering.Universal
 
                 using (new ProfilingScope(beginContextRenderingSampler))
                 {
+                    PixelMainLightShadowSharing.BeginContext();
                     BeginContextRendering(m_Context, m_Cameras);
                 }
             }
@@ -433,7 +434,14 @@ namespace UnityEngine.Rendering.Universal
             {
                 using (new ProfilingScope(endContextRenderingSampler))
                 {
-                    EndContextRendering(m_Context, m_Cameras);
+                    try
+                    {
+                        EndContextRendering(m_Context, m_Cameras);
+                    }
+                    finally
+                    {
+                        PixelMainLightShadowSharing.EndContext();
+                    }
                 }
             }
         }
@@ -549,6 +557,7 @@ namespace UnityEngine.Rendering.Universal
         /// <typeparam name="RequestData"></typeparam>
         protected override void ProcessRenderRequests<RequestData>(ScriptableRenderContext context, Camera camera, RequestData renderRequest)
         {
+            using var pixelShadowScope = PixelMainLightShadowSharing.RenderRequestScope.Suspend();
             StandardRequest standardRequest = renderRequest as StandardRequest;
             SingleCameraRequest singleRequest = renderRequest as SingleCameraRequest;
 

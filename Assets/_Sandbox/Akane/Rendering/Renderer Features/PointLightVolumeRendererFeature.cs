@@ -16,7 +16,7 @@ namespace Project.Rendering.Pixel
     {
         private const int MAX_POINT_LIGHTS = 128;
         private const int MAX_LIGHTS_PER_TILE = 64;
-        private const int LIGHT_STRIDE = sizeof(float) * 16;
+        private const int LIGHT_STRIDE = sizeof(float) * 20;
 
         private static readonly int LIGHT_COUNT_ID = Shader.PropertyToID("_PointLightCount");
         private static readonly int GRID_ID = Shader.PropertyToID("_PointVolumeGrid");
@@ -29,6 +29,11 @@ namespace Project.Rendering.Pixel
         private static readonly int VOLUME_ID = Shader.PropertyToID("_PointVolumeTex");
         private static readonly int GLOBAL_VOLUME_ID = Shader.PropertyToID("_PointLightVolumeTex");
         private static readonly int GLOBAL_DISTANCE_ID = Shader.PropertyToID("_PointVolumeMaxDistance");
+        private static readonly int LIGHTS_ID = Shader.PropertyToID("_PointLights");
+        private static readonly int COUNTS_ID = Shader.PropertyToID("_TileCounts");
+        private static readonly int INDICES_ID = Shader.PropertyToID("_TileIndices");
+        private static readonly int COUNTS_READ_ID = Shader.PropertyToID("_TileCountsRead");
+        private static readonly int INDICES_READ_ID = Shader.PropertyToID("_TileIndicesRead");
 
         [Header("Compute")]
         [SerializeField] private ComputeShader _computeShader;
@@ -42,7 +47,7 @@ namespace Project.Rendering.Pixel
         [Header("Debug")]
         [SerializeField] private bool _enableDiagnosticLogs = false;
 
-        /// <summary>GPU上のVolumetricLightDataと同じ64バイトの構造体。</summary>
+        /// <summary>GPU上のVolumetricLightDataと同じ80バイトの構造体。</summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct PointLightData
         {
@@ -50,6 +55,7 @@ namespace Project.Rendering.Pixel
             public Vector4 ColorIntensity;
             public Vector4 DirectionType;
             public Vector4 SpotParams;
+            public Vector4 ViewPosition;
         }
 
         private readonly Dictionary<Light, int> _visibleLights = new();
@@ -61,6 +67,9 @@ namespace Project.Rendering.Pixel
         private GraphicsBuffer _tileIndices;
         private int _tileCapacity;
         private VolumePass _pass;
+        private int _cullKernel;
+        private int _injectKernel;
+        private int _clearKernel;
 
 #if UNITY_EDITOR
         private double _nextDiagnosticTime;
@@ -69,7 +78,12 @@ namespace Project.Rendering.Pixel
         public override void Create()
         {
             ReleaseBuffers();
+            _pass = null;
+            if (_computeShader == null || !SystemInfo.supportsComputeShaders) return;
 
+            _cullKernel = _computeShader.FindKernel("CullLights");
+            _injectKernel = _computeShader.FindKernel("InjectFroxels");
+            _clearKernel = _computeShader.FindKernel("ClearVolume");
             _staging = new PointLightData[MAX_POINT_LIGHTS];
             _lightBuffer = new GraphicsBuffer(
                 GraphicsBuffer.Target.Structured,
@@ -97,7 +111,7 @@ namespace Project.Rendering.Pixel
                 return;
             }
 
-            if (camera.GetComponent<PixelCaptureViewMarker>() != null)
+            if (camera.TryGetComponent<PixelCaptureViewMarker>(out _))
             {
                 return;
             }
@@ -117,10 +131,14 @@ namespace Project.Rendering.Pixel
         /// </summary>
         private int CollectLights(
             UniversalLightData lightData,
-            UniversalRenderer universalRenderer)
+            UniversalRenderer universalRenderer,
+            Vector3 cameraPosition, Vector3 cameraRight, Vector3 cameraUp, Vector3 cameraForward,
+            out bool needsShadows)
         {
+            needsShadows = false;
             _visibleLights.Clear();
             _orderedSources.Clear();
+            if (VolumetricPointLightSource.SourceCount == 0) return 0;
 
             // 現在のカメラの可視ライトだけを対象にする。
             for (int i = 0; i < lightData.visibleLights.Length; i++)
@@ -140,8 +158,10 @@ namespace Project.Rendering.Pixel
                 _visibleLights[light] = i;
             }
 
-            foreach (VolumetricPointLightSource source in VolumetricPointLightSource.Sources)
+            var sources = VolumetricPointLightSource.GetSourceEnumerator();
+            while (sources.MoveNext())
             {
+                VolumetricPointLightSource source = sources.Current;
                 if (source != null &&
                     source.IsValid() &&
                     _visibleLights.ContainsKey(source.SourceLight))
@@ -182,6 +202,7 @@ namespace Project.Rendering.Pixel
                     {
                         continue;
                     }
+                    needsShadows = true;
                 }
 
                 bool isSpot = light.type == LightType.Spot;
@@ -190,15 +211,18 @@ namespace Project.Rendering.Pixel
                     ? Mathf.Min(light.innerSpotAngle, light.spotAngle) * 0.5f
                     : 0f;
 
-                Vector3 position = light.transform.position;
-                Vector3 direction = light.transform.forward;
+                Transform lightTransform = light.transform;
+                Vector3 position = lightTransform.position;
+                Vector3 direction = isSpot ? lightTransform.forward.normalized : Vector3.zero;
+                Vector3 relativePosition = position - cameraPosition;
+                float range = light.range;
                 Color color = light.color;
                 float intensity = light.intensity * source.VolumetricIntensity;
 
                 _staging[count] = new PointLightData
                 {
                     PositionRange = new Vector4(
-                        position.x, position.y, position.z, light.range),
+                        position.x, position.y, position.z, range),
                     ColorIntensity = new Vector4(
                         color.r * intensity,
                         color.g * intensity,
@@ -211,7 +235,12 @@ namespace Project.Rendering.Pixel
                         Mathf.Cos(innerAngle * Mathf.Deg2Rad),
                         Mathf.Cos(outerAngle * Mathf.Deg2Rad),
                         shadowIndex + 1,
-                        0f)
+                        0f),
+                    ViewPosition = new Vector4(
+                        Vector3.Dot(relativePosition, cameraRight),
+                        Vector3.Dot(relativePosition, cameraUp),
+                        Vector3.Dot(relativePosition, cameraForward),
+                        range * range)
                 };
                 count++;
             }
@@ -265,28 +294,26 @@ namespace Project.Rendering.Pixel
             private sealed class CullData
             {
                 public ComputeShader Compute;
+                public int Kernel;
                 public BufferHandle Lights;
                 public BufferHandle Counts;
                 public BufferHandle Indices;
                 public int LightCount;
                 public Vector4 Grid;
-                public Vector4 CameraPosition;
-                public Vector4 CameraRight;
-                public Vector4 CameraUp;
-                public Vector4 CameraForward;
                 public Vector4 Projection;
             }
 
             private sealed class EmptyData
             {
                 public ComputeShader Compute;
+                public int Kernel;
                 public TextureHandle Volume;
-                public float MaxDistance;
             }
 
             private sealed class InjectData
             {
                 public ComputeShader Compute;
+                public int Kernel;
                 public BufferHandle Lights;
                 public BufferHandle Counts;
                 public BufferHandle Indices;
@@ -325,10 +352,17 @@ namespace Project.Rendering.Pixel
                 int gridZ = _owner._depthSlices;
                 int tileCount = gridX * gridY;
 
+                Transform cameraTransform = camera.transform;
+                Vector3 position = cameraTransform.position;
+                Vector3 right = cameraTransform.right;
+                Vector3 up = cameraTransform.up;
+                Vector3 forward = cameraTransform.forward;
+
                 UniversalLightData lightData = frameData.Get<UniversalLightData>();
                 int lightCount = _owner.CollectLights(
                     lightData,
-                    cameraData.renderer as UniversalRenderer);
+                    cameraData.renderer as UniversalRenderer,
+                    position, right, up, forward, out bool needsShadows);
 
                 // 有効なライトが0個なら1x1x1の黒テクスチャだけ作る。
                 // 通常の大きさの3D格子を全て計算する無駄を避ける。
@@ -352,17 +386,17 @@ namespace Project.Rendering.Pixel
                         "Clear Empty Point Light Volume", out var passData))
                     {
                         passData.Compute = _owner._computeShader;
+                        passData.Kernel = _owner._clearKernel;
                         passData.Volume = emptyVolume;
-                        passData.MaxDistance = _owner._maxDistance;
                         builder.UseTexture(emptyVolume, AccessFlags.Write);
                         builder.SetGlobalTextureAfterPass(emptyVolume, GLOBAL_VOLUME_ID);
                         builder.AllowGlobalStateModification(true);
                         builder.SetRenderFunc(static (EmptyData data, ComputeGraphContext context) =>
                         {
-                            int kernel = data.Compute.FindKernel("ClearVolume");
+                            int kernel = data.Kernel;
                             context.cmd.SetComputeTextureParam(
                                 data.Compute, kernel, VOLUME_ID, data.Volume);
-                            context.cmd.SetGlobalFloat(GLOBAL_DISTANCE_ID, data.MaxDistance);
+                            context.cmd.SetGlobalFloat(GLOBAL_DISTANCE_ID, 0f);
                             context.cmd.DispatchCompute(data.Compute, kernel, 1, 1, 1);
                         });
                     }
@@ -410,12 +444,6 @@ namespace Project.Rendering.Pixel
                     : 2f * Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * 0.5f);
                 float viewWidth = viewHeight * aspect;
 
-                Transform cameraTransform = camera.transform;
-                Vector3 position = cameraTransform.position;
-                Vector3 right = cameraTransform.right;
-                Vector3 up = cameraTransform.up;
-                Vector3 forward = cameraTransform.forward;
-
                 Vector4 grid = new(gridX, gridY, gridZ, 0f);
                 Vector4 projection = new(
                     viewWidth,
@@ -432,15 +460,12 @@ namespace Project.Rendering.Pixel
                     "Point Light Tile Culling", out var passData))
                 {
                     passData.Compute = _owner._computeShader;
+                    passData.Kernel = _owner._cullKernel;
                     passData.Lights = lights;
                     passData.Counts = counts;
                     passData.Indices = indices;
                     passData.LightCount = lightCount;
                     passData.Grid = grid;
-                    passData.CameraPosition = cameraPosition;
-                    passData.CameraRight = cameraRight;
-                    passData.CameraUp = cameraUp;
-                    passData.CameraForward = cameraForward;
                     passData.Projection = projection;
 
                     builder.UseBuffer(lights, AccessFlags.Read);
@@ -448,19 +473,17 @@ namespace Project.Rendering.Pixel
                     builder.UseBuffer(indices, AccessFlags.Write);
                     builder.SetRenderFunc(static (CullData data, ComputeGraphContext context) =>
                     {
-                        int kernel = data.Compute.FindKernel("CullLights");
-                        SetCameraParameters(
-                            context.cmd, data.Compute, data.Grid,
-                            data.CameraPosition, data.CameraRight,
-                            data.CameraUp, data.CameraForward, data.Projection);
+                        int kernel = data.Kernel;
+                        context.cmd.SetComputeVectorParam(data.Compute, GRID_ID, data.Grid);
+                        context.cmd.SetComputeVectorParam(data.Compute, PROJECTION_ID, data.Projection);
                         context.cmd.SetComputeIntParam(
                             data.Compute, LIGHT_COUNT_ID, data.LightCount);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_PointLights", data.Lights);
+                            data.Compute, kernel, LIGHTS_ID, data.Lights);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_TileCounts", data.Counts);
+                            data.Compute, kernel, COUNTS_ID, data.Counts);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_TileIndices", data.Indices);
+                            data.Compute, kernel, INDICES_ID, data.Indices);
 
                         // Compute側[numthreads(8,8,1)]と一致させる。
                         context.cmd.DispatchCompute(
@@ -475,6 +498,7 @@ namespace Project.Rendering.Pixel
                     "Point Light Froxel Injection", out var passData))
                 {
                     passData.Compute = _owner._computeShader;
+                    passData.Kernel = _owner._injectKernel;
                     passData.Lights = lights;
                     passData.Counts = counts;
                     passData.Indices = indices;
@@ -497,19 +521,17 @@ namespace Project.Rendering.Pixel
                     // 追加ライトのShadow Mapを明示的に依存先へ登録する。
                     UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
                     TextureHandle additionalShadows = resourceData.additionalShadowsTexture;
-                    if (additionalShadows.IsValid())
+                    if (needsShadows && additionalShadows.IsValid())
                     {
                         builder.UseTexture(additionalShadows, AccessFlags.Read);
                     }
 
-                    // URPの影用グローバルテクスチャ・行列を使う。
-                    builder.UseAllGlobalTextures(true);
                     builder.SetGlobalTextureAfterPass(volume, GLOBAL_VOLUME_ID);
                     builder.AllowGlobalStateModification(true);
 
                     builder.SetRenderFunc(static (InjectData data, ComputeGraphContext context) =>
                     {
-                        int kernel = data.Compute.FindKernel("InjectFroxels");
+                        int kernel = data.Kernel;
                         SetCameraParameters(
                             context.cmd, data.Compute, data.Grid,
                             data.CameraPosition, data.CameraRight,
@@ -517,11 +539,11 @@ namespace Project.Rendering.Pixel
                         context.cmd.SetComputeFloatParam(
                             data.Compute, ANISOTROPY_ID, data.Anisotropy);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_PointLights", data.Lights);
+                            data.Compute, kernel, LIGHTS_ID, data.Lights);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_TileCountsRead", data.Counts);
+                            data.Compute, kernel, COUNTS_READ_ID, data.Counts);
                         context.cmd.SetComputeBufferParam(
-                            data.Compute, kernel, "_TileIndicesRead", data.Indices);
+                            data.Compute, kernel, INDICES_READ_ID, data.Indices);
                         context.cmd.SetComputeTextureParam(
                             data.Compute, kernel, VOLUME_ID, data.Volume);
                         context.cmd.SetGlobalFloat(GLOBAL_DISTANCE_ID, data.MaxDistance);

@@ -1170479,7 +1170479,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalPosition.y
-      value: -4.181152
+      value: -4.697
       objectReference: {fileID: 0}
     - target: {fileID: 4687296828369897747, guid: ccab11be655dd1d439affd221eecc5ac, type: 3}
       propertyPath: m_LocalPosition.z
@@ -1431050,6 +1431050,10 @@ PrefabInstance:
       propertyPath: m_LocalPosition.z
       value: -10
       objectReference: {fileID: 0}
+    - target: {fileID: 1836772125533529765, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 1881424739761464751, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_Name
       value: InGameObjects
@@ -1431153,6 +1431157,10 @@ PrefabInstance:
     - target: {fileID: 2901746852763121241, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: weakFinisherHitBox
       value: 
+      objectReference: {fileID: 0}
+    - target: {fileID: 3057277909617786300, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: m_IsActive
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4137190646497115990, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: m_LocalPosition.x
@@ -1734813,11 +1734821,11 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 533.1
+      value: 529.44
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 1.5
+      value: -1.4
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.z
@@ -1734855,6 +1734863,10 @@ PrefabInstance:
       propertyPath: arrivalPoint
       value: 
       objectReference: {fileID: 843279588}
+    - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
+      propertyPath: moveDuration
+      value: 4
+      objectReference: {fileID: 0}
     - target: {fileID: 1593106954372115137, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: targetPlayerCamera
       value: 

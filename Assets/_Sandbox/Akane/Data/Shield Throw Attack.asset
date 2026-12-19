@@ -40,14 +40,6 @@ MonoBehaviour:
       type: {class: BossShieldThrowParameters, ns: Project.InGame.Boss, asm: Assembly-CSharp}
       data:
         tuningVersion: 1
-        attackBox:
-          size: {x: 0.455568, y: 2.998536, z: 1.2722175}
-          center: {x: 0, y: -0.38, z: 0.002198279}
-        groundRayHeight: 1
-        groundRayDistance: 50
-        returnInitialSpeed: 0.2
-        catchBlendDistance: 1.25
-        releasePose: 0.5
         preparationTime: 0.5
         damageMultiplier: 0.4
         outboundDuration: 1
@@ -57,12 +49,12 @@ MonoBehaviour:
         arcHeight: 8
         minVerticalSpeed: 1
         landingEffect:
-          prefab: {fileID: 9099900020627513181, guid: cfe00b9d3078b30449f7bde0c020aee0, type: 3}
-          positionOffset: {x: 0, y: 0, z: 0}
+          prefab: {fileID: 7195992463981851827, guid: 9eaa6008d7eb7ed48806beff0f4c3233, type: 3}
+          positionOffset: {x: 0, y: -0.5, z: 0}
           lifetime: 4
         returnEffect:
-          prefab: {fileID: 4749980201479958301, guid: a4cbca814b838a5458720cd2f8d6a501, type: 3}
-          positionOffset: {x: 0, y: 0, z: 0}
+          prefab: {fileID: 2536363729634004591, guid: 7a9b442c09464ad47b77f5f51d55485a, type: 3}
+          positionOffset: {x: 0, y: -3, z: 0}
           lifetime: 999
         returnEffectDuration: 1
         accelerationDuration: 5
@@ -90,3 +82,11 @@ MonoBehaviour:
           m_PreInfinity: 2
           m_PostInfinity: 2
           m_RotationOrder: 4
+        groundRayHeight: 1
+        groundRayDistance: 50
+        returnInitialSpeed: 0.2
+        catchBlendDistance: 1.25
+        attackBox:
+          size: {x: 0.455568, y: 2.998536, z: 1.2722175}
+          center: {x: 0, y: -0.38, z: 0.002198279}
+        releasePose: 0.5

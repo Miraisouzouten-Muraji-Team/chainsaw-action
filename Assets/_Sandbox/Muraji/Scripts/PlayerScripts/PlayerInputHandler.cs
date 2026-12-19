@@ -10,6 +10,9 @@ public class PlayerInputHandler : MonoBehaviour
 
     public InputActionAsset SharedInputActions => inputSystem?.asset;
 
+    // 到着演出中だけチュートリアル等の表示を保留するため、既存の入力ロックを公開する。
+    internal bool IsStageArrivalInputLocked => stageArrivalInputLocked;
+
     public float MoveInput { get; private set; }
     public bool JumpInput { get; private set; }
     public bool AttackInput { get; private set; }

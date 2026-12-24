@@ -19,6 +19,10 @@ public sealed class TurretEnemyAttackStrategy :
     private const float MINIMUM_HORIZONTAL_DIRECTION = 0.001f;
     private const float AIM_ALIGNMENT_TOLERANCE_DEGREES = 0.1f;
 
+    // foundationの砲口はローカル+X。LookRotationの正面（+Z）に合わせるモデル固有の補正。
+    private static readonly Quaternion BarrelAxisCorrection =
+        Quaternion.Inverse(Quaternion.LookRotation(Vector3.right, Vector3.up));
+
     [Header("射撃")]
     [Tooltip("このEnemyが使用する共通Projectile Shooter。")]
     [SerializeField]
@@ -56,7 +60,6 @@ public sealed class TurretEnemyAttackStrategy :
     private bool isAttackDirectionLocked;
 
     private float lastHorizontalFacingSign;
-    private Quaternion initialTurretWorldRotation;
     private bool canRotateTurret;
 
     public void Initialize(
@@ -139,7 +142,7 @@ public sealed class TurretEnemyAttackStrategy :
 
         // 許容角内では実際の砲身の正面を予告線と射撃で共有する。
         Vector3 barrelForward = isAligned
-            ? turretRotationTarget.rotation * Quaternion.Inverse(initialTurretWorldRotation) * Vector3.forward
+            ? turretRotationTarget.right
             : Vector3.zero;
         barrelForward.z = 0f;
         bool hasBarrelDirection = barrelForward.sqrMagnitude > MINIMUM_AIM_DIRECTION_SQR_MAGNITUDE;
@@ -277,15 +280,17 @@ public sealed class TurretEnemyAttackStrategy :
 
     private bool RotateTurretTowards(Vector3 aimDirection)
     {
-        // Prefabで砲身の見た目をワールド+Zに合わせた初期姿勢を軸補正として合成する。
+        // 親や土台の配置回転を含めず、射撃部分の目標姿勢をワールド空間で求める。
         Quaternion targetRotation =
-            Quaternion.LookRotation(aimDirection, Vector3.up) *
-            initialTurretWorldRotation;
+            Quaternion.LookRotation(aimDirection, Vector3.up) * BarrelAxisCorrection;
 
         turretRotationTarget.rotation = Quaternion.RotateTowards(
             turretRotationTarget.rotation,
             targetRotation,
             Mathf.Max(0f, rotationSpeedDegreesPerSecond) * Time.fixedDeltaTime);
+
+        // FirePointの発射位置を維持し、Shooterが参照する右軸を砲口に合わせる。
+        projectileShooter.FirePointTransform.rotation = turretRotationTarget.rotation;
 
         return Quaternion.Angle(turretRotationTarget.rotation, targetRotation) <=
             AIM_ALIGNMENT_TOLERANCE_DEGREES;
@@ -311,10 +316,7 @@ public sealed class TurretEnemyAttackStrategy :
             return;
         }
 
-        // この時点で砲身の見た目はワールド+Zを向いている前提。
-        // モデル固有のローカル軸補正を初期ワールド回転として保持する。
-        // 初期姿勢はXY平面の左右方向を表さないため、真上・真下の場合は右を仮の基準にする。
-        initialTurretWorldRotation = turretRotationTarget.rotation;
+        // 真上・真下の場合は右を仮の基準にする。
         lastHorizontalFacingSign = 1f;
 
         canRotateTurret = true;

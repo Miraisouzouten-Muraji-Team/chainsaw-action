@@ -11,6 +11,9 @@ using UnityEngine;
 /// </remarks>
 public sealed class EnemyProjectileShooter : MonoBehaviour
 {
+    // Stage2の射程が重なる配置では最大60発の連射が重なる。移動中の残弾12発分を加える。
+    private const int ProjectileReserve = 72;
+
     private const float DIRECTION_EPSILON = 0.001f;
     private const float MIN_AIM_LINE_LENGTH = 0.1f;
 
@@ -88,6 +91,7 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
     private Collider[] projectilePrefabColliders;
     private EnemyPlayerReference playerReference;
     private EnemySound enemySound;
+    private ProjectilePool<EnemyProjectile> projectilePool;
 
     private ScriptableObject currentAttackData;
     private Vector3 lockedBaseDirection;
@@ -130,6 +134,16 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         HideAim();
         HideAttackWarning();
     }
+
+    private void Start()
+    {
+        if (isInitialized)
+            GetProjectilePool();
+    }
+
+    private ProjectilePool<EnemyProjectile> GetProjectilePool() =>
+        projectilePool ??= ProjectilePoolStorage.GetPool(gameObject.scene, projectilePrefab,
+            ProjectileReserve, static projectile => projectile.CacheComponents());
 
     private void OnDisable()
     {
@@ -483,18 +497,23 @@ public sealed class EnemyProjectileShooter : MonoBehaviour
         Vector3 shotDirection =
             GetShotDirection();
 
-        EnemyProjectile projectile =
-            Instantiate(
-                projectilePrefab,
-                firePoint.position,
-                projectilePrefab.transform.rotation);
-
-        projectile.Initialize(
-            shotDirection,
-            currentAttackData,
-            currentDamage,
-            playerReference,
-            ownerColliders);
+        var pool = GetProjectilePool();
+        EnemyProjectile projectile = pool.Rent(firePoint.position, projectilePrefab.transform.rotation);
+        projectile.Pool = pool;
+        try
+        {
+            projectile.Initialize(
+                shotDirection,
+                currentAttackData,
+                currentDamage,
+                playerReference,
+                ownerColliders);
+        }
+        catch
+        {
+            projectile.Despawn();
+            throw;
+        }
 
         firedShotCount++;
         enemySound?.PlayShot();

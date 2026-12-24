@@ -37,6 +37,9 @@ public sealed class EnemyProjectile : MonoBehaviour
 
     private EnemyPlayerReference playerReference;
     private ScriptableObject attackData;
+    private Collider[] ignoredOwnerColliders;
+
+    internal ProjectilePool<EnemyProjectile> Pool { private get; set; }
 
     private float damage;
     private bool isInitialized;
@@ -44,6 +47,14 @@ public sealed class EnemyProjectile : MonoBehaviour
 
     private void Awake()
     {
+        CacheComponents();
+    }
+
+    internal void CacheComponents()
+    {
+        if (projectileRigidbody != null)
+            return;
+
         projectileRigidbody =
             GetComponent<Rigidbody>();
 
@@ -99,29 +110,30 @@ public sealed class EnemyProjectile : MonoBehaviour
                 $"{nameof(EnemyProjectile)}には{nameof(Collider)}が必要です。");
         }
 
-        IgnoreOwnerCollisions(
-            ignoredOwnerColliders);
+        this.ignoredOwnerColliders = ignoredOwnerColliders;
+        SetOwnerCollisionIgnored(true);
 
         // Projectileは仕様上直進弾なので、PrefabのGravity / Kinematic設定に依存させない。
         projectileRigidbody.isKinematic = false;
         projectileRigidbody.useGravity = false;
         projectileRigidbody.collisionDetectionMode =
             CollisionDetectionMode.ContinuousDynamic;
+        projectileRigidbody.angularVelocity = Vector3.zero;
         projectileRigidbody.linearVelocity =
             direction.normalized *
             movementSpeed;
 
         isInitialized = true;
+        hasResolvedHit = false;
 
-        if (lifeTime <= 0f)
+        if (Pool != null)
         {
-            Destroy(gameObject);
-            return;
+            Invoke(nameof(Despawn), Mathf.Max(0f, lifeTime));
         }
-
-        Destroy(
-            gameObject,
-            lifeTime);
+        else
+        {
+            Destroy(gameObject, Mathf.Max(0f, lifeTime));
+        }
     }
 
     private void OnTriggerEnter(
@@ -165,23 +177,50 @@ public sealed class EnemyProjectile : MonoBehaviour
         hasResolvedHit = true;
 
         // Stage命中時にはダメージを送らず、Projectileのみ消滅させる。
-        if (isPlayerHit &&
-            playerReference.TryGetAttackHitReceiver(
-                requireActiveAndEnabled: true,
-                out IAttackHitReceiver playerAttackHitReceiver,
-                out _))
+        try
         {
-            playerAttackHitReceiver.ReceiveAttackHit(
-                new EnemyAttackHitData(
-                    attackData,
-                    damage));
+            if (isPlayerHit &&
+                playerReference.TryGetAttackHitReceiver(
+                    requireActiveAndEnabled: true,
+                    out IAttackHitReceiver playerAttackHitReceiver,
+                    out _))
+            {
+                playerAttackHitReceiver.ReceiveAttackHit(
+                    new EnemyAttackHitData(
+                        attackData,
+                        damage));
+            }
         }
-
-        Destroy(gameObject);
+        finally
+        {
+            Despawn();
+        }
     }
 
-    private void IgnoreOwnerCollisions(
-        Collider[] ignoredOwnerColliders)
+    internal void Despawn()
+    {
+        var pool = Pool;
+        if (!isInitialized && pool == null)
+            return;
+
+        isInitialized = false;
+        Pool = null;
+        if (pool == null)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        CancelInvoke(nameof(Despawn));
+        SetOwnerCollisionIgnored(false);
+        ignoredOwnerColliders = null;
+        playerReference = null;
+        attackData = null;
+        damage = 0f;
+        pool.Return(this);
+    }
+
+    private void SetOwnerCollisionIgnored(bool ignore)
     {
         if (ignoredOwnerColliders == null ||
             projectileColliders == null)
@@ -216,7 +255,7 @@ public sealed class EnemyProjectile : MonoBehaviour
                 Physics.IgnoreCollision(
                     projectileCollider,
                     ownerCollider,
-                    true);
+                    ignore);
             }
         }
     }

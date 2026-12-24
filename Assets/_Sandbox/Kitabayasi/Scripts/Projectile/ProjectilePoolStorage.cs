@@ -6,15 +6,13 @@ using UnityEngine;
 using UnityEngine.Pool;
 using UnityEngine.SceneManagement;
 
-/// <summary>Prefab別の弾をシーン単位で共有し、使用中の弾だけを描画側に公開する。</summary>
+/// <summary>Prefab別の弾をシーン単位で共有し、使用中の弾を管理する。</summary>
 internal sealed class ProjectilePoolStorage : MonoBehaviour
 {
     private static readonly Dictionary<int, ProjectilePoolStorage> Scenes = new();
 
     private readonly Dictionary<Component, object> pools = new();
-    private readonly Dictionary<GameObject, Renderer[]> activeProjectiles = new();
-
-    internal IReadOnlyDictionary<GameObject, Renderer[]> ActiveProjectiles => activeProjectiles;
+    private readonly HashSet<GameObject> activeProjectiles = new();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetScenes() => Scenes.Clear();
@@ -44,20 +42,19 @@ internal sealed class ProjectilePoolStorage : MonoBehaviour
         return (ProjectilePool<T>)entry;
     }
 
-    internal void Activate(GameObject projectile, Renderer[] renderers)
+    internal void Activate(GameObject projectile)
     {
-        activeProjectiles.Add(projectile, renderers);
+        activeProjectiles.Add(projectile);
         projectile.SetActive(true);
         PixelRenderLayerManager.NotifyHierarchyChanged(projectile.transform);
     }
 
     internal bool Deactivate(GameObject projectile)
     {
-        if (!activeProjectiles.Remove(projectile, out Renderer[] renderers))
+        if (!activeProjectiles.Remove(projectile))
             return false;
 
         projectile.SetActive(false);
-        PixelRenderLayerManager.NotifyProjectileReturned(projectile.transform, renderers);
         return true;
     }
 
@@ -80,7 +77,7 @@ internal sealed class ProjectilePool<T> where T : MonoBehaviour
     private readonly T prefab;
     private readonly Action<T> prepare;
     private readonly ObjectPool<T> available;
-    private readonly Dictionary<T, (Rigidbody Body, Renderer[] Renderers)> components = new();
+    private readonly Dictionary<T, (Rigidbody Body, TrailRenderer[] Trails)> components = new();
 
     internal ProjectilePool(ProjectilePoolStorage storage, T prefab, int reserve, Action<T> prepare)
     {
@@ -117,12 +114,12 @@ internal sealed class ProjectilePool<T> where T : MonoBehaviour
 
         var cached = components[projectile];
         projectile.transform.SetPositionAndRotation(position, rotation);
-        foreach (Renderer renderer in cached.Renderers)
+        foreach (TrailRenderer trail in cached.Trails)
         {
-            if (renderer is TrailRenderer trail)
+            if (trail != null)
                 trail.Clear();
         }
-        storage.Activate(projectile.gameObject, cached.Renderers);
+        storage.Activate(projectile.gameObject);
         // Transformの自動同期が無効でも、次の物理ステップは新しい銃口位置から始める。
         cached.Body.position = position;
         cached.Body.rotation = rotation;
@@ -144,7 +141,7 @@ internal sealed class ProjectilePool<T> where T : MonoBehaviour
         projectile.transform.SetParent(storage.transform, false);
         prepare(projectile);
         components.Add(projectile,
-            (projectile.GetComponent<Rigidbody>(), projectile.GetComponentsInChildren<Renderer>(true)));
+            (projectile.GetComponent<Rigidbody>(), projectile.GetComponentsInChildren<TrailRenderer>(true)));
         return projectile;
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Project.InGame.Boss;
 using UnityEngine;
 
 // 敵の命中情報を受け取り、HP・やられ硬直・被弾後の無敵と点滅を管理する。
@@ -224,10 +225,71 @@ public sealed class PlayerAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
         // 敵の移動処理はTriggerやSweepでも接触ダメージを送るため、命中情報から判定する。
         bool keepMovementDigging = playerController.IsNormalMovementDigging &&
             IsEnemyContactDamage(enemyAttackHitData);
-        ApplyEnemyDamage(enemyAttackHitData.Damage, keepMovementDigging);
+        // ボスは実際に命中した攻撃のDefinitionを既に渡している。
+        // 現在選択中の攻撃ではなく、この命中情報の強さを使用する。
+        float bossKnockbackX = 0f;
+        if (enemyAttackHitData.AttackData is BossAttackDefinition bossAttack &&
+            bossAttack.KnockbackPower > 0f)
+        {
+            bossKnockbackX = ResolveBossKnockbackDirection(bossAttack) * bossAttack.KnockbackPower;
+        }
+
+        ApplyEnemyDamage(enemyAttackHitData.Damage, keepMovementDigging, bossKnockbackX);
     }
 
-    private void ApplyEnemyDamage(float damage, bool keepMovementDigging)
+    // 命中データには攻撃元の座標がないため、同じシーンで
+    // この攻撃Definitionを使用するボスから離れる方向を選ぶ。
+    // 飛び道具ではボスの選択攻撃が既に変わっている場合もある。
+    private float ResolveBossKnockbackDirection(BossAttackDefinition definition)
+    {
+        Vector3 playerPosition = playerBody != null
+            ? playerBody.position : playerController.transform.position;
+        BossController source = null;
+        int bestPriority = -1;
+        float bestDistance = float.PositiveInfinity;
+
+        foreach (BossController boss in Object.FindObjectsByType<BossController>(FindObjectsSortMode.None))
+        {
+            if (!boss.isActiveAndEnabled || boss.gameObject.scene != playerController.gameObject.scene)
+                continue;
+
+            bool isSelected = boss.SelectedAttack?.Definition == definition;
+            bool ownsDefinition = isSelected;
+            if (!ownsDefinition && boss.AttackDefinitions != null)
+            {
+                foreach (BossAttackDefinition attack in boss.AttackDefinitions)
+                {
+                    if (attack != definition) continue;
+                    ownsDefinition = true;
+                    break;
+                }
+            }
+            if (!ownsDefinition) continue;
+
+            // プレイヤーを追っているボスを優先し、複数いる場合は
+            // 同じ攻撃を選択中のボス、次に距離で判定する。
+            int priority = (boss.Player == playerController.transform ? 2 : 0) + (isSelected ? 1 : 0);
+            float distance = (boss.transform.position - playerPosition).sqrMagnitude;
+            if (priority < bestPriority || (priority == bestPriority && distance >= bestDistance))
+                continue;
+
+            source = boss;
+            bestPriority = priority;
+            bestDistance = distance;
+        }
+
+        if (source != null)
+        {
+            float differenceX = playerPosition.x - source.transform.position.x;
+            if (Mathf.Abs(differenceX) > 0.001f)
+                return Mathf.Sign(differenceX);
+        }
+
+        // 真上・真下でX座標が同じ場合や、飛び道具の発射元が消滅した場合。
+        return -Mathf.Sign(playerController.FacingDirection);
+    }
+
+    private void ApplyEnemyDamage(float damage, bool keepMovementDigging, float bossKnockbackX = 0f)
     {
         if (damage <= 0f || float.IsNaN(damage) || float.IsInfinity(damage)) return;
 
@@ -263,7 +325,10 @@ public sealed class PlayerAttackHitReceiver : MonoBehaviour, IAttackHitReceiver
                 playerController.SlowAfterDiggingContact();
             else
             {
-                playerController.BeginDamageStun(hurtDuration);
+                if (bossKnockbackX != 0f)
+                    playerController.BeginBossDamageKnockback(hurtDuration, bossKnockbackX);
+                else
+                    playerController.BeginDamageStun(hurtDuration);
                 UpdateEnemyCollisionIgnores();
             }
             // 移動食い込み中の接触では、そのステップの双方の衝突通知を通す。

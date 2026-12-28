@@ -14,6 +14,7 @@ public class SensorPlayerController : MonoBehaviour
     private RigidbodyInterpolation impactFrameInterpolation;
     private readonly List<(Animator animator, float speed)> impactFrameAnimators = new();
     private float impactFramePendingHurt;
+    private float impactFramePendingKnockbackX;
 
     public bool IsImpactFrameFrozen => impactFrameOwner != null;
 
@@ -33,6 +34,7 @@ public class SensorPlayerController : MonoBehaviour
         weakFollowVelocityApplied = false;
         impactFrameAngularVelocity = body.angularVelocity;
         impactFramePendingHurt = 0f;
+        impactFramePendingKnockbackX = 0f;
         body.interpolation = RigidbodyInterpolation.None;
 
         foreach (Animator animator in GetComponentsInChildren<Animator>())
@@ -90,8 +92,11 @@ public class SensorPlayerController : MonoBehaviour
         impactFrameAnimators.Clear();
         RefreshAttackTrailPause();
         float pendingHurt = impactFramePendingHurt;
+        float pendingKnockbackX = impactFramePendingKnockbackX;
         impactFramePendingHurt = 0f;
-        if (isActiveAndEnabled && pendingHurt > 0f) BeginDamageStun(pendingHurt);
+        impactFramePendingKnockbackX = 0f;
+        if (isActiveAndEnabled && pendingHurt > 0f)
+            BeginDamageStunInternal(pendingHurt, pendingKnockbackX);
     }
 
     [System.Serializable]
@@ -376,6 +381,8 @@ public class SensorPlayerController : MonoBehaviour
     }
 
     private float damageStunRemaining;
+    // ボス被弾用。壁衝突時の反発と通常移動の速度は兼用しない。
+    private float damageKnockbackVelocityX;
     public bool IsDamageStunned => damageStunRemaining > 0f;
 
     private float facingDirection = 1f;
@@ -1659,15 +1666,34 @@ public class SensorPlayerController : MonoBehaviour
         return false;
     }
 
-    // 待機・歩行からの被弾だけ、入力を止めてやられモーションへ移る。
+    // 通常敵の被弾は、従来どおり待機・歩行中だけやられへ移る。
     public void BeginDamageStun(float duration)
     {
-        // ダメージと被弾演出は受信側で処理済み。硬直だけを開始前に判定する。
-        if (!isActiveAndEnabled || playerRigidbody == null || playerAnimator == null || !CanStartGroundHurt())
+        BeginDamageStunInternal(duration, 0f);
+    }
+
+    // 実際にダメージを受けたボス攻撃専用。指定された強さを横方向の初速にする。
+    public void BeginBossDamageKnockback(float duration, float horizontalVelocity)
+    {
+        if (float.IsNaN(horizontalVelocity) || float.IsInfinity(horizontalVelocity))
+            return;
+
+        BeginDamageStunInternal(duration, horizontalVelocity);
+    }
+
+    private void BeginDamageStunInternal(float duration, float horizontalVelocity)
+    {
+        bool hasBossKnockback = horizontalVelocity != 0f;
+        // ノックバック値が0のボス攻撃と通常敵の被弾条件は変更しない。
+        // 正の値を持つボス攻撃だけ、空中・食い込み・攻撃中の実被弾でも押し戻す。
+        if (!isActiveAndEnabled || playerRigidbody == null || playerAnimator == null ||
+            (!hasBossKnockback && !CanStartGroundHurt()) ||
+            (hasBossKnockback && playerRigidbody.isKinematic))
             return;
         if (IsImpactFrameFrozen)
         {
             impactFramePendingHurt = Mathf.Max(impactFramePendingHurt, Mathf.Max(0.01f, duration));
+            if (hasBossKnockback) impactFramePendingKnockbackX = horizontalVelocity;
             return;
         }
 
@@ -1722,6 +1748,13 @@ public class SensorPlayerController : MonoBehaviour
                 0f, Mathf.Min(0f, playerRigidbody.linearVelocity.y), 0f);
         }
         damageStunRemaining = Mathf.Max(0.01f, duration);
+        damageKnockbackVelocityX = horizontalVelocity;
+        if (hasBossKnockback)
+        {
+            // 空中で被弾した場合も既存の重力で落下させ、ジャンプの上昇補助を持ち越さない。
+            variableJumpActive = false;
+            jumpCeilingGraceEligible = false;
+        }
         ClearDiggingReleaseMomentum();
         if (input != null) input.ResetInput();
         playerAnimator.PlayHurt();
@@ -1782,7 +1815,7 @@ public class SensorPlayerController : MonoBehaviour
         playerAnimator.SetSpeed(0f);
     }
 
-    // 硬直中の落下と残り時間を更新し、終了した物理更新で待機へ戻す。
+    // 硬直中の落下・ボスからの押し戻しと残り時間を更新する。
     private bool TickDamageStun(float deltaTime)
     {
         if (!IsDamageStunned) return false;
@@ -1790,8 +1823,29 @@ public class SensorPlayerController : MonoBehaviour
         RefreshGroundRayState();
         currentSpeed = 0f;
         Vector3 velocity = playerRigidbody.linearVelocity;
-        velocity.x = 0f;
+        velocity.x = damageKnockbackVelocityX;
         velocity.z = 0f;
+
+        if (damageKnockbackVelocityX != 0f)
+        {
+            // 次の物理ステップに移動する範囲を本体形状で確認する。
+            // 壁や障害物の中へ押し込まず、遮られた押し戻しは再適用しない。
+            float distance = Mathf.Abs(velocity.x) * deltaTime;
+            Vector3 direction = Vector3.right * Mathf.Sign(velocity.x);
+            if (!CanSweepPlayerBody(direction, distance))
+            {
+                velocity.x = 0f;
+                damageKnockbackVelocityX = 0f;
+            }
+            else
+            {
+                // ボスの指定値を初速とし、既存の被弾硬直時間を使って0まで減衰する。
+                float remainingRatio = Mathf.Clamp01(
+                    (damageStunRemaining - deltaTime) / damageStunRemaining);
+                damageKnockbackVelocityX *= remainingRatio;
+            }
+        }
+
         ApplyJumpGravity(ref velocity, deltaTime);
         playerRigidbody.linearVelocity = velocity;
         playerAnimator.SetSpeed(0f);
@@ -1800,6 +1854,7 @@ public class SensorPlayerController : MonoBehaviour
         damageStunRemaining = Mathf.Max(0f, damageStunRemaining - deltaTime);
         if (damageStunRemaining <= 0f)
         {
+            damageKnockbackVelocityX = 0f;
             playerAnimator.EndHurt(true);
         }
         return true;
@@ -1808,6 +1863,15 @@ public class SensorPlayerController : MonoBehaviour
     // 死亡・復活・無効化時に硬直を解除し、必要な場合だけ待機へ戻す。
     public void CancelDamageStun(bool returnToIdle)
     {
+        if (damageKnockbackVelocityX != 0f && playerRigidbody != null && !playerRigidbody.isKinematic)
+        {
+            Vector3 velocity = playerRigidbody.linearVelocity;
+            velocity.x = 0f;
+            playerRigidbody.linearVelocity = velocity;
+        }
+        damageKnockbackVelocityX = 0f;
+        impactFramePendingKnockbackX = 0f;
+        impactFramePendingHurt = 0f;
         damageStunRemaining = 0f;
         if (playerAnimator != null) playerAnimator.EndHurt(returnToIdle);
     }
@@ -4397,6 +4461,7 @@ public class SensorPlayerController : MonoBehaviour
         bool cancelVerticalMotion = offset.y * velocity.y < 0f;
         LimitMovementAfterWallRecovery(ref velocity, recovery);
         if (wedged || normalX * knockbackVelocity < 0f) knockbackVelocity = 0f;
+        if (wedged || normalX * damageKnockbackVelocityX < 0f) damageKnockbackVelocityX = 0f;
         if (wedged || normalX * attackMoveDirection < 0f) ClearAttackMovement();
         if (wedged || normalX * wallJumpHorizontalVelocity < 0f) wallJumpDirectionHoldRemaining = 0f;
         if (wedged || normalX * diggingReleaseVelocity.x < 0f) ClearDiggingReleaseMomentum();

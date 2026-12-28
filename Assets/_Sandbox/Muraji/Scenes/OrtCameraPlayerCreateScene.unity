@@ -1725,6 +1725,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!23 &229264853
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -2973,6 +2974,79 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1001 &636221887
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 0.72305
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 0.72305
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalScale.z
+      value: 0.72305
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0.15
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: -4.87
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 23.05
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 0.962656
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0.2707276
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 919132149155446097, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_Name
+      value: Boss_Transform
+      objectReference: {fileID: 0}
+    - target: {fileID: 5866666021909216657, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: 36f93898f796a0d4293e78de91f8268a, type: 2}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: aff764c56a1bf3b4490591d6cbba8843, type: 3}
 --- !u!1 &650610634
 GameObject:
   m_ObjectHideFlags: 0
@@ -3446,6 +3520,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!23 &1129475129
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -4189,6 +4264,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!23 &1667475670
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -4577,7 +4653,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1952321751
 Transform:
   m_ObjectHideFlags: 0
@@ -4676,6 +4752,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Project.Rendering.Pixel.PixelRenderOverride
   _group: 1
+  _fixedBounds: 0
 --- !u!23 &2037317675
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -4859,3 +4936,4 @@ SceneRoots:
   - {fileID: 1946453708}
   - {fileID: 277612941}
   - {fileID: 1952321751}
+  - {fileID: 636221887}

@@ -58599,6 +58599,10 @@ PrefabInstance:
       propertyPath: playerCamera
       value: 
       objectReference: {fileID: 295973158}
+    - target: {fileID: 6643334259386932065, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 7042631805170025012, guid: d6cd194a1c58a2042a80cbb166639b2b, type: 3}
       propertyPath: fadeGroup
       value: 
@@ -64635,11 +64639,11 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 12.53
+      value: 7.68
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 2.8
+      value: 4.44
       objectReference: {fileID: 0}
     - target: {fileID: 1516857927619819962, guid: 7ec60b81641404644bf28b613e12bb4f, type: 3}
       propertyPath: m_LocalPosition.z
